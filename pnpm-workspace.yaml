@@ -44,14 +44,6 @@ overrides:
   minimatch@<3.1.5: '>=3.1.5'
   # version floor; reached via minimatch
   brace-expansion@<1.1.13: '>=1.1.13'
-  # @opennextjs/aws@4.1.14 declares ^9.0.2; 9.0.2 pins glob 10.3.3 (in the glob@10.2-10.5 vulnerable range), which the glob version floor below raises to 10.5.0
-  '@opennextjs/aws>@node-minify/core': 9.0.2
-  # same reason as @node-minify/core above
-  '@opennextjs/aws>@node-minify/terser': 9.0.1
-  # version floor; reached via @node-minify/core
-  glob@>=10.2.0 <10.5.0: 10.5.0
-  # version floor; reached via glob
-  minimatch@>=9.0.0 <10.2.6: 10.2.6
   # version floor; reached via commitlint, ajv-formats, conf
   ajv@>=8.0.0 <8.18.0: '>=8.18.0'
   # version floor; reached via vite, vitest, knip, dependency-cruiser, tinyglobby, fdir
