@@ -82,6 +82,7 @@ temp/
 .cache/
 .parcel-cache/
 .eslintcache
+.prettiercache
 
 # Test artifacts
 test-results/

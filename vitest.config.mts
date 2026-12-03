@@ -3,23 +3,58 @@ import { configDefaults, defineConfig } from "vitest/config";
 
 const debugTestOutput = process.env.VITEST_DEBUG_OUTPUT === "true";
 
+const SHARED_EXCLUDE = [
+  ...configDefaults.exclude,
+  "tests/e2e/**",
+  // gitignored 产物目录，可能留有整份仓库副本
+  "reports/**",
+  "**/{fixtures,__fixtures__}/**",
+  "**/setup.{js,jsx,ts,tsx}",
+  "**/test-utils.{js,jsx,ts,tsx}",
+];
+
+const DOM_TEST_PATTERNS = [
+  "**/*.{test,spec}.tsx",
+  "src/components/**/*.{test,spec}.ts",
+  "src/lib/__tests__/utm.test.ts",
+  "src/lib/cookie-consent/__tests__/*.test.ts",
+];
+
+const INTEGRATION_TEST =
+  "tests/integration/api/lead-pipeline-in-process.test.ts";
+
 export default defineConfig({
   test: {
     // 全局设置
     globals: true,
 
-    // Node 集成不继承浏览器/env 桩；两个项目仍由默认 pnpm test 一起执行。
+    // 单元测试按是否依赖浏览器 DOM 拆分为 unit-node 与 unit-dom；
+    // Node 集成不继承浏览器/env 桩；三个项目仍由默认 pnpm test 一起执行。
     projects: [
       {
         extends: true,
         test: {
-          name: "unit",
+          name: "unit-node",
+          environment: "node",
+          pool: "forks",
+          isolate: true,
+          setupFiles: ["./src/test/setup.node.ts"],
+          exclude: [...SHARED_EXCLUDE, INTEGRATION_TEST, ...DOM_TEST_PATTERNS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "unit-dom",
           environment: "jsdom",
+          pool: "vmForks",
+          isolate: true,
           environmentOptions: {
             jsdom: { url: "http://localhost:3000", pretendToBeVisual: true },
           },
+          include: DOM_TEST_PATTERNS,
           setupFiles: ["./src/test/setup.ts"],
-          exclude: ["tests/integration/api/lead-pipeline-in-process.test.ts"],
+          exclude: [...SHARED_EXCLUDE, INTEGRATION_TEST],
         },
       },
       {
@@ -27,7 +62,7 @@ export default defineConfig({
         test: {
           name: "inquiry-integration",
           environment: "node",
-          include: ["tests/integration/api/lead-pipeline-in-process.test.ts"],
+          include: [INTEGRATION_TEST],
           setupFiles: [
             "./src/test/setup.console.ts",
             "./tests/integration/setup.ts",
@@ -40,15 +75,7 @@ export default defineConfig({
     ],
 
     // 使用 Vitest 默认 test/spec discovery，只排除非 Vitest 输入。
-    exclude: [
-      ...configDefaults.exclude,
-      "tests/e2e/**",
-      // gitignored 产物目录，可能留有整份仓库副本
-      "reports/**",
-      "**/{fixtures,__fixtures__}/**",
-      "**/setup.{js,jsx,ts,tsx}",
-      "**/test-utils.{js,jsx,ts,tsx}",
-    ],
+    exclude: SHARED_EXCLUDE,
 
     // 测试超时设置 - 适应 CI 环境
     testTimeout: 12000, // 从 8000ms 增加到 12000ms，适应 CI 环境资源限制

@@ -121,7 +121,9 @@ describe("CI workflow contract", () => {
     };
     const qualitySteps = readCiWorkflowConfig().jobs?.quality?.steps ?? [];
 
-    expect(packageJson.scripts?.["format:check"]).toBe("prettier --check .");
+    expect(packageJson.scripts?.["format:check"]).toBe(
+      "prettier --check --cache --cache-location .prettiercache .",
+    );
     expect(
       qualitySteps.some((step) =>
         executableLines(step.run ?? "").includes("pnpm format:check"),

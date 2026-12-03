@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { afterAll, vi } from "vitest";
 
 // Mock environment variables - 使用vi.stubEnv而不是直接修改process.env
 vi.stubEnv("NODE_ENV", "test");
@@ -23,6 +23,12 @@ vi.stubEnv("TURNSTILE_BYPASS", "false");
 // 限流存储凭据显式置空，避免外部环境变量让测试走真实 Redis 分支
 vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
 vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "");
+// 分析 ID 显式置空，避免宿主环境或同 worker 前序测试泄漏影响默认无分析断言
+vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "");
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 // Mock @t3-oss/env-nextjs to prevent server-side environment variable access errors
 vi.mock("@t3-oss/env-nextjs", () => ({
