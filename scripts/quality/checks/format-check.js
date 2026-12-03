@@ -5,11 +5,14 @@ const path = require("node:path");
 
 // Prettier 缓存只按文件内容和选项判断，看不到 Tailwind 样式表与插件版本；
 // 这些类名排序输入变化时必须丢弃旧缓存，否则未改动的文件会被跳过。
-const CACHE_DIR = ".prettiercache";
-const CACHE_FILE = path.join(CACHE_DIR, "cache");
-const INPUTS_FILE = path.join(CACHE_DIR, "inputs");
+const CACHE_FILE = ".prettiercache";
+const INPUTS_FILE = ".prettiercache.meta";
 const PRETTIER_CONFIG = "prettier.config.mjs";
-const LOCKFILE = "pnpm-lock.yaml";
+const SORTING_PACKAGES = [
+  "prettier",
+  "prettier-plugin-tailwindcss",
+  "tailwindcss",
+];
 const LOCAL_CSS_IMPORT = /@import\s+["'](\.{1,2}\/[^"']+)["']/g;
 
 function collectStylesheets(file, seen = new Set()) {
@@ -29,7 +32,10 @@ function sortingInputsHash() {
     ? [...collectStylesheets(path.normalize(config.tailwindStylesheet))]
     : [];
   const hash = createHash("sha256");
-  for (const file of [PRETTIER_CONFIG, LOCKFILE, ...stylesheets]) {
+  const packageManifests = SORTING_PACKAGES.map((name) =>
+    path.join("node_modules", name, "package.json"),
+  );
+  for (const file of [PRETTIER_CONFIG, ...stylesheets, ...packageManifests]) {
     hash.update(`${file}\0`);
     hash.update(fs.existsSync(file) ? fs.readFileSync(file) : "");
     hash.update("\0");
@@ -42,8 +48,7 @@ const previousInputs = fs.existsSync(INPUTS_FILE)
   ? fs.readFileSync(INPUTS_FILE, "utf8")
   : "";
 if (previousInputs !== inputs) {
-  fs.mkdirSync(CACHE_DIR, { recursive: true });
-  fs.rmSync(CACHE_FILE, { force: true });
+  fs.rmSync(CACHE_FILE, { recursive: true, force: true });
   fs.writeFileSync(INPUTS_FILE, inputs);
 }
 

@@ -14,6 +14,7 @@ const REPO_FILES = [
   "scripts/quality/checks/format-check.js",
 ];
 const COMPONENT = "src/components/badge.tsx";
+const ROOT_FILE = "site.config.ts";
 const CACHE_TIMEOUT_MS = 60_000;
 
 const fixtures: string[] = [];
@@ -48,11 +49,15 @@ function write(rootDir: string, relativePath: string, content: string) {
   fs.writeFileSync(path.join(rootDir, relativePath), content);
 }
 
-function formatCheck(rootDir: string): number | null {
-  return spawnSync("pnpm", ["run", "--silent", "format:check"], {
+function formatCheck(rootDir: string) {
+  const result = spawnSync("pnpm", ["run", "--silent", "format:check"], {
     cwd: rootDir,
-    stdio: "ignore",
-  }).status;
+    encoding: "utf8",
+  });
+  const flagged = `${result.stdout}${result.stderr}`
+    .split("\n")
+    .flatMap((line) => /^\[warn\] (\S+)$/u.exec(line.trim())?.[1] ?? []);
+  return { status: result.status, flagged };
 }
 
 afterEach(() => {
@@ -70,15 +75,30 @@ describe("pnpm format:check", () => {
       const rootDir = createRepoFixture();
       write(rootDir, COMPONENT, "export const  Badge=()=>null\n");
 
-      expect(formatCheck(rootDir)).not.toBe(0);
+      expect(formatCheck(rootDir)).toEqual({ status: 1, flagged: [COMPONENT] });
 
       write(rootDir, COMPONENT, "export const Badge = () => null;\n");
 
-      expect(formatCheck(rootDir)).toBe(0);
+      expect(formatCheck(rootDir)).toEqual({ status: 0, flagged: [] });
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- 路径位于测试自有临时目录
-      expect(fs.readdirSync(path.join(rootDir, ".prettiercache"))).toContain(
-        "cache",
+      expect(fs.statSync(path.join(rootDir, ".prettiercache")).isFile()).toBe(
+        true,
       );
+    },
+    CACHE_TIMEOUT_MS,
+  );
+
+  it(
+    "checks files at the repository root, not only under src",
+    () => {
+      const rootDir = createRepoFixture();
+      write(rootDir, ROOT_FILE, "export const  site={}\n");
+
+      expect(formatCheck(rootDir)).toEqual({ status: 1, flagged: [ROOT_FILE] });
+
+      write(rootDir, ROOT_FILE, "export const site = {};\n");
+
+      expect(formatCheck(rootDir)).toEqual({ status: 0, flagged: [] });
     },
     CACHE_TIMEOUT_MS,
   );
@@ -94,7 +114,7 @@ describe("pnpm format:check", () => {
         'export const Badge = () => <div className="brand-badge p-4" />;\n',
       );
 
-      expect(formatCheck(rootDir)).toBe(0);
+      expect(formatCheck(rootDir)).toEqual({ status: 0, flagged: [] });
 
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- 路径位于测试自有临时目录
       fs.appendFileSync(
@@ -102,7 +122,15 @@ describe("pnpm format:check", () => {
         "\n@utility brand-badge {\n  color: red;\n}\n",
       );
 
-      expect(formatCheck(rootDir)).not.toBe(0);
+      expect(formatCheck(rootDir)).toEqual({ status: 1, flagged: [COMPONENT] });
+
+      write(
+        rootDir,
+        COMPONENT,
+        'export const Badge = () => <div className="p-4 brand-badge" />;\n',
+      );
+
+      expect(formatCheck(rootDir)).toEqual({ status: 0, flagged: [] });
     },
     CACHE_TIMEOUT_MS,
   );
