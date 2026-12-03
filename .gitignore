@@ -9,8 +9,6 @@ next-env.d.ts
 
 # Cache
 .eslintcache
-.prettiercache
-.prettiercache.meta
 *.tsbuildinfo
 .turbo/
 __pycache__/

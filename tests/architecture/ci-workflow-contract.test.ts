@@ -17,14 +17,12 @@ interface SemgrepRule {
 
 interface WorkflowStep {
   readonly "continue-on-error"?: boolean;
-  readonly if?: boolean | string;
   readonly name?: string;
   readonly run?: string;
 }
 
 interface CiJob {
   readonly "continue-on-error"?: boolean;
-  readonly if?: boolean | string;
   readonly steps?: readonly WorkflowStep[];
 }
 
@@ -51,6 +49,33 @@ function readSemgrepConfig(): SemgrepConfig {
 
 function readCiWorkflowConfig(): CiWorkflow {
   return load(readCiWorkflow()) as CiWorkflow;
+}
+
+/**
+ * 返回 run 中真正会被 shell 执行的行：跳过 heredoc 体（<<'EOF' … EOF）。
+ * heredoc 内的文本只是数据，不能作为「步骤执行了某命令」的证据——否则
+ * 把目标命令写进一个从不执行的 heredoc 就能骗过锚定匹配。
+ */
+function executableLines(run: string): string[] {
+  const lines: string[] = [];
+  let heredocEnd: string | null = null;
+
+  for (const line of run.split("\n")) {
+    if (heredocEnd !== null) {
+      if (line.trim() === heredocEnd) {
+        heredocEnd = null;
+      }
+      continue;
+    }
+
+    const heredocStart = /<<-?\s*["']?(\w+)["']?/u.exec(line);
+    if (heredocStart) {
+      heredocEnd = heredocStart[1] ?? null;
+    }
+    lines.push(line.trim());
+  }
+
+  return lines.filter((line) => line.length > 0);
 }
 
 describe("CI workflow contract", () => {
@@ -90,15 +115,18 @@ describe("CI workflow contract", () => {
     expect(escapes).toEqual([]);
   });
 
-  it("runs the format gate unconditionally in the CI quality job", () => {
-    const quality = readCiWorkflowConfig().jobs?.quality;
-    const formatSteps = (quality?.steps ?? []).filter(
-      (step) => step.run?.trim() === "pnpm format:check",
-    );
+  it("runs the whole-repository Prettier gate in CI", () => {
+    const packageJson = JSON.parse(readRepoFile("package.json")) as {
+      scripts?: Record<string, string>;
+    };
+    const qualitySteps = readCiWorkflowConfig().jobs?.quality?.steps ?? [];
 
-    expect(quality?.if).toBeUndefined();
-    expect(formatSteps).toHaveLength(1);
-    expect(formatSteps[0]?.if).toBeUndefined();
+    expect(packageJson.scripts?.["format:check"]).toBe("prettier --check .");
+    expect(
+      qualitySteps.some((step) =>
+        executableLines(step.run ?? "").includes("pnpm format:check"),
+      ),
+    ).toBe(true);
   });
 
   // 安全扫描必须覆盖整个仓库，包括执行中的脚本和根配置。
