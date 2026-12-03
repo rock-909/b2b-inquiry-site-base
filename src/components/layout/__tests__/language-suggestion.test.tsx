@@ -20,7 +20,11 @@ vi.mock("@/config/paths/locales-config", () => import("@/test/two-locales"));
 
 vi.mock("@/i18n/routing", () => ({
   // 测试里只记录点击，不让 jsdom 真的跳转。
-  FinalUrlLink: ({ onClick, ...props }: ComponentProps<"a">) => (
+  FinalUrlLink: ({
+    onClick,
+    prefetch: _prefetch,
+    ...props
+  }: ComponentProps<"a"> & { prefetch?: boolean | null }) => (
     <a
       {...props}
       onClick={(event) => {

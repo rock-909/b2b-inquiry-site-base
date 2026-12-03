@@ -5,7 +5,11 @@ import {
   localePrefix,
   SECOND_LOCALE,
 } from "./site-page-cases";
-import { expectHtmlLang } from "./helpers/navigation";
+import {
+  expectHtmlLang,
+  expectNoRscPrefetchOnceVisible,
+  recordRscRequests,
+} from "./helpers/navigation";
 
 declare global {
   interface Window {
@@ -316,5 +320,24 @@ test.describe("a default-language visitor", () => {
       bar.getByRole("link", { name: DEFAULT_COPY.switchAction }),
     ).toHaveAttribute("href", "/contact");
     expect(await layoutShift(page)).toBe(0);
+  });
+
+  test("on a second-language landing page does not trigger unsolicited _rsc prefetch requests while idle and still navigates on click", async ({
+    page,
+  }) => {
+    const rscRequests = recordRscRequests(page);
+
+    await page.goto(localePrefix(SECOND), { waitUntil: "networkidle" });
+    await waitForHydration(page);
+
+    const bar = suggestion(page, DEFAULT_COPY);
+    const link = bar.getByRole("link", { name: DEFAULT_COPY.switchAction });
+    await expectNoRscPrefetchOnceVisible(link, rscRequests);
+
+    await expect(link).toHaveAttribute("href", "/");
+    await link.click();
+
+    await expectHtmlLang(page, DEFAULT_LOCALE);
+    expect(new URL(page.url()).pathname).toBe("/");
   });
 });

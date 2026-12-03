@@ -91,6 +91,7 @@ export function LanguageSuggestion({ locale, copy }: LanguageSuggestionProps) {
                 <FinalUrlLink
                   href={localeSwitchHref(candidate)}
                   hrefLang={candidate}
+                  prefetch={false}
                   suppressHydrationWarning
                   onClick={() => rememberPreferredLocale(candidate)}
                   className="text-link whitespace-nowrap"

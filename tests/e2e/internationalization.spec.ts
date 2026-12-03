@@ -12,7 +12,9 @@ import { checkA11y } from "./helpers/axe";
 import {
   expectDesktopLanguageMenuKeyboardReady,
   expectHtmlLang,
+  expectNoRscPrefetchOnceVisible,
   getHeaderMobileMenuButton,
+  recordRscRequests,
 } from "./helpers/navigation";
 
 test.skip(
@@ -269,6 +271,7 @@ test.describe("Language switcher journey", () => {
     }) => {
       const pageErrors: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
+      const rscRequests = recordRscRequests(page);
       await page.goto(
         `${SECOND_PREFIX}/contact?source=language-e2e&tag=one&tag=two#inquiry`,
         { waitUntil: "domcontentloaded" },
@@ -291,6 +294,7 @@ test.describe("Language switcher journey", () => {
         "href",
         "/contact?source=language-e2e&tag=one&tag=two#inquiry",
       );
+      await expectNoRscPrefetchOnceVisible(defaultLanguage, rscRequests);
       await defaultLanguage.click();
 
       await expectHtmlLang(page, DEFAULT_LOCALE);

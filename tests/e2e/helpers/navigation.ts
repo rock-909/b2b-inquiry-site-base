@@ -48,3 +48,31 @@ export async function expectDesktopLanguageMenuKeyboardReady(
     )
     .toBe(true);
 }
+
+// Next.js 在链接进入视口后才排队自动预取，可见后留出固定观察窗口再断言。
+const RSC_PREFETCH_OBSERVATION_MS = 1500;
+
+/**
+ * 记录页面发出的所有 `_rsc` 请求，返回的数组会随请求实时增长。
+ */
+export function recordRscRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).searchParams.has("_rsc")) {
+      urls.push(request.url());
+    }
+  });
+  return urls;
+}
+
+/**
+ * 目标链接可见后观察一段固定时间，期间及之前都不应出现 `_rsc` 请求。
+ */
+export async function expectNoRscPrefetchOnceVisible(
+  link: Locator,
+  rscRequests: string[],
+): Promise<void> {
+  await expect(link).toBeVisible();
+  await link.page().waitForTimeout(RSC_PREFETCH_OBSERVATION_MS);
+  expect(rscRequests).toEqual([]);
+}
