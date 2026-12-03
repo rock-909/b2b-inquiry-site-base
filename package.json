@@ -15,7 +15,7 @@
     "type-check": "next typegen && tsc --noEmit",
     "type-check:tests": "tsc --project tsconfig.tests.json",
     "lint:check": "eslint . --ext .js,.jsx,.ts,.tsx --config eslint.config.mjs --cache --cache-location .eslintcache --max-warnings 0",
-    "format:check": "prettier --check --cache --cache-location .prettiercache .",
+    "format:check": "node scripts/quality/checks/format-check.js",
     "knip:check": "knip",
     "knip:check:production": "knip --config knip.production.json",
     "react:doctor": "node scripts/quality/checks/react-doctor.js --scope changed --include-untracked",

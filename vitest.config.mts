@@ -15,7 +15,7 @@ const SHARED_EXCLUDE = [
 
 const DOM_TEST_PATTERNS = [
   "**/*.{test,spec}.tsx",
-  "src/components/**/*.{test,spec}.ts",
+  "src/components/seo/__tests__/json-ld-script.test.ts",
   "src/lib/__tests__/utm.test.ts",
   "src/lib/cookie-consent/__tests__/*.test.ts",
 ];

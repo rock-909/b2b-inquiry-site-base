@@ -17,6 +17,7 @@ interface SemgrepRule {
 
 interface WorkflowStep {
   readonly "continue-on-error"?: boolean;
+  readonly if?: boolean | string;
   readonly name?: string;
   readonly run?: string;
 }
@@ -33,6 +34,8 @@ interface CiWorkflow {
 interface SemgrepConfig {
   readonly rules?: readonly SemgrepRule[];
 }
+
+const DISABLED_CONDITIONS = new Set(["false", "${{ false }}"]);
 
 function readCiWorkflow(): string {
   return readFileSync(CI_WORKFLOW_PATH, "utf8");
@@ -115,18 +118,14 @@ describe("CI workflow contract", () => {
     expect(escapes).toEqual([]);
   });
 
-  it("runs the whole-repository Prettier gate in CI", () => {
-    const packageJson = JSON.parse(readRepoFile("package.json")) as {
-      scripts?: Record<string, string>;
-    };
+  it("runs the format gate in an enabled CI quality step", () => {
     const qualitySteps = readCiWorkflowConfig().jobs?.quality?.steps ?? [];
 
-    expect(packageJson.scripts?.["format:check"]).toBe(
-      "prettier --check --cache --cache-location .prettiercache .",
-    );
     expect(
-      qualitySteps.some((step) =>
-        executableLines(step.run ?? "").includes("pnpm format:check"),
+      qualitySteps.some(
+        (step) =>
+          !DISABLED_CONDITIONS.has(String(step.if ?? true)) &&
+          executableLines(step.run ?? "").includes("pnpm format:check"),
       ),
     ).toBe(true);
   });

@@ -1,5 +1,7 @@
 import { vi } from "vitest";
 
+Object.defineProperty(window, "open", { value: vi.fn(), configurable: true });
+
 // jsdom 没有 matchMedia。实现必须写进 vi.fn(impl)：setup.hooks.ts 每个用例前的
 // vi.resetAllMocks() 会回到这个实现；写成 mockImplementation 会被清空成返回 undefined。
 Object.defineProperty(window, "matchMedia", {
