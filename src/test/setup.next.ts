@@ -17,5 +17,3 @@ vi.mock("next/navigation", () => ({
   permanentRedirect: vi.fn(),
   notFound: vi.fn(),
 }));
-
-Object.defineProperty(window, "open", { value: vi.fn(), configurable: true });
