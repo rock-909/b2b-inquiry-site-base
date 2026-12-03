@@ -5,7 +5,11 @@ import {
   localePrefix,
   SECOND_LOCALE,
 } from "./site-page-cases";
-import { expectHtmlLang } from "./helpers/navigation";
+import {
+  expectHtmlLang,
+  expectNoRscPrefetchOnceVisible,
+  recordRscRequests,
+} from "./helpers/navigation";
 
 declare global {
   interface Window {
@@ -321,31 +325,15 @@ test.describe("a default-language visitor", () => {
   test("on a second-language landing page does not trigger unsolicited _rsc prefetch requests while idle and still navigates on click", async ({
     page,
   }) => {
-    const rscPrefetchUrls: string[] = [];
-    page.on("request", (request) => {
-      if (new URL(request.url()).searchParams.has("_rsc")) {
-        rscPrefetchUrls.push(request.url());
-      }
-    });
+    const rscRequests = recordRscRequests(page);
 
     await page.goto(localePrefix(SECOND), { waitUntil: "networkidle" });
     await waitForHydration(page);
 
     const bar = suggestion(page, DEFAULT_COPY);
-    await expect(bar).toBeVisible();
-
-    // 等浏览器进入空闲并完成所有网络请求，确保若开启了自动预取一定已发出。
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          window.requestIdleCallback(() => resolve(), { timeout: 500 });
-        }),
-    );
-    await page.waitForLoadState("networkidle");
-
-    expect(rscPrefetchUrls).toEqual([]);
-
     const link = bar.getByRole("link", { name: DEFAULT_COPY.switchAction });
+    await expectNoRscPrefetchOnceVisible(link, rscRequests);
+
     await expect(link).toHaveAttribute("href", "/");
     await link.click();
 
