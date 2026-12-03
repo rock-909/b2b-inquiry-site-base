@@ -79,6 +79,7 @@ export function MobileLanguageSwitcher({
               key={option.locale}
               href={localeSwitchHref(option.locale)}
               hrefLang={option.locale}
+              prefetch={false}
               onClick={() => rememberPreferredLocale(option.locale)}
               className={cn(
                 "flex min-h-11 items-center justify-between rounded-[var(--control-radius)] px-3 pl-9 text-base font-medium text-muted-foreground",

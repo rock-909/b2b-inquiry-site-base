@@ -13,7 +13,10 @@ vi.hoisted(() => vi.resetModules());
 vi.mock("@/config/paths/locales-config", () => import("@/test/two-locales"));
 
 vi.mock("@/i18n/routing", () => ({
-  FinalUrlLink: (props: ComponentProps<"a">) => <a {...props} />,
+  FinalUrlLink: ({
+    prefetch: _prefetch,
+    ...props
+  }: ComponentProps<"a"> & { prefetch?: boolean | null }) => <a {...props} />,
   usePathname: () => "/contact",
 }));
 
