@@ -269,6 +269,12 @@ test.describe("Language switcher journey", () => {
     }) => {
       const pageErrors: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
+      const rscPrefetchUrls: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).searchParams.has("_rsc")) {
+          rscPrefetchUrls.push(request.url());
+        }
+      });
       await page.goto(
         `${SECOND_PREFIX}/contact?source=language-e2e&tag=one&tag=two#inquiry`,
         { waitUntil: "domcontentloaded" },
@@ -291,6 +297,18 @@ test.describe("Language switcher journey", () => {
         "href",
         "/contact?source=language-e2e&tag=one&tag=two#inquiry",
       );
+      await expect(defaultLanguage).toBeVisible();
+
+      // 语言选项可见后等浏览器空闲，若开启了自动预取此时一定已发出。
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            window.requestIdleCallback(() => resolve(), { timeout: 500 });
+          }),
+      );
+      await page.waitForLoadState("networkidle");
+      expect(rscPrefetchUrls).toEqual([]);
+
       await defaultLanguage.click();
 
       await expectHtmlLang(page, DEFAULT_LOCALE);
