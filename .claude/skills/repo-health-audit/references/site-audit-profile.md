@@ -22,7 +22,6 @@ legacy starter profiles that do not describe this repository.
   - `.claude/rules/security.md`
 - Messages:
   - `messages/base/**`
-  - `messages/base/{locale}/messages.json`
   - `.claude/rules/i18n.md`
 - Launch/release proof:
   - `docs/派生项目交接.md`
@@ -36,8 +35,6 @@ legacy starter profiles that do not describe this repository.
 
 - generated output: `.next/**`, `.open-next/**`, `.wrangler/**`
 - local scratch: `.codex/.tmp/**`, `.omx/**`
-- old starter/profile references that are not active runtime, rules, tests, or
-  current docs
 
 ## Proof split
 
