@@ -13,8 +13,8 @@ paths:
 
 ## TypeScript
 
-Keep production code within the current `tsconfig.json` and lint boundaries;
-do not weaken them incidentally.
+Keep production code within the current `tsconfig.json`, lint, and build gate
+boundaries; do not weaken them incidentally.
 
 ## Naming
 

@@ -47,8 +47,10 @@ that behavior breaks.
 - Do not protect exact prose, file layout, counts, deleted names, or historical
   refactors unless they are a current external contract.
 
-Use a deliberate negative check when an assertion is new, surprising, or
-replacing another protection. Full mutation testing is optional.
+Use a deliberate negative check for bug fixes, new critical or counter-intuitive
+assertions, and test rewrites that replace another protection; routine
+refactors and small test additions do not require one. Full mutation testing is
+optional.
 
 ## Coverage ownership
 

@@ -1,5 +1,5 @@
 # no-mistakes 门禁配置（仅从默认分支读取）。
-# 审查 agent（review_agents.reviewer）、模型与推理档位在操作者的全局 no-mistakes 配置中设定，不在本文件；其余步骤均由 Claude 执行。
+# 审查 agent（review_agents.reviewer）、模型与推理档位在操作者的全局 no-mistakes 配置中设定，不在本文件。
 agent: claude
 
 commands:
