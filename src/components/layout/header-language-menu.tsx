@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Check, ChevronDown, Globe } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { FinalUrlLink, usePathname } from "@/i18n/routing";
@@ -20,6 +20,11 @@ import {
   DropdownMenuPositioner,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+interface LanguageMenuState {
+  open: boolean;
+  pathname: string;
+}
 
 interface HeaderLanguageMenuProps {
   initialOpen?: boolean;
@@ -41,22 +46,22 @@ export function HeaderLanguageMenu({
   const currentLocale = locale;
   const currentLanguageLabel = LOCALES_CONFIG.displayNames[currentLocale];
   const localeSwitchHref = useLocaleSwitchHref(pathname);
-  const [open, setOpen] = useState(initialOpen);
-  const previousPathname = useRef(pathname);
-
-  useEffect(() => {
-    if (previousPathname.current === pathname) return;
-    previousPathname.current = pathname;
-    // eslint-disable-next-line react-you-might-not-need-an-effect/no-derived-state -- 持久 Header 切路由时必须关闭已打开菜单，避免返回旧路径重开；这不是展示派生状态。
-    setOpen(() => false);
-  }, [pathname]);
+  const [menuState, setMenuState] = useState<LanguageMenuState>(() => ({
+    open: initialOpen,
+    pathname,
+  }));
+  // 持久页头切路由时在渲染期清掉保存的展开状态，返回旧路径时菜单不会重开。
+  if (menuState.pathname !== pathname) {
+    setMenuState({ open: false, pathname });
+  }
+  const open = menuState.pathname === pathname && menuState.open;
 
   return (
     <DropdownMenu
       modal={false}
       highlightItemOnHover={false}
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(nextOpen) => setMenuState({ open: nextOpen, pathname })}
     >
       <DropdownMenuTrigger
         type="button"

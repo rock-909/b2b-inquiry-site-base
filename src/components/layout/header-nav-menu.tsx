@@ -259,7 +259,11 @@ export function HeaderNavMenuBar({ items }: { items: HeaderNavItem[] }) {
   const listRef = useRef<HTMLUListElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [openState, setOpenState] = useState<OpenState | null>(null);
-  // 换路由即视为关闭，不依赖组件卸载。
+  // 换路由即视为关闭，不依赖组件卸载：在渲染期清掉保存的展开状态，
+  // 浏览器后退/前进回到原路径时旧面板不会复活。
+  if (openState && openState.pathname !== pathname) {
+    setOpenState(null);
+  }
   const openKey =
     openState && openState.pathname === pathname ? openState.key : null;
 
