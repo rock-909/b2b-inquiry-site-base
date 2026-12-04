@@ -5,7 +5,7 @@ description: Perform a read-only whole-repository code review of this B2B site, 
 
 # Repo Health Audit
 
-This is the Claude-local entrypoint for site audits.
+This is the repo-local entrypoint for site audits.
 
 For questions about the audit method, read only the relevant guidance and
 answer the question; do not run the audit workflow below.

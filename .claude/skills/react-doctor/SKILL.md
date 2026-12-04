@@ -1,21 +1,26 @@
 ---
 name: react-doctor
-description: Run the project CI gate after React/Next.js code changes, or triage React Doctor diagnostics. Not for unrelated scripts, configuration, or documentation cleanup.
+description: Triage React Doctor diagnostics or maintain doctor.config.json exceptions. Not for routine React/Next.js edits without React Doctor findings, or for unrelated scripts, configuration, or documentation cleanup.
 ---
 
-# React Doctor for Claude Code
+# React Doctor
 
-Use this skill after React/Next.js changes and before saying the work is done.
+Use this skill to triage React Doctor diagnostics or maintain
+`doctor.config.json` exceptions. Routine React/Next.js changes do not need a
+local run.
 
-## Required command
+## Command
 
-Run the project error gate:
+The CI `quality` job runs the project error gate on the files changed in each
+PR and is the blocking check. Run it locally only while triaging diagnostics or
+maintaining exceptions:
 
 ```bash
 pnpm react:doctor
 ```
 
-This is blocking. React Doctor errors and warnings must be fixed before completion.
+React Doctor errors and warnings in changed files fail the CI `quality` job and
+must be fixed before merge.
 
 ## Warning review
 
