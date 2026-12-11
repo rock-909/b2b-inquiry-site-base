@@ -139,6 +139,47 @@ describe("client-boundary build artifacts", () => {
     ]);
   });
 
+  it("reads sources from index-map sections when top-level sources is empty", () => {
+    const rootDir = createFixture({});
+    buildInquiryFormChunkFixture(rootDir);
+    const mapPath = path.join(
+      rootDir,
+      ".next/static/chunks/inquiry-live.js.map",
+    );
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- test fixture path is inside a test-owned temporary directory
+    fs.writeFileSync(
+      mapPath,
+      `${JSON.stringify({
+        version: 3,
+        sources: [],
+        sections: [
+          {
+            offset: { line: 0, column: 0 },
+            map: {
+              version: 3,
+              sources: [
+                `turbopack:///[project]/${INQUIRY_FORM_SOURCE}`,
+                "turbopack:///[project]/node_modules/zod/v4/core/core.js",
+              ],
+              mappings: "",
+            },
+          },
+          {
+            offset: { line: 1, column: 0 },
+            map: { version: 3, sources: [], mappings: "" },
+          },
+        ],
+      })}\n`,
+    );
+
+    expect(collectInquiryFormBuildArtifactFindings(rootDir)).toEqual([
+      {
+        error:
+          "forbidden InquiryForm client dependency in sourcemap: zod: turbopack:///[project]/node_modules/zod/v4/core/core.js",
+      },
+    ]);
+  });
+
   it("fails when an unrelated safe sourcemap would have passed the old map scan", () => {
     const rootDir = createFixture({});
     const chunksDir = path.join(rootDir, ".next/static/chunks");

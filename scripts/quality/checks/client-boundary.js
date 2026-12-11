@@ -50,6 +50,16 @@ function chunkContainsInquiryFormMarker(chunkPath) {
   return fs.readFileSync(chunkPath, "utf8").includes(INQUIRY_FORM_CHUNK_MARKER);
 }
 
+// Turbopack 可能产出带 sections 的 index map，顶层 sources 为空，需合并各 section 的 sources
+function collectSourceMapSources(sourceMap) {
+  return [
+    ...(sourceMap.sources ?? []),
+    ...(sourceMap.sections ?? []).flatMap(
+      (section) => section.map?.sources ?? [],
+    ),
+  ];
+}
+
 function mapReferencesInquiryFormSources(sources) {
   return sources.some((source) => source.includes(INQUIRY_FORM_SOURCE));
 }
@@ -164,7 +174,7 @@ function collectInquiryFormBuildArtifactFindings(
   }
 
   const mapPath = resolvedMap.mapPath;
-  const sources = readJson(mapPath).sources ?? [];
+  const sources = collectSourceMapSources(readJson(mapPath));
   if (!mapReferencesInquiryFormSources(sources)) {
     findings.push(
       createBuildArtifactError(
