@@ -265,6 +265,75 @@ describe("client-boundary build artifacts", () => {
       ]);
     });
 
+    it("fails closed when a section's sections field is not an array", () => {
+      const rootDir = createFixture({});
+      buildInquiryFormChunkFixture(rootDir);
+      writeIndexMap(rootDir, [
+        formSection,
+        {
+          offset: { line: 1, column: 0 },
+          map: {
+            sources: [],
+            sections: {
+              map: {
+                sources: [
+                  "turbopack:///[project]/node_modules/zod/v4/core/core.js",
+                ],
+              },
+            },
+          },
+        },
+      ]);
+
+      expect(collectInquiryFormBuildArtifactFindings(rootDir)).toEqual([
+        {
+          error:
+            "unreadable InquiryForm client chunk sourcemap: sections[1].map.sections is not an array",
+        },
+      ]);
+    });
+
+    it("fails closed when a section's sources field is not an array", () => {
+      const rootDir = createFixture({});
+      buildInquiryFormChunkFixture(rootDir);
+      writeIndexMap(rootDir, [
+        formSection,
+        {
+          offset: { line: 1, column: 0 },
+          map: {
+            sources: "turbopack:///[project]/node_modules/zod/v4/core/core.js",
+            sections: [],
+          },
+        },
+      ]);
+
+      expect(collectInquiryFormBuildArtifactFindings(rootDir)).toEqual([
+        {
+          error:
+            "unreadable InquiryForm client chunk sourcemap: sections[1].map.sources is not an array",
+        },
+      ]);
+    });
+
+    it("fails closed when a section's sources contain a non-string entry", () => {
+      const rootDir = createFixture({});
+      buildInquiryFormChunkFixture(rootDir);
+      writeIndexMap(rootDir, [
+        formSection,
+        {
+          offset: { line: 1, column: 0 },
+          map: { version: 3, sources: [null], mappings: "" },
+        },
+      ]);
+
+      expect(collectInquiryFormBuildArtifactFindings(rootDir)).toEqual([
+        {
+          error:
+            "unreadable InquiryForm client chunk sourcemap: sections[1].map.sources[0] is not a string",
+        },
+      ]);
+    });
+
     it("passes when a section legitimately lists no sources", () => {
       const rootDir = createFixture({});
       buildInquiryFormChunkFixture(rootDir);

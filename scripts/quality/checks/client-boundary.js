@@ -62,8 +62,8 @@ function collectSourceMapSources(sourceMap, location = "sourcemap") {
     return { sources: [], errors: [`${location} is not an object`] };
   }
 
-  const hasSources = Array.isArray(sourceMap.sources);
-  const hasSections = Array.isArray(sourceMap.sections);
+  const hasSources = "sources" in sourceMap;
+  const hasSections = "sections" in sourceMap;
   if (!hasSources && !hasSections) {
     return {
       sources: [],
@@ -71,9 +71,24 @@ function collectSourceMapSources(sourceMap, location = "sourcemap") {
     };
   }
 
-  const sources = hasSources ? [...sourceMap.sources] : [];
+  const sources = [];
   const errors = [];
-  if (hasSections) {
+  if (hasSources) {
+    if (!Array.isArray(sourceMap.sources)) {
+      errors.push(`${location}.sources is not an array`);
+    } else {
+      for (const [index, source] of sourceMap.sources.entries()) {
+        if (typeof source === "string") {
+          sources.push(source);
+        } else {
+          errors.push(`${location}.sources[${index}] is not a string`);
+        }
+      }
+    }
+  }
+  if (hasSections && !Array.isArray(sourceMap.sections)) {
+    errors.push(`${location}.sections is not an array`);
+  } else if (hasSections) {
     for (const [index, section] of sourceMap.sections.entries()) {
       const nested = collectSourceMapSources(
         section?.map,
