@@ -68,7 +68,7 @@ export default function GlobalError({ error, retry }: GlobalErrorProps) {
               >
                 {translations.tryAgain}
               </button>
-              {/* 根布局已经失败，用整页跳转而不是客户端路由。 */}
+              {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- 根布局已经失败，用整页跳转而不是客户端路由。 */}
               <a
                 href={HOME_HREF}
                 className="inline-flex h-[var(--button-height-default)] w-full shrink-0 items-center justify-center rounded-[var(--button-radius)] border-2 border-[var(--button-outline-border)] bg-transparent px-5 py-2.5 text-sm font-semibold text-[var(--button-outline-fg)] transition-colors duration-150 hover:bg-[var(--button-outline-hover-bg)]"
