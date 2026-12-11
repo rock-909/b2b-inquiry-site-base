@@ -266,7 +266,6 @@ export function TurnstileWidget({
       onSuccess(TURNSTILE_BYPASS_TOKEN);
     } else if (isTestMode) {
       autoResolveTriggeredRef.current = true;
-      // eslint-disable-next-line react-you-might-not-need-an-effect/no-pass-data-to-parent -- Preview test mode must settle the same parent token contract as the external widget callback.
       onSuccess(TURNSTILE_DUMMY_TEST_TOKEN);
     }
   }, [isBypassMode, isTestMode, onSuccess]);
