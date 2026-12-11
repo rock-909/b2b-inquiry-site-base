@@ -50,14 +50,43 @@ function chunkContainsInquiryFormMarker(chunkPath) {
   return fs.readFileSync(chunkPath, "utf8").includes(INQUIRY_FORM_CHUNK_MARKER);
 }
 
-// Turbopack 可能产出带 sections 的 index map，顶层 sources 为空，需合并各 section 的 sources
-function collectSourceMapSources(sourceMap) {
-  return [
-    ...(sourceMap.sources ?? []),
-    ...(sourceMap.sections ?? []).flatMap(
-      (section) => section.map?.sources ?? [],
-    ),
-  ];
+// Turbopack 可能产出带 sections 的 index map（可嵌套），顶层 sources 为空。
+// 逐层收集各段 sources；合法的空 sources 数组保留为有效，
+// 读不出来源的结构记为错误，使检查失败而不是被当作空列表放过。
+function collectSourceMapSources(sourceMap, location = "sourcemap") {
+  if (
+    sourceMap === null ||
+    typeof sourceMap !== "object" ||
+    Array.isArray(sourceMap)
+  ) {
+    return { sources: [], errors: [`${location} is not an object`] };
+  }
+
+  const hasSources = Array.isArray(sourceMap.sources);
+  const hasSections = Array.isArray(sourceMap.sections);
+  if (!hasSources && !hasSections) {
+    return {
+      sources: [],
+      errors: [`${location} has neither a sources array nor sections`],
+    };
+  }
+
+  const sources = hasSources ? [...sourceMap.sources] : [];
+  const errors = [];
+  if (hasSections) {
+    for (const [index, section] of sourceMap.sections.entries()) {
+      const nested = collectSourceMapSources(
+        section?.map,
+        location === "sourcemap"
+          ? `sections[${index}].map`
+          : `${location}.sections[${index}].map`,
+      );
+      sources.push(...nested.sources);
+      errors.push(...nested.errors);
+    }
+  }
+
+  return { sources, errors };
 }
 
 function mapReferencesInquiryFormSources(sources) {
@@ -174,7 +203,16 @@ function collectInquiryFormBuildArtifactFindings(
   }
 
   const mapPath = resolvedMap.mapPath;
-  const sources = collectSourceMapSources(readJson(mapPath));
+  const { sources, errors: sourceMapErrors } = collectSourceMapSources(
+    readJson(mapPath),
+  );
+  for (const sourceMapError of sourceMapErrors) {
+    findings.push(
+      createBuildArtifactError(
+        `unreadable InquiryForm client chunk sourcemap: ${sourceMapError}`,
+      ),
+    );
+  }
   if (!mapReferencesInquiryFormSources(sources)) {
     findings.push(
       createBuildArtifactError(
