@@ -23,7 +23,7 @@ function loadPublicLaunchInput() {
   return require("../../../src/config/single-site");
 }
 
-// Node 24 原生剥离类型即可加载这个无别名、无副作用的模块，不需要 tsx。
+// Node 26 原生剥离类型即可加载这个无别名、无副作用的模块，不需要 tsx。
 function loadEnvFormats() {
   return require("../../../src/lib/env-formats.ts");
 }
