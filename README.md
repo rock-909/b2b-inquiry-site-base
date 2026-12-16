@@ -17,7 +17,7 @@ B2B 询盘站模板，提供联系和询盘转化基础能力，内置英语/西
 
 ## 快速开始
 
-环境要求：Node 24（版本见 `.node-version`）、pnpm 11（版本见 `package.json`，建议先执行 `corepack enable`）。
+环境要求：Node 26（版本见 `.node-version`）、pnpm 12（精确版本见 `package.json` 的 `packageManager`；Node 26 不再自带 corepack，请直接全局安装该版本）。
 
 ```bash
 pnpm install
