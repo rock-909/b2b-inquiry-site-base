@@ -110,6 +110,176 @@ for (const initiallyOpen of [false, true]) {
   });
 }
 
+for (const key of ["Enter", "Space", "ArrowDown", "ArrowUp"] as const) {
+  test(`desktop language switcher opens on first ${key} activation and returns focus on Escape`, async ({
+    page,
+  }) => {
+    test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/contact");
+    await page.waitForLoadState("networkidle");
+
+    const trigger = page.locator(
+      "header button[data-testid='language-toggle-button']",
+    );
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press(key);
+    await expect(page.getByTestId("language-dropdown-content")).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("language-dropdown-content")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}
+
+test("desktop language switcher keeps focus during delayed chunk load and does not drop to BODY", async ({
+  page,
+}) => {
+  test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/contact");
+  await page.waitForLoadState("networkidle");
+
+  let releaseChunk!: () => void;
+  const chunkGate = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
+  let chunkRequested!: () => void;
+  const chunkRequestSeen = new Promise<void>((resolve) => {
+    chunkRequested = resolve;
+  });
+  await page.route("**/_next/static/chunks/**", async (route) => {
+    chunkRequested();
+    await chunkGate;
+    await route.continue();
+  });
+
+  try {
+    const trigger = page.locator(
+      "header button[data-testid='language-toggle-button']",
+    );
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await expect(trigger).toBeFocused();
+
+    // 在分块加载期间监听 focusout，确认焦点不会跌落到 BODY。
+    await page.evaluate(() => {
+      const win = window as unknown as { __droppedToBodyDuringLoad?: boolean };
+      win.__droppedToBodyDuringLoad = false;
+      document.addEventListener("focusout", () => {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) {
+            win.__droppedToBodyDuringLoad = true;
+          }
+        });
+      });
+    });
+
+    await page.keyboard.press("Enter");
+    await chunkRequestSeen;
+    await expect(trigger).toHaveAttribute("aria-busy", "true");
+    await expect(trigger).toBeFocused();
+
+    const droppedDuringLoad = await page.evaluate(
+      () =>
+        (window as unknown as { __droppedToBodyDuringLoad?: boolean })
+          .__droppedToBodyDuringLoad === true,
+    );
+    expect(droppedDuringLoad).toBe(false);
+
+    releaseChunk();
+    await expect(page.getByTestId("language-dropdown-content")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  } finally {
+    releaseChunk();
+  }
+});
+
+test("desktop language switcher does not steal focus if user tabs away during delayed chunk load", async ({
+  page,
+}) => {
+  test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/contact");
+  await page.waitForLoadState("networkidle");
+
+  let releaseChunk!: () => void;
+  const chunkGate = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
+  let chunkRequested!: () => void;
+  const chunkRequestSeen = new Promise<void>((resolve) => {
+    chunkRequested = resolve;
+  });
+  await page.route("**/_next/static/chunks/**", async (route) => {
+    chunkRequested();
+    await chunkGate;
+    await route.continue();
+  });
+
+  try {
+    const trigger = page.locator(
+      "header button[data-testid='language-toggle-button']",
+    );
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await page.keyboard.press("ArrowDown");
+    await chunkRequestSeen;
+    await expect(trigger).toHaveAttribute("aria-busy", "true");
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press("Tab");
+    const activeBeforeRelease = await page.evaluate(() => {
+      const element = document.activeElement;
+      return {
+        tagName: element?.tagName ?? null,
+        testId: element?.getAttribute("data-testid") ?? null,
+        text: element?.textContent?.trim() ?? null,
+      };
+    });
+    expect(activeBeforeRelease.tagName).not.toBe("BODY");
+    expect(activeBeforeRelease.testId).not.toBe("language-toggle-button");
+
+    releaseChunk();
+    await page.waitForLoadState("networkidle");
+
+    await expect(page.getByTestId("language-dropdown-content")).toHaveCount(0);
+    const activeAfterRelease = await page.evaluate(() => {
+      const element = document.activeElement;
+      return {
+        tagName: element?.tagName ?? null,
+        testId: element?.getAttribute("data-testid") ?? null,
+        text: element?.textContent?.trim() ?? null,
+      };
+    });
+    expect(activeAfterRelease).toEqual(activeBeforeRelease);
+  } finally {
+    releaseChunk();
+  }
+});
+
+test("desktop language switcher opens on normal click activation", async ({
+  page,
+}) => {
+  test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/contact");
+  await page.waitForLoadState("networkidle");
+
+  const trigger = page.locator(
+    "header button[data-testid='language-toggle-button']",
+  );
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+  await expect(page.getByTestId("language-dropdown-content")).toBeVisible();
+  await expect(page.getByTestId(`language-option-${SECOND}`)).toBeVisible();
+});
+
 for (const locale of LOCALES_CONFIG.locales) {
   const path = localizePath(locale, "/contact");
   const target = locale === DEFAULT_LOCALE ? SECOND : DEFAULT_LOCALE;
