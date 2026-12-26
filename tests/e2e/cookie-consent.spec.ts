@@ -393,7 +393,7 @@ async function assertShortViewportTabTraversal(
 
 test.describe("short-viewport usability and normal-height preservation", () => {
   for (const viewport of [
-    // 640x360 is 1280x720 at 200% zoom equivalent; 568x320 is short landscape mobile.
+    // 640x360 等效 1280x720 下 200% 缩放；568x320 为低高度横屏手机。
     { name: "640x360 (200% zoom equivalent)", width: 640, height: 360 },
     { name: "568x320 (short landscape mobile)", width: 568, height: 320 },
   ] as const) {
@@ -411,6 +411,12 @@ test.describe("short-viewport usability and normal-height preservation", () => {
       await expect(
         page.getByRole("button", { name: theme.switchToSystem }),
       ).toBeEnabled();
+
+      // 首访不抢焦：初始加载后焦点不应落入同意卡片。
+      const initialFocusInBanner = await page.evaluate(
+        () => document.activeElement?.closest("[data-cookie-banner]") !== null,
+      );
+      expect(initialFocusInBanner).toBe(false);
 
       await expect
         .poll(() =>
@@ -449,7 +455,7 @@ test.describe("short-viewport usability and normal-height preservation", () => {
       expect(layout.scrollPaddingBottom).toBe("0px");
       expect(layout.hasHorizontalOverflow).toBe(false);
 
-      // Expand preferences and verify all controls stay reachable, visible, and free of scroll traps.
+      // 展开偏好设置并验证所有控件可见、可到达，且无嵌套滚动陷阱。
       await banner.getByRole("button", { name: cookie.customize }).click();
       const analyticsCheckbox = banner.getByRole("checkbox", {
         name: cookie.analytics,
@@ -508,13 +514,13 @@ test.describe("short-viewport usability and normal-height preservation", () => {
         expect(visibleInViewport).toBe(true);
       }
 
-      // First-visit Tab navigation through header, main form, footer, and cookie banner:
-      // every focused element must intersect the viewport and pass center hit-testing.
+      // 首访按 Tab 依次经过页头、主表单、页脚与同意卡片：
+      // 每个获焦控件都必须落在视窗内并通过中心命中测试。
       await page.goto("/contact");
       await expect(banner).toBeVisible();
       await assertShortViewportTabTraversal(page);
 
-      // Toggle switches, save consent, verify persistence, and reopen via footer settings event.
+      // 切换开关、保存同意、验证持久化，并在两种状态下从页脚重开。
       await banner.getByRole("button", { name: cookie.customize }).click();
       await banner.getByRole("checkbox", { name: cookie.analytics }).check();
       await banner.getByRole("button", { name: cookie.saveChoices }).click();
@@ -531,6 +537,104 @@ test.describe("short-viewport usability and normal-height preservation", () => {
 
       await page.getByRole("button", { name: cookie.settings }).click();
       await expect(banner).toBeVisible();
+    });
+
+    test(`reveals and focuses cookie controls when reopened via Enter at ${viewport.name} (unselected and already selected)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await page.goto("/contact");
+      const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+      const banner = page.getByRole("region", { name: cookie.title });
+      const settingsButton = page.getByRole("button", {
+        name: cookie.settings,
+      });
+      const customizeButton = banner.getByRole("button", {
+        name: cookie.customize,
+      });
+      await expect(banner).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: theme.switchToSystem }),
+      ).toBeEnabled();
+
+      const assertFocusedCustomizeInViewportAndOperable = async () => {
+        await expect(customizeButton).toBeFocused();
+        const state = await customizeButton.evaluate((element) => {
+          const rect = element.getBoundingClientRect();
+          const left = Math.max(rect.left, 0);
+          const right = Math.min(rect.right, window.innerWidth);
+          const top = Math.max(rect.top, 0);
+          const bottom = Math.min(rect.bottom, window.innerHeight);
+          const inViewport =
+            rect.top >= 0 &&
+            rect.bottom <= window.innerHeight &&
+            right - left >= 1 &&
+            bottom - top >= 1;
+          const hit = inViewport
+            ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+            : null;
+          return {
+            inViewport,
+            hitSelf: hit !== null && element.contains(hit),
+          };
+        });
+        expect(state.inViewport).toBe(true);
+        expect(state.hitSelf).toBe(true);
+
+        // 获焦后直接按 Enter 可展开分类偏好并操作。
+        await page.keyboard.press("Enter");
+        await expect(
+          banner.getByRole("checkbox", { name: cookie.analytics }),
+        ).toBeVisible();
+      };
+
+      // 场景 1：首次未选，把页脚「Cookie settings」滚到视窗下缘、卡片仍在屏外时按 Enter。
+      const beforeUnselected = await settingsButton.evaluate((button) => {
+        const buttonRect = button.getBoundingClientRect();
+        const targetScrollY =
+          window.scrollY + buttonRect.bottom - window.innerHeight + 8;
+        window.scrollTo(0, Math.max(0, targetScrollY));
+        button.focus({ preventScroll: true });
+        const afterButton = button.getBoundingClientRect();
+        const bannerRect = document
+          .querySelector<HTMLElement>("[data-cookie-banner]")!
+          .getBoundingClientRect();
+        return {
+          buttonInViewport:
+            afterButton.top >= 0 && afterButton.bottom <= window.innerHeight,
+          bannerOffscreenBelow: bannerRect.top >= window.innerHeight,
+        };
+      });
+      expect(beforeUnselected.buttonInViewport).toBe(true);
+      expect(beforeUnselected.bannerOffscreenBelow).toBe(true);
+
+      await page.keyboard.press("Enter");
+      await assertFocusedCustomizeInViewportAndOperable();
+
+      // 场景 2：已有选择后重开，把页脚「Cookie settings」滚到视窗下缘并按 Enter。
+      await banner.getByRole("button", { name: cookie.acceptAll }).click();
+      await expect(banner).toBeHidden();
+
+      const beforeSelected = await settingsButton.evaluate((button) => {
+        const buttonRect = button.getBoundingClientRect();
+        const targetScrollY =
+          window.scrollY + buttonRect.bottom - window.innerHeight + 8;
+        window.scrollTo(0, Math.max(0, targetScrollY));
+        button.focus({ preventScroll: true });
+        const afterButton = button.getBoundingClientRect();
+        return {
+          buttonInViewport:
+            afterButton.top >= 0 && afterButton.bottom <= window.innerHeight,
+        };
+      });
+      expect(beforeSelected.buttonInViewport).toBe(true);
+
+      await page.keyboard.press("Enter");
+      await expect(banner).toBeVisible();
+      await assertFocusedCustomizeInViewportAndOperable();
     });
   }
 

@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+  type RefObject,
+} from "react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/routing";
 import { Button } from "@/components/ui/button";
@@ -9,24 +16,11 @@ const CSS_VAR_BANNER_HEIGHT = "--cookie-banner-height";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
 const SHORT_VIEWPORT_MEDIA_QUERY = "(max-height: 480px)";
 
-export function CookieBanner({
-  hidden = false,
-  onAccept,
-  onReject,
-  onSave,
-}: {
-  /** 服务端输出时隐藏，html[data-consent-pending] 可在首帧让它显示。 */
-  hidden?: boolean;
-  onAccept: () => void;
-  onReject: () => void;
-  onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
-}) {
-  const t = useTranslations("cookie");
-  const [analytics, setAnalytics] = useState(false);
-  const [advertising, setAdvertising] = useState(false);
-  const [customizing, setCustomizing] = useState(false);
-  const bannerRef = useRef<HTMLDivElement>(null);
+export interface CookieBannerHandle {
+  reveal: () => void;
+}
 
+function useBannerHeightCssVar(bannerRef: RefObject<HTMLDivElement | null>) {
   useEffect(() => {
     const banner = bannerRef.current;
     if (!banner) return undefined;
@@ -49,7 +43,45 @@ export function CookieBanner({
       shortViewport.removeEventListener("change", updateHeight);
       document.documentElement.style.setProperty(CSS_VAR_BANNER_HEIGHT, "0px");
     };
-  }, []);
+  }, [bannerRef]);
+}
+
+export function CookieBanner({
+  ref,
+  hidden = false,
+  onAccept,
+  onReject,
+  onSave,
+}: {
+  ref?: Ref<CookieBannerHandle>;
+  /** 服务端输出时隐藏，html[data-consent-pending] 可在首帧让它显示。 */
+  hidden?: boolean;
+  onAccept: () => void;
+  onReject: () => void;
+  onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
+}) {
+  const t = useTranslations("cookie");
+  const [analytics, setAnalytics] = useState(false);
+  const [advertising, setAdvertising] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const firstActionRef = useRef<HTMLButtonElement>(null);
+
+  useBannerHeightCssVar(bannerRef);
+
+  // 短视窗下卡片位于页脚后的普通文档流中，仅在页脚主动重开时滚动显露并移焦，首访不抢焦。
+  useImperativeHandle(
+    ref,
+    () => ({
+      reveal: () => {
+        const banner = bannerRef.current;
+        if (!banner || banner.hidden) return;
+        banner.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        firstActionRef.current?.focus();
+      },
+    }),
+    [],
+  );
 
   const save = () => onSave({ analytics, advertising });
 
@@ -106,6 +138,7 @@ export function CookieBanner({
         {/* 手机上「自定义」是行首的文字链接，与两个按钮同一行，卡片少占一行；sm 起恢复描边按钮。 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:flex-nowrap sm:justify-between">
           <Button
+            ref={firstActionRef}
             variant="outline"
             size="sm"
             className="max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground"

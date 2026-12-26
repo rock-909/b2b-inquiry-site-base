@@ -1,10 +1,15 @@
+import { useImperativeHandle, type Ref } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CookieBannerHandle } from "@/components/cookie/cookie-banner";
 import { CookieConsentIsland } from "@/components/cookie/cookie-consent-island";
 import { CookieSettingsButton } from "@/components/cookie/cookie-settings-button";
 import { storeAttributionData } from "@/lib/marketing/utm";
 
-const { controllerLoaded } = vi.hoisted(() => ({ controllerLoaded: vi.fn() }));
+const { controllerLoaded, revealBanner } = vi.hoisted(() => ({
+  controllerLoaded: vi.fn(),
+  revealBanner: vi.fn(),
+}));
 
 // 工厂只在控制器模块首次被加载时执行，用来证明未配置 GA 时不下载它。
 vi.mock(
@@ -17,26 +22,31 @@ vi.mock(
 
 vi.mock("@/components/cookie/cookie-banner", () => ({
   CookieBanner: ({
+    ref,
     hidden,
     onAccept,
     onSave,
   }: {
+    ref?: Ref<CookieBannerHandle>;
     hidden: boolean;
     onAccept: () => void;
     onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
-  }) => (
-    <div hidden={hidden}>
-      <button type="button" onClick={onAccept}>
-        allow
-      </button>
-      <button
-        type="button"
-        onClick={() => onSave({ analytics: true, advertising: false })}
-      >
-        analytics only
-      </button>
-    </div>
-  ),
+  }) => {
+    useImperativeHandle(ref, () => ({ reveal: revealBanner }), []);
+    return (
+      <div hidden={hidden}>
+        <button type="button" onClick={onAccept}>
+          allow
+        </button>
+        <button
+          type="button"
+          onClick={() => onSave({ analytics: true, advertising: false })}
+        >
+          analytics only
+        </button>
+      </div>
+    );
+  },
 }));
 
 vi.mock("@/components/monitoring/enterprise-analytics-island", () => ({
@@ -58,6 +68,7 @@ vi.mock("@/components/monitoring/enterprise-analytics-island", () => ({
 describe("CookieConsentIsland", () => {
   beforeEach(() => {
     localStorage.clear();
+    revealBanner.mockClear();
     vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "");
   });
 
@@ -148,6 +159,43 @@ describe("CookieConsentIsland", () => {
       "data-allowed",
       "false",
     );
+  });
+
+  it("calls reveal() only on explicit footer reopen, not on first visit or cross-tab withdrawal", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TEST");
+    render(
+      <>
+        <CookieConsentIsland />
+        <CookieSettingsButton label="Cookie settings" />
+      </>,
+    );
+
+    const allow = await screen.findByRole("button", { name: "allow" });
+    // 首访不调用 reveal。
+    expect(revealBanner).not.toHaveBeenCalled();
+
+    // 首次未选时点击页脚按钮，仍会显露并移焦到已挂载卡片。
+    fireEvent.click(screen.getByRole("button", { name: "Cookie settings" }));
+    expect(revealBanner).toHaveBeenCalledTimes(1);
+
+    // 保存选择后重开会在卡片重新挂载后触发一次 reveal。
+    fireEvent.click(allow);
+    fireEvent.click(screen.getByRole("button", { name: "Cookie settings" }));
+    expect(revealBanner).toHaveBeenCalledTimes(2);
+
+    // 再次保存后若由其他标签页撤回同意，不抢焦。
+    fireEvent.click(screen.getByRole("button", { name: "allow" }));
+    localStorage.removeItem("cookie-consent");
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "cookie-consent",
+          oldValue: "{}",
+          newValue: null,
+        }),
+      );
+    });
+    expect(revealBanner).toHaveBeenCalledTimes(2);
   });
 
   describe("Google Ads click id from an ad landing", () => {

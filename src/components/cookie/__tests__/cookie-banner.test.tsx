@@ -1,6 +1,10 @@
+import { createRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { CookieBanner } from "@/components/cookie/cookie-banner";
+import {
+  CookieBanner,
+  type CookieBannerHandle,
+} from "@/components/cookie/cookie-banner";
 import { createMockTranslations } from "@/test/utils";
 
 // 文案取自真实消息包：断言的是每个 key 落在了哪个控件上。
@@ -201,6 +205,46 @@ describe("CookieBanner", () => {
     } finally {
       styleSpy.mockRestore();
       rectSpy.mockRestore();
+    }
+  });
+
+  it("does not steal focus on first render, and reveals + focuses Customize on explicit reveal()", () => {
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    try {
+      const handleRef = createRef<CookieBannerHandle>();
+      const handlers = {
+        onAccept: vi.fn(),
+        onReject: vi.fn(),
+        onSave: vi.fn(),
+      };
+      render(<CookieBanner ref={handleRef} {...handlers} />);
+      const customize = screen.getByRole("button", {
+        name: t("cookie.customize"),
+      });
+
+      // 首访不主动滚屏或抢焦。
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(customize).not.toHaveFocus();
+
+      // 首次从页脚重开时滚入视窗并将焦点移至首个操作按钮。
+      handleRef.current?.reveal();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: "nearest",
+        inline: "nearest",
+      });
+      expect(customize).toHaveFocus();
+
+      // 卡片已挂载时再次点击页脚重开，仍会重新显露并移焦。
+      customize.blur();
+      handleRef.current?.reveal();
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(customize).toHaveFocus();
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
     }
   });
 });
