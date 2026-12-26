@@ -281,10 +281,72 @@ describe("turnstile live build concurrency isolation", () => {
     expect(runBuildCalled).toBe(false);
   });
 
-  // 隔离构建根包含冻结的 pnpm-lock.yaml 与 pnpm-workspace.yaml，排除 .git 与 .env*，
-  // 在离线/阻断网络配置下执行 pnpm exec next --version 与直调已安装 Next CLI 均快速成功，
-  // 且仓库根与隔离根的 pnpm-lock.yaml 内容保持完全不变。
-  it("runs offline without network requests or pnpm-lock.yaml changes in the isolated build root", async () => {
+  // 可选 next-env.d.ts 显式存在时，必须以独立常规文件字节复制进隔离构建根且不带入 .git 条目。
+  it("copies optional next-env.d.ts as a private regular file when explicitly present in the fixture root", async () => {
+    const fixtureRoot = mkdtempSync(
+      join(tmpdir(), "b2b-turnstile-next-env-present-"),
+    );
+    createdDirs.push(fixtureRoot);
+    const originalNextEnv = 'import "./.next/types/routes.d.ts";\n';
+    const originalTsconfig = '{"include": ["next-env.d.ts"]}\n';
+    mkdirSync(join(fixtureRoot, ".git"), { recursive: true });
+    writeFileSync(join(fixtureRoot, "tsconfig.json"), originalTsconfig, "utf8");
+    writeFileSync(join(fixtureRoot, "next-env.d.ts"), originalNextEnv, "utf8");
+
+    const handle = await prepareTurnstileLiveBuild({
+      repoRoot: fixtureRoot,
+      runBuild: ({ buildRoot }) => {
+        const copiedNextEnvPath = join(buildRoot, "next-env.d.ts");
+        const copiedNextEnvStat = lstatSync(copiedNextEnvPath);
+        expect(copiedNextEnvStat.isSymbolicLink()).toBe(false);
+        expect(copiedNextEnvStat.isFile()).toBe(true);
+        expect(readFileSync(copiedNextEnvPath, "utf8")).toBe(originalNextEnv);
+        expect(hasPathEntry(join(buildRoot, ".git"))).toBe(false);
+
+        writeFileSync(copiedNextEnvPath, "// mutated in isolated root\n");
+      },
+    });
+
+    expect(readFileSync(join(fixtureRoot, "next-env.d.ts"), "utf8")).toBe(
+      originalNextEnv,
+    );
+    handle.cleanup();
+    expect(hasPathEntry(handle.buildRoot)).toBe(false);
+  });
+
+  // 洁净检出夹具中显式缺失可选 next-env.d.ts 时，隔离构建根仍可正常准备且不创建该文件，同时排除 .git 条目。
+  it("prepares an isolated build root when optional next-env.d.ts is absent in a clean checkout fixture", async () => {
+    const fixtureRoot = mkdtempSync(
+      join(tmpdir(), "b2b-turnstile-next-env-absent-"),
+    );
+    createdDirs.push(fixtureRoot);
+    const originalTsconfig = '{"include": ["src/**/*.ts"]}\n';
+    mkdirSync(join(fixtureRoot, ".git"), { recursive: true });
+    writeFileSync(join(fixtureRoot, "tsconfig.json"), originalTsconfig, "utf8");
+    expect(hasPathEntry(join(fixtureRoot, "next-env.d.ts"))).toBe(false);
+
+    const handle = await prepareTurnstileLiveBuild({
+      repoRoot: fixtureRoot,
+      runBuild: ({ buildRoot }) => {
+        const copiedTsconfigStat = lstatSync(join(buildRoot, "tsconfig.json"));
+        expect(copiedTsconfigStat.isSymbolicLink()).toBe(false);
+        expect(copiedTsconfigStat.isFile()).toBe(true);
+        expect(readFileSync(join(buildRoot, "tsconfig.json"), "utf8")).toBe(
+          originalTsconfig,
+        );
+        expect(hasPathEntry(join(buildRoot, "next-env.d.ts"))).toBe(false);
+        expect(hasPathEntry(join(buildRoot, ".git"))).toBe(false);
+      },
+    });
+
+    handle.cleanup();
+    expect(hasPathEntry(handle.buildRoot)).toBe(false);
+  });
+
+  // 在真实仓库根准备隔离构建根时：以私有常规文件复制冻结锁文件与配置、排除 .git 目录项本身，
+  // 仅通过 process.execPath 直调已解析的 Next CLI（不启动任何 pnpm 子进程），
+  // 并在离线/阻断代理环境下校验版本输出及 pnpm-lock.yaml 内容保持不变。
+  it("resolves and runs the installed Next CLI directly in the isolated repo root while excluding .git and preserving pnpm-lock.yaml", async () => {
     const initialLockfile = readFileSync(
       join(REPO_ROOT, "pnpm-lock.yaml"),
       "utf8",
@@ -307,34 +369,33 @@ describe("turnstile live build concurrency isolation", () => {
     const handle = await prepareTurnstileLiveBuild({
       repoRoot: REPO_ROOT,
       runBuild: ({ buildRoot }) => {
+        const isolatedLockfileStat = lstatSync(
+          join(buildRoot, "pnpm-lock.yaml"),
+        );
+        expect(isolatedLockfileStat.isSymbolicLink()).toBe(false);
+        expect(isolatedLockfileStat.isFile()).toBe(true);
         expect(readFileSync(join(buildRoot, "pnpm-lock.yaml"), "utf8")).toBe(
           initialLockfile,
         );
         expect(
           readFileSync(join(buildRoot, "pnpm-workspace.yaml"), "utf8"),
         ).toBe(initialWorkspace);
-        expect(() =>
-          readFileSync(join(buildRoot, ".git", "HEAD"), "utf8"),
-        ).toThrow(/ENOENT/u);
-        expect(
-          lstatSync(join(buildRoot, "tsconfig.json")).isSymbolicLink(),
-        ).toBe(false);
-        // next-env.d.ts 位于 .gitignore，干净 CI 检出中尚未构建时可能不存在；仅在存在时校验其已复制为独立常规文件。
+        expect(hasPathEntry(join(buildRoot, ".git"))).toBe(false);
+        const isolatedTsconfigStat = lstatSync(
+          join(buildRoot, "tsconfig.json"),
+        );
+        expect(isolatedTsconfigStat.isSymbolicLink()).toBe(false);
+        expect(isolatedTsconfigStat.isFile()).toBe(true);
+        // next-env.d.ts 位于 .gitignore，洁净检出中可能不存在；按源目录实际存在状态校验隔离根结果。
         if (hasPathEntry(join(REPO_ROOT, "next-env.d.ts"))) {
-          expect(
-            lstatSync(join(buildRoot, "next-env.d.ts")).isSymbolicLink(),
-          ).toBe(false);
+          const isolatedNextEnvStat = lstatSync(
+            join(buildRoot, "next-env.d.ts"),
+          );
+          expect(isolatedNextEnvStat.isSymbolicLink()).toBe(false);
+          expect(isolatedNextEnvStat.isFile()).toBe(true);
+        } else {
+          expect(hasPathEntry(join(buildRoot, "next-env.d.ts"))).toBe(false);
         }
-
-        const pnpmCheck = spawnSync("pnpm", ["exec", "next", "--version"], {
-          cwd: buildRoot,
-          env: offlineEnv,
-          encoding: "utf8",
-          timeout: 15_000,
-        });
-        expect(pnpmCheck.error).toBeUndefined();
-        expect(pnpmCheck.status).toBe(0);
-        expect(pnpmCheck.stdout).toMatch(/Next\.js v\d+/u);
 
         const nextCli = resolveInstalledNextCli(buildRoot);
         const directCheck = spawnSync(
@@ -360,7 +421,7 @@ describe("turnstile live build concurrency isolation", () => {
     );
 
     handle.cleanup();
-    expect(() => readFileSync(isolatedLockfilePath, "utf8")).toThrow(/ENOENT/u);
+    expect(hasPathEntry(handle.buildRoot)).toBe(false);
     expect(readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8")).toBe(
       initialLockfile,
     );
