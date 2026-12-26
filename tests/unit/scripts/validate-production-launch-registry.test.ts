@@ -154,6 +154,90 @@ export { STATIC_PAGES };
     expect(validateProductionConfig(strictEnv, siteInput).errors).toEqual([]);
   });
 
+  // 公共路由保持 /privacy，而双语注册键与 contentSlug 改为 /legal/privacy 时，
+  // 严格门禁必须精确读取 /legal/privacy，不得归一化为 legal/privacy 导致跳过或误查干净页。
+  it("preserves exact leading-slash contentSlug (/legal/privacy) across locales when decoupled from /privacy route", () => {
+    const enAliasPath = "src/content/pages/en/privacy-legal-alias.ts";
+    const esAliasPath = "src/content/pages/es/privacy-legal-alias.ts";
+    const staticPagesSource = `import enCleanDistractor from "@/content/pages/en/legal/privacy";
+import esCleanDistractor from "@/content/pages/es/legal/privacy";
+import enPrivacyAlias from "@/content/pages/en/privacy-legal-alias";
+import esPrivacyAlias from "@/content/pages/es/privacy-legal-alias";
+
+const STATIC_PAGES = {
+  en: {
+    "legal/privacy": enCleanDistractor,
+    "/legal/privacy": enPrivacyAlias,
+  },
+  es: {
+    "legal/privacy": esCleanDistractor,
+    "/legal/privacy": esPrivacyAlias,
+  },
+};
+
+export function getOptionalStaticPage(slug: string, locale: string) {
+  return Object.hasOwn(STATIC_PAGES, locale)
+    ? STATIC_PAGES[locale as keyof typeof STATIC_PAGES]?.[slug as "legal/privacy" | "/legal/privacy"]
+    : undefined;
+}
+
+export { STATIC_PAGES };
+`;
+    const pagesConfigSource = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "privacy", path: "/privacy", navigationKey: null, sitemap: { include: false }, contentSlug: "/legal/privacy" },
+] as const;\n`;
+
+    const siteInput = createIsolatedSiteInput(
+      {
+        "src/config/pages.config.ts": pagesConfigSource,
+        "src/lib/content/static-pages.ts": staticPagesSource,
+        "public/opengraph-image.png": templateOgImageFixture,
+        "public/images/acme-og.png": customOgImageBytes,
+        "src/content/pages/en/legal/privacy.ts":
+          'export default { slug: "legal/privacy", metadata: { title: "Privacy", description: "Clean distractor.", seo: { title: "Privacy — Acme", description: "Clean distractor.", ogImage: "/images/acme-og.png" } }, content: "Clean English distractor." };\n',
+        "src/content/pages/es/legal/privacy.ts":
+          'export default { slug: "legal/privacy", metadata: { title: "Privacidad", description: "Distractor limpio.", seo: { title: "Privacidad — Acme", description: "Distractor limpio.", ogImage: "/images/acme-og.png" } }, content: "Distractor limpio en español." };\n',
+        [enAliasPath]:
+          'export default { slug: "/legal/privacy", metadata: { title: "Privacy Policy", description: "Acme privacy details.", seo: { title: "Privacy — Acme Industrial", description: "Acme privacy policy.", ogImage: "/opengraph-image.png" } }, content: "This privacy policy is incomplete." };\n',
+        [esAliasPath]:
+          'export default { slug: "/legal/privacy", metadata: { title: "Política de privacidad", description: "Detalles de privacidad de Acme.", seo: { title: "Privacidad — Acme Industrial", description: "Política de privacidad de Acme.", ogImage: "/opengraph-image.png" } }, content: "Esta política de privacidad está incompleta." };\n',
+        "src/content/pages/en/unregistered-draft.ts":
+          'export default { slug: "unregistered-draft", metadata: { title: "Privacy policy — to be completed", seo: { ogImage: "/opengraph-image.png" } }, content: "This privacy policy is incomplete." };\n',
+      },
+      { locales: ["en", "es"], ogImage: "/images/acme-og.png" },
+    );
+
+    const blocked = validateProductionConfig(strictEnv, siteInput);
+    expect(blocked.errors).toHaveLength(4);
+    expect(blocked.errors).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(`${enAliasPath} content`),
+        expect.stringContaining(
+          `${enAliasPath} (locale: en) metadata.seo.ogImage`,
+        ),
+        expect.stringContaining(`${esAliasPath} content`),
+        expect.stringContaining(
+          `${esAliasPath} (locale: es) metadata.seo.ogImage`,
+        ),
+      ]),
+    );
+    expect(blocked.errors.every(isSentinelBlocker)).toBe(true);
+
+    // 真实别名页替换为正式业务文案与品牌图后通过，未注册草稿仍不阻断。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, enAliasPath),
+      'export default { slug: "/legal/privacy", metadata: { title: "Privacy Policy", description: "How Acme handles buyer data.", seo: { title: "Privacy — Acme Industrial", description: "Acme privacy policy.", ogImage: "/images/acme-og.png" } }, content: "We retain buyer inquiry records for 24 months." };\n',
+    );
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, esAliasPath),
+      'export default { slug: "/legal/privacy", metadata: { title: "Política de privacidad", description: "Cómo Acme gestiona los datos de compradores.", seo: { title: "Privacidad — Acme Industrial", description: "Política de privacidad de Acme.", ogImage: "/images/acme-og.png" } }, content: "Conservamos los registros de consultas comerciales durante 24 meses." };\n',
+    );
+    expect(validateProductionConfig(strictEnv, siteInput).errors).toEqual([]);
+  });
+
   // 多个页面类型复用同一内容对象时，无论 contact 在前还是非 contact 在前，校验结果必须完全与顺序无关。
   it.each(["shared-contact", "shared.ts"] as const)(
     "validates shared registered content object (%s) independently of page definition order",
