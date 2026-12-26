@@ -1,5 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import {
+  assertRenderedOgMetadata,
+  assertValidOgImageResponse,
+  isExternalHttpUrl,
+  resolveConfiguredSiteOrigin,
+  resolveOgImageTarget,
+  resolveSameOriginAssetUrl,
+} from "./helpers/og-image-contract";
 import {
   DEFAULT_LOCALE,
   getLocaleMessages,
@@ -88,7 +97,12 @@ for (const { locale, title, homeLabel, homePath } of LOCALE_CASES) {
 test("real resources retain their response bodies and MIME types", async ({
   page,
   request,
+  baseURL,
 }) => {
+  const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
+    .origin;
+  const configuredOgImage = SINGLE_SITE_CONFIG.brandAssets.ogImage;
+
   for (const [path, mime, marker] of [
     ["/.well-known/security.txt", "text/plain", "Contact:"],
     ["/robots.txt", "text/plain", "User-Agent:"],
@@ -96,26 +110,87 @@ test("real resources retain their response bodies and MIME types", async ({
     ["/icon.svg", "image/svg+xml", "<svg"],
     ["/api/health", "application/json", "status"],
   ]) {
-    const response = await request.get(path!);
+    const assetUrl = resolveSameOriginAssetUrl(path!, initialServerOrigin);
+    expect(new URL(assetUrl).origin).toBe(initialServerOrigin);
+    const response = await request.get(assetUrl, { maxRedirects: 0 });
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain(mime);
     expect(await response.text()).toContain(marker);
   }
-  const image = await request.get("/opengraph-image.png");
-  expect(image.status()).toBe(200);
-  expect(image.headers()["content-type"]).toContain("image/png");
-  expect((await image.body()).subarray(0, 8).toString("hex")).toBe(
-    "89504e470d0a1a0a",
-  );
+
+  const blockedExternalRequests: string[] = [];
+  await page.context().route("**/*", async (route) => {
+    const requestUrl = route.request().url();
+    if (isExternalHttpUrl(requestUrl, initialServerOrigin)) {
+      blockedExternalRequests.push(requestUrl);
+      await route.abort("blockedbyclient");
+      return;
+    }
+    await route.continue();
+  });
 
   await page.goto("/");
+
+  const actualServerOrigin = new URL(page.url()).origin;
+  expect(actualServerOrigin).toBe(initialServerOrigin);
+
+  const siteOrigin = resolveConfiguredSiteOrigin(
+    SINGLE_SITE_CONFIG.baseUrl,
+    actualServerOrigin,
+  );
+
+  assertRenderedOgMetadata(
+    {
+      ogImage: await page
+        .locator('meta[property="og:image"]')
+        .getAttribute("content"),
+      ogTitle: await page
+        .locator('meta[property="og:title"]')
+        .getAttribute("content"),
+      ogSiteName: await page
+        .locator('meta[property="og:site_name"]')
+        .getAttribute("content"),
+      pageTitle: await page.title(),
+    },
+    {
+      configuredOgImage,
+      siteOrigin,
+      siteName: SINGLE_SITE_CONFIG.name,
+      expectedPageTitle: getLocaleMessages(DEFAULT_LOCALE).home.title,
+    },
+  );
+
+  // 普通 E2E 拦截并禁止任何非本地跨源网络请求（无论是本地相对 OG 图还是跨源 CDN 地址）。
+  expect(blockedExternalRequests).toEqual([]);
+
+  const ogTarget = resolveOgImageTarget(configuredOgImage, actualServerOrigin);
+  if (ogTarget.isSameOrigin && ogTarget.localFetchUrl !== null) {
+    const fetchUrl = new URL(ogTarget.localFetchUrl);
+    expect(fetchUrl.origin).toBe(actualServerOrigin);
+    const image = await request.get(fetchUrl.href, {
+      maxRedirects: 0,
+    });
+    expect(image.status()).toBe(200);
+    assertValidOgImageResponse(
+      image.headers()["content-type"],
+      await image.body(),
+    );
+  }
   for (const [selector, attribute, mime] of [
     ['link[rel="stylesheet"]', "href", "text/css"],
     ['script[src^="/_next/"]', "src", "javascript"],
   ]) {
-    const path = await page.locator(selector!).first().getAttribute(attribute!);
-    expect(path).toBeTruthy();
-    const response = await request.get(path!);
+    const rawAssetUrl = await page
+      .locator(selector!)
+      .first()
+      .getAttribute(attribute!);
+    expect(rawAssetUrl).toBeTruthy();
+    const assetUrl = resolveSameOriginAssetUrl(
+      rawAssetUrl!,
+      actualServerOrigin,
+    );
+    expect(new URL(assetUrl).origin).toBe(actualServerOrigin);
+    const response = await request.get(assetUrl, { maxRedirects: 0 });
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain(mime);
     expect((await response.body()).length).toBeGreaterThan(0);

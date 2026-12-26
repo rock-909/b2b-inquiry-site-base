@@ -7,8 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useTranslations } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MobileNavigationLinks } from "@/components/layout/mobile-navigation";
-import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
-import { createMockUseTranslations } from "@/test/utils";
+import {
+  createMockTranslations,
+  createMockUseTranslations,
+} from "@/test/utils";
 
 const mockLocalePrefix = vi.hoisted(() => ({ current: "" }));
 
@@ -68,8 +70,8 @@ vi.mock("@/config/single-site-navigation", () => ({
 
 const DEFAULT_MOCK_NAVIGATION = mockNavigation.items;
 
-const messages = getFlatMessages();
-const label = (key: string) => lookupMessage(messages, `navigation.${key}`);
+const t = createMockTranslations();
+const label = (key: string) => t(`navigation.${key}`);
 
 function renderStatic(currentPathname?: string) {
   const html = renderToStaticMarkup(
