@@ -289,10 +289,81 @@ function validateNoStarterMarker(target, markerPath, value, reason) {
 }
 
 const SECURITY_TXT_PATH = "public/.well-known/security.txt";
+const LOCALES_CONFIG_PATH = "src/config/paths/locales-config.ts";
 // 纯文本文件会原样上线（或在本地 release 构建时生效），逐行扫模板占位。
 const PLACEHOLDER_TEXT_FILES = [".env.production", SECURITY_TXT_PATH];
 // 页面模块和 messages 只扫实际导出的字符串：注释不会发布，也就不会影响结果。
 const PLACEHOLDER_VALUE_DIRS = ["messages/base", "src/content/pages"];
+
+// 仅针对当前模板内置英/西语言的完整未替换默认文案做精准拦截，不扩大通用关键词词表。
+function normalizeTemplateCopy(value) {
+  return value.trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+function normalizeTemplateSentence(value) {
+  return normalizeTemplateCopy(value)
+    .replace(/[.!?]+$/u, "")
+    .trim();
+}
+
+function extractNormalizedSentences(value) {
+  return value
+    .split(/\r?\n[ \t]*\r?\n/u)
+    .flatMap((paragraph) =>
+      normalizeTemplateCopy(paragraph).split(/(?<=[.!?])\s+/u),
+    )
+    .map((sentence) => sentence.replace(/[.!?]+$/u, "").trim())
+    .filter(Boolean);
+}
+
+function containsKnownTemplateSentence(value, knownSentences) {
+  return extractNormalizedSentences(value).some((sentence) =>
+    knownSentences.has(sentence),
+  );
+}
+
+const DEFAULT_HOME_TITLES = new Set(
+  ["B2B inquiry site", "Sitio de consultas B2B"].map(normalizeTemplateCopy),
+);
+
+const DEFAULT_HOME_DESCRIPTIONS = new Set(
+  [
+    "A starting point for a business website. Visit the contact page to prepare an inquiry.",
+    "Un punto de partida para un sitio web empresarial. Visita la página de contacto para preparar una consulta.",
+  ].map(normalizeTemplateCopy),
+);
+
+const DEFAULT_HOME_DESCRIPTION_SENTENCES = new Set(
+  [
+    "A starting point for a business website.",
+    "Un punto de partida para un sitio web empresarial.",
+  ].map(normalizeTemplateSentence),
+);
+
+const UNREADY_CONTACT_SENTENCES = new Set(
+  [
+    "This reference site is not ready to receive business inquiries until its owner configures delivery and contact details.",
+    "Este sitio de referencia no está listo para recibir consultas comerciales hasta que su responsable configure el envío y los datos de contacto.",
+  ].map(normalizeTemplateSentence),
+);
+
+// 从站点既有语言配置读取当前启用的语言集合，不新增派生配置项。
+function loadEnabledLocales(rootDir, input) {
+  if (Array.isArray(input?.locales)) {
+    return input.locales;
+  }
+
+  const localesConfigPath = path.join(rootDir, LOCALES_CONFIG_PATH);
+  if (fs.existsSync(localesConfigPath)) {
+    // eslint-disable-next-line security/detect-non-literal-require -- 路径固定指向站点根目录下的语言配置文件
+    const loaded = require(localesConfigPath);
+    if (Array.isArray(loaded?.LOCALES_CONFIG?.locales)) {
+      return loaded.LOCALES_CONFIG.locales;
+    }
+  }
+
+  return require("../../../i18n-locales.config").locales;
+}
 
 function pushPlaceholderError(target, location) {
   target.push(
@@ -353,13 +424,22 @@ function isSecurityContactReady(contact) {
   );
 }
 
-function listPlaceholderValueFiles(rootDir) {
+function listPlaceholderValueFiles(rootDir, enabledLocales) {
   const files = [];
+  const uniqueLocales = [...new Set(enabledLocales)];
   for (const dir of PLACEHOLDER_VALUE_DIRS) {
-    const absDir = path.join(rootDir, dir);
-    if (!fs.existsSync(absDir)) continue;
-    for (const entry of fs.readdirSync(absDir, { recursive: true })) {
-      if (/\.(?:json|ts)$/u.test(entry)) files.push(path.join(dir, entry));
+    for (const locale of uniqueLocales) {
+      const localeDir = path.posix.join(dir, locale);
+      const absDir = path.join(rootDir, localeDir);
+      if (!fs.existsSync(absDir)) continue;
+      for (const entry of fs.readdirSync(absDir, { recursive: true })) {
+        if (/\.(?:json|ts)$/u.test(entry)) {
+          files.push({
+            file: path.posix.join(localeDir, entry.replace(/\\/gu, "/")),
+            locale,
+          });
+        }
+      }
     }
   }
   return files;
@@ -388,11 +468,63 @@ function scanPublishedValues(target, file, value, keyPath) {
   }
 }
 
-function validateTemplatePlaceholderFiles(target, rootDir) {
+function validateDefaultHomeMessages(target, file, locale, values) {
+  const home = values?.home;
+  if (!isRecord(home)) return;
+
+  if (
+    typeof home.title === "string" &&
+    DEFAULT_HOME_TITLES.has(normalizeTemplateCopy(home.title))
+  ) {
+    target.push(
+      `${file} (locale: ${locale}) home.title is not public-launch ready (replace default template home title before client launch).`,
+    );
+  }
+
+  if (
+    typeof home.description === "string" &&
+    (DEFAULT_HOME_DESCRIPTIONS.has(normalizeTemplateCopy(home.description)) ||
+      containsKnownTemplateSentence(
+        home.description,
+        DEFAULT_HOME_DESCRIPTION_SENTENCES,
+      ))
+  ) {
+    target.push(
+      `${file} (locale: ${locale}) home.description is not public-launch ready (replace default template home description before client launch).`,
+    );
+  }
+}
+
+function validateUnreadyContactCopy(target, file, locale, values) {
+  if (!isRecord(values)) return;
+
+  for (const [key, child] of Object.entries(values)) {
+    if (key === "content" && typeof child === "string") {
+      if (containsKnownTemplateSentence(child, UNREADY_CONTACT_SENTENCES)) {
+        target.push(
+          `${file} (locale: ${locale}) content is not public-launch ready (replace default unready contact page copy before client launch).`,
+        );
+      }
+    } else if (isRecord(child) && typeof child.content === "string") {
+      if (
+        containsKnownTemplateSentence(child.content, UNREADY_CONTACT_SENTENCES)
+      ) {
+        target.push(
+          `${file} (locale: ${locale}) ${key}.content is not public-launch ready (replace default unready contact page copy before client launch).`,
+        );
+      }
+    }
+  }
+}
+
+function validateTemplatePlaceholderFiles(target, rootDir, enabledLocales) {
   for (const file of PLACEHOLDER_TEXT_FILES) {
     validatePlaceholderTextFile(target, rootDir, file);
   }
-  for (const file of listPlaceholderValueFiles(rootDir)) {
+  for (const { file, locale } of listPlaceholderValueFiles(
+    rootDir,
+    enabledLocales,
+  )) {
     let values;
     try {
       values = loadPublishedValues(rootDir, file);
@@ -404,6 +536,11 @@ function validateTemplatePlaceholderFiles(target, rootDir) {
       continue;
     }
     scanPublishedValues(target, file, values, []);
+    if (file === `messages/base/${locale}/messages.json`) {
+      validateDefaultHomeMessages(target, file, locale, values);
+    } else if (file === `src/content/pages/${locale}/contact.ts`) {
+      validateUnreadyContactCopy(target, file, locale, values);
+    }
   }
 }
 
@@ -629,6 +766,7 @@ function validatePublicLaunchTrustContent(env, input) {
 
   const { SINGLE_SITE_CONFIG } = input?.publicLaunch ?? loadPublicLaunchInput();
   const rootDir = input?.rootDir ?? process.cwd();
+  const enabledLocales = loadEnabledLocales(rootDir, input);
 
   for (const key of ["NEXT_PUBLIC_SITE_URL", "NEXT_PUBLIC_BASE_URL"]) {
     const value = readEnv(env, key);
@@ -641,7 +779,7 @@ function validatePublicLaunchTrustContent(env, input) {
   const wranglerConfig = readWranglerConfig(rootDir);
   validateWranglerProductionPublicUrls(target, wranglerConfig);
   validateWranglerSentinelResources(target, wranglerConfig);
-  validateTemplatePlaceholderFiles(target, rootDir);
+  validateTemplatePlaceholderFiles(target, rootDir, enabledLocales);
 
   validateNoStarterMarker(
     target,
