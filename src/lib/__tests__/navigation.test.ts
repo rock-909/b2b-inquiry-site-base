@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import { isActivePath } from "../navigation";
+import { isActivePath, resolvePublicStaticAssetHref } from "../navigation";
 
 // Use vi.hoisted to ensure proper mock setup
 const { mockLocalesConfig } = vi.hoisted(() => ({
@@ -154,6 +154,119 @@ describe("navigation", () => {
       ["/enquiry", "/", false],
     ] as const)("isActivePath(%j, %j) is %s", (current, item, expected) => {
       expect(isActivePath(current, item)).toBe(expected);
+    });
+  });
+
+  describe("resolvePublicStaticAssetHref", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("resolves real public assets to the canonical manifest path while preserving query and hash", () => {
+      vi.stubEnv(
+        "PUBLIC_ASSET_PATHS",
+        JSON.stringify([
+          "/downloads/catalog.pdf",
+          "/downloads/Spec%20Sheet.pdf",
+          "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf",
+          "/opengraph-image.png",
+        ]),
+      );
+
+      expect(resolvePublicStaticAssetHref("/downloads/catalog.pdf")).toBe(
+        "/downloads/catalog.pdf",
+      );
+      expect(resolvePublicStaticAssetHref("/downloads/catalog.pdf?v=2")).toBe(
+        "/downloads/catalog.pdf?v=2",
+      );
+      expect(
+        resolvePublicStaticAssetHref("/downloads/catalog.pdf#page=3"),
+      ).toBe("/downloads/catalog.pdf#page=3");
+      expect(
+        resolvePublicStaticAssetHref("/downloads/catalog.pdf?v=2#page=3"),
+      ).toBe("/downloads/catalog.pdf?v=2#page=3");
+      expect(
+        resolvePublicStaticAssetHref("/downloads/%63atalog.pdf?v=2#page=3"),
+      ).toBe("/downloads/catalog.pdf?v=2#page=3");
+      expect(resolvePublicStaticAssetHref("/downloads/Spec%20Sheet.pdf")).toBe(
+        "/downloads/Spec%20Sheet.pdf",
+      );
+      expect(resolvePublicStaticAssetHref("/downloads/Spec Sheet.pdf")).toBe(
+        "/downloads/Spec%20Sheet.pdf",
+      );
+      expect(
+        resolvePublicStaticAssetHref(
+          "/downloads/cat%c3%a1logo-%e8%b5%84%e6%96%99.pdf?lang=es#p2",
+        ),
+      ).toBe("/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p2");
+      expect(
+        resolvePublicStaticAssetHref(
+          "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p2",
+        ),
+      ).toBe("/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p2");
+      expect(
+        resolvePublicStaticAssetHref("/downloads/catálogo-资料.pdf?lang=es#p2"),
+      ).toBe("/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p2");
+      expect(resolvePublicStaticAssetHref("/opengraph-image.png")).toBe(
+        "/opengraph-image.png",
+      );
+    });
+
+    it("does not classify dot-containing routes or missing files as static downloads", () => {
+      vi.stubEnv(
+        "PUBLIC_ASSET_PATHS",
+        JSON.stringify(["/downloads/catalog.pdf"]),
+      );
+
+      for (const href of [
+        "/products/sample.v2",
+        "/releases/v2.0",
+        "/v1.2/guide",
+        "/docs/next.js#install",
+        "/downloads/missing.pdf",
+        "/_headers",
+        "/privacy",
+        "/privacy#cookies",
+        "/contact?ref=nav",
+      ]) {
+        expect(resolvePublicStaticAssetHref(href)).toBeNull();
+      }
+    });
+
+    it("rejects external URLs, protocol-relative paths, traversal, and malformed paths", () => {
+      vi.stubEnv(
+        "PUBLIC_ASSET_PATHS",
+        JSON.stringify(["/downloads/catalog.pdf", "/opengraph-image.png"]),
+      );
+
+      for (const href of [
+        "https://example.com/downloads/catalog.pdf",
+        "http://example.com/downloads/catalog.pdf",
+        "//evil.com/downloads/catalog.pdf",
+        "/\\evil.com/downloads/catalog.pdf",
+        "javascript:alert(1)",
+        "data:application/pdf;base64,JVBERi0=",
+        "/downloads/../opengraph-image.png",
+        "/downloads/%2e%2e/opengraph-image.png",
+        "/downloads/./catalog.pdf",
+        "/downloads/%2f/catalog.pdf",
+        "/downloads/%ZZ.pdf",
+        "/downloads/catalog.pdf\n",
+        "downloads/catalog.pdf",
+        "?v=2",
+        "#section",
+        "",
+      ]) {
+        expect(resolvePublicStaticAssetHref(href)).toBeNull();
+      }
+    });
+
+    it("fails closed when PUBLIC_ASSET_PATHS is unset or malformed", () => {
+      vi.stubEnv("PUBLIC_ASSET_PATHS", "");
+      expect(resolvePublicStaticAssetHref("/downloads/catalog.pdf")).toBeNull();
+
+      vi.stubEnv("PUBLIC_ASSET_PATHS", "{not-json");
+      expect(resolvePublicStaticAssetHref("/downloads/catalog.pdf")).toBeNull();
     });
   });
 });

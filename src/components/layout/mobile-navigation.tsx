@@ -7,7 +7,7 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import { isActivePath } from "@/lib/navigation";
+import { isActivePath, resolvePublicStaticAssetHref } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Link } from "@/i18n/routing";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -135,38 +135,52 @@ function MobileNavigationGroups({
               aria-label={t(group.messageKey)}
               className="-mx-3 flex flex-col"
             >
-              {group.links.map((link) => (
-                <li key={link.key}>
-                  {link.external ? (
-                    <a
-                      href={link.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={SUB_LINK_CLASS}
-                      onClick={onNavigate}
-                    >
-                      {t(link.messageKey)}
-                      <span aria-hidden="true">↗</span>
-                    </a>
-                  ) : (
-                    <Link
-                      href={link.href as "/"}
-                      prefetch={false}
-                      className={SUB_LINK_CLASS}
-                      aria-current={
-                        currentPathname !== undefined &&
-                        isActivePath(currentPathname, link.href)
-                          ? "page"
-                          : undefined
-                      }
-                      onClick={onNavigate}
-                    >
-                      {t(link.messageKey)}
-                      <NavigationPending />
-                    </Link>
-                  )}
-                </li>
-              ))}
+              {group.links.map((link) => {
+                const staticAssetHref = link.external
+                  ? null
+                  : resolvePublicStaticAssetHref(link.href);
+                return (
+                  <li key={link.key}>
+                    {link.external ? (
+                      <a
+                        href={link.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={SUB_LINK_CLASS}
+                        onClick={onNavigate}
+                      >
+                        {t(link.messageKey)}
+                        <span aria-hidden="true">↗</span>
+                      </a>
+                    ) : staticAssetHref !== null ? (
+                      // public/ 下的静态资源不带语言前缀，绕过 next-intl Link 并使用规范化 manifest 路径避免 404。
+                      <a
+                        href={staticAssetHref}
+                        className={SUB_LINK_CLASS}
+                        onClick={onNavigate}
+                      >
+                        {t(link.messageKey)}
+                      </a>
+                    ) : (
+                      <Link
+                        href={link.href as "/"}
+                        prefetch={false}
+                        className={SUB_LINK_CLASS}
+                        aria-current={
+                          currentPathname !== undefined &&
+                          isActivePath(currentPathname, link.href)
+                            ? "page"
+                            : undefined
+                        }
+                        onClick={onNavigate}
+                      >
+                        {t(link.messageKey)}
+                        <NavigationPending />
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}
