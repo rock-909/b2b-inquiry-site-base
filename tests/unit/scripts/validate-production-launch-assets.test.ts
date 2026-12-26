@@ -361,6 +361,20 @@ describe("default contact metadata and share image strict launch guard", () => {
     );
 
     expect(enOnlyResult.errors).toEqual([]);
+
+    const esOnlyResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["es"]),
+        "public/opengraph-image.png": customOgImageBytes,
+        "src/content/pages/es/contact.ts":
+          'export default { slug: "contact", metadata: { title: "Contacto", description: "Contacta con nuestro equipo comercial.", seo: { title: "Contacto — Acme Industrial", description: "Solicita presupuesto a Acme Industrial." } }, content: "Contacta con nuestro equipo técnico." };\n',
+        "src/content/pages/en/contact.ts":
+          'export default { slug: "contact", metadata: { title: "Contact", description: "Reference contact content for a B2B inquiry site.", seo: { title: "Contact — Reference B2B Inquiry Site", description: "Reference contact page showing the minimum information a future business should replace.", ogImage: "/opengraph-image.png" } }, content: "This reference site is not ready." };\n',
+      }),
+    );
+
+    expect(esOnlyResult.errors).toEqual([]);
   });
 
   it("preserves dev, non-strict preview, and warning-only modes without blocking errors", () => {
