@@ -87,16 +87,18 @@ describe("extractMessagePlaceholders", () => {
 
 describe("translations check cross-locale placeholders", () => {
   it("当非默认语言遗漏插值变量时 CLI 检查失败并指出键名与变量（复现 es accessibility.language 遗漏 {language}）", () => {
-    const locales = LOCALES_CONFIG.locales;
+    const locales: readonly string[] = LOCALES_CONFIG.locales;
     const referenceLocale = locales[0] ?? "en";
-    const targetLocale = locales[1] ?? "es";
+    const targetLocale = locales[1];
 
     const localeMessages: Record<string, unknown> = {};
     for (const locale of locales) {
       localeMessages[locale] = {
         accessibility: {
           language:
-            locale === targetLocale ? "Idiomas" : "Languages: {language}",
+            targetLocale !== undefined && locale === targetLocale
+              ? "Idiomas"
+              : "Languages: {language}",
         },
       };
     }
@@ -107,7 +109,7 @@ describe("translations check cross-locale placeholders", () => {
       encoding: "utf8",
     });
 
-    if (locales.length < 2) {
+    if (locales.length < 2 || targetLocale === undefined) {
       expect(result.status).toBe(0);
       return;
     }
