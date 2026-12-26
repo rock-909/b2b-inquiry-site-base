@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths";
 import {
   getFormControls,
   renderInquiryForm,
@@ -442,7 +443,7 @@ describe("InquiryForm submission lifecycle", () => {
     }
   });
 
-  it.each(["en", "es"] as const)(
+  it.each(LOCALES_CONFIG.locales)(
     "renders %s unknown-outcome copy with rescue mailto link for non-JSON 504 HTML",
     async (locale) => {
       vi.mocked(fetch).mockResolvedValueOnce(

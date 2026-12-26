@@ -1,3 +1,4 @@
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
 import type { Locale } from "@/types/content.types";
 import {
@@ -24,7 +25,9 @@ function getNestedString(messages: JsonObject, keyPath: string): string {
   return value;
 }
 
-function getInquiryFormMessages(locale: Locale = "en"): JsonObject {
+function getInquiryFormMessages(
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): JsonObject {
   const messages = getSourceMessages(locale);
 
   if (!isJsonObject(messages.inquiry)) {
@@ -40,7 +43,7 @@ function getInquiryFormMessages(locale: Locale = "en"): JsonObject {
 
 export function getInquiryFormMessage(
   keyPath: string,
-  locale: Locale = "en",
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
 ): string {
   return getNestedString(getInquiryFormMessages(locale), keyPath);
 }
@@ -49,7 +52,7 @@ export function createTestInquiryFormCopy(options?: {
   locale?: Locale;
   rescueEmail?: string | undefined;
 }): InquiryFormCopy {
-  const locale = options?.locale ?? "en";
+  const locale = options?.locale ?? LOCALES_CONFIG.defaultLocale;
   const rescueEmail =
     options && "rescueEmail" in options
       ? options.rescueEmail
