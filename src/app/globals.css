@@ -379,6 +379,7 @@ html[data-cookie-banner-flow] [data-cookie-banner] {
     background: #ffffff !important;
     color: var(--foreground) !important;
     min-height: auto;
+    overflow: visible !important;
   }
 
   body > header {
@@ -392,6 +393,9 @@ html[data-cookie-banner-flow] [data-cookie-banner] {
   [data-cookie-banner],
   [id^="language-suggestion-"],
   [data-testid="footer-theme-toggle"],
+  [data-slot="sheet-overlay"],
+  [data-slot="sheet-viewport"],
+  [data-slot="sheet-content"],
   .header-nav-center,
   .header-nav-right {
     display: none !important;

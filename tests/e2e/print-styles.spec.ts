@@ -436,4 +436,60 @@ test.describe("print media styles and A4 PDF output", () => {
       }).toPass();
     });
   }
+
+  test("hides open mobile navigation sheet portal and backdrop in print while preserving screen drawer state", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    const page = await context.newPage();
+
+    try {
+      const response = await page.goto(
+        localizePath(DEFAULT_LOCALE, "/privacy"),
+        { waitUntil: "domcontentloaded" },
+      );
+      expect(response?.status()).toBe(200);
+
+      const menuButton = page.getByTestId("header-mobile-menu-button");
+      await expect(menuButton).toBeVisible();
+      await menuButton.click();
+
+      const sheetContent = page.getByTestId("mobile-menu-content");
+      const sheetOverlay = page.locator("[data-slot='sheet-overlay']");
+      await expect(sheetContent).toBeVisible();
+      await expect(sheetOverlay).toBeVisible();
+
+      await page.emulateMedia({ media: "print" });
+      await expect(async () => {
+        const sheetPrintState = await page.evaluate(() => {
+          const readDisplay = (selector: string) => {
+            const el = document.querySelector<HTMLElement>(selector);
+            return el ? getComputedStyle(el).display : "missing";
+          };
+          return {
+            overlayDisplay: readDisplay("[data-slot='sheet-overlay']"),
+            viewportDisplay: readDisplay("[data-slot='sheet-viewport']"),
+            contentDisplay: readDisplay("[data-slot='sheet-content']"),
+            htmlOverflow: getComputedStyle(document.documentElement).overflow,
+            bodyOverflow: getComputedStyle(document.body).overflow,
+          };
+        });
+        expect(sheetPrintState.overlayDisplay).toBe("none");
+        expect(sheetPrintState.viewportDisplay).toBe("none");
+        expect(sheetPrintState.contentDisplay).toBe("none");
+        expect(sheetPrintState.htmlOverflow).toBe("visible");
+        expect(sheetPrintState.bodyOverflow).toBe("visible");
+        assertContrastAudit(await auditPrintContrast(page));
+      }).toPass();
+
+      await page.emulateMedia({ media: "screen" });
+      await expect(sheetContent).toBeVisible();
+      await expect(sheetOverlay).toBeVisible();
+      await expect(menuButton).toHaveAttribute("aria-expanded", "true");
+    } finally {
+      await context.close();
+    }
+  });
 });
