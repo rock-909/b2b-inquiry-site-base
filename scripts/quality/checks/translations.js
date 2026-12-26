@@ -166,6 +166,76 @@ function compareLocales(localeData) {
   return allMatch;
 }
 
+function loadTypeScriptModule(filePath) {
+  try {
+    // eslint-disable-next-line security/detect-non-literal-require -- 路径由 pages.config.ts 与配置语言拼接，仅加载本仓受控内容模块
+    return require(filePath);
+  } catch (error) {
+    if (!require.extensions[".ts"]) {
+      require("tsx/cjs");
+      // eslint-disable-next-line security/detect-non-literal-require -- 回退到 tsx 解析含路径别名的派生内容模块
+      return require(filePath);
+    }
+    throw error;
+  }
+}
+
+/** 校验已启用的非首页静态内容页（contentSlug 非空）在各语言下的 metadata.title 非空。 */
+function validateStaticPageTitles(rootDir = ROOT, locales = I18N_LOCALES) {
+  const pagesConfigPath = path.join(
+    rootDir,
+    "src",
+    "config",
+    "pages.config.ts",
+  );
+  if (!fs.existsSync(pagesConfigPath)) {
+    return true;
+  }
+
+  const { PUBLIC_STATIC_PAGE_DEFINITIONS } =
+    loadTypeScriptModule(pagesConfigPath);
+  const enabledContentPages = PUBLIC_STATIC_PAGE_DEFINITIONS.filter(
+    (definition) => definition.contentSlug !== null,
+  );
+
+  let allValid = true;
+
+  for (const locale of locales) {
+    for (const definition of enabledContentPages) {
+      const slug = definition.contentSlug;
+      const relativePath = path.posix.join(
+        "src",
+        "content",
+        "pages",
+        locale,
+        `${slug}.ts`,
+      );
+      const absolutePath = path.join(rootDir, relativePath);
+
+      if (!fs.existsSync(absolutePath)) {
+        console.error(
+          `   Error: missing static page content for page "${definition.pageType}" (locale "${locale}"): ${relativePath}`,
+        );
+        allValid = false;
+        continue;
+      }
+
+      const loaded = loadTypeScriptModule(absolutePath);
+      const page = loaded?.default ?? loaded;
+      const title = page?.metadata?.title;
+
+      if (typeof title !== "string" || title.trim().length === 0) {
+        console.error(
+          `   Error: empty or whitespace-only metadata.title for page "${definition.pageType}" (slug "${slug}", locale "${locale}") in ${relativePath}`,
+        );
+        allValid = false;
+      }
+    }
+  }
+
+  return allValid;
+}
+
 function runTranslationCheck() {
   console.log("Translation Validation (one canonical file per locale)");
   console.log("=======================================================");
@@ -184,6 +254,7 @@ function runTranslationCheck() {
   }
 
   if (allValid && !compareLocales(localeData)) allValid = false;
+  if (!validateStaticPageTitles()) allValid = false;
   if (!allValid) {
     console.error("\nValidation failed.\n");
     return false;

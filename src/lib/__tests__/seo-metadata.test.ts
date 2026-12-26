@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildShellPageSchema } from "@/components/content/legal-page-shell";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import {
   buildCanonicalForPath,
   createStaticPageMetadataConfig,
   generateMetadataForPath,
+  resolveStaticPageSeoTitle,
 } from "../seo-metadata";
 
 vi.mock("@/config/single-site", () => ({
@@ -19,6 +21,13 @@ vi.mock("@/config/single-site", () => ({
     company: {
       name: "Test Company",
       established: 2021,
+    },
+    contact: {
+      email: "",
+    },
+    social: {
+      twitter: "",
+      linkedin: "",
     },
     brandAssets: {
       ogImage: "/images/facts-og.png",
@@ -293,6 +302,82 @@ describe("SEO Metadata", () => {
       });
 
       expect(metadata.description).toBe("Default Description");
+    });
+
+    it.each([
+      { label: "seo omitted", seo: undefined },
+      { label: "seo.title omitted", seo: {} },
+      { label: "seo.title empty string", seo: { title: "" } },
+      { label: "seo.title whitespace-only", seo: { title: "   \t\n " } },
+    ])(
+      "prefers localized metadata.title over site default title when $label",
+      ({ seo }) => {
+        const locale = otherLocale ?? defaultLocale;
+        const localizedTitle = locale === "es" ? "Contacto" : "Contact";
+        const pageConfig = createStaticPageMetadataConfig({
+          title: localizedTitle,
+          description: "Localized description",
+          ...(seo ? { seo } : {}),
+        });
+        const metadata = generateMetadataForPath({
+          locale,
+          pageType: "contact",
+          path: "/contact",
+          config: pageConfig,
+        });
+        const schema = buildShellPageSchema({
+          metadata: {
+            title: localizedTitle,
+            slug: "contact",
+            publishedAt: "2026-08-06",
+            ...(seo ? { seo } : {}),
+          },
+          locale,
+          pageUrl: localeUrl(locale, "/contact"),
+        });
+
+        expect(
+          resolveStaticPageSeoTitle({
+            title: localizedTitle,
+            ...(seo ? { seo } : {}),
+          }),
+        ).toBe(localizedTitle);
+        expect(pageConfig.title).toBe(localizedTitle);
+        expect(metadata.title).toBe(localizedTitle);
+        expect(metadata.title).not.toBe("Default Title");
+        expect(metadata.title).not.toContain("Test Site");
+        expect(metadata.openGraph?.title).toBe(localizedTitle);
+        expect(metadata.twitter?.title).toBe(localizedTitle);
+        expect(schema.name).toBe(localizedTitle);
+      },
+    );
+
+    it("preserves an explicit non-empty seo.title for both metadata and page schema", () => {
+      const explicitSeoTitle = "Contacto — Consulta técnica";
+      const pageConfig = createStaticPageMetadataConfig({
+        title: "Contacto",
+        seo: { title: explicitSeoTitle },
+      });
+      const metadata = generateMetadataForPath({
+        locale: otherLocale ?? defaultLocale,
+        pageType: "contact",
+        path: "/contact",
+        config: pageConfig,
+      });
+      const schema = buildShellPageSchema({
+        metadata: {
+          title: "Contacto",
+          slug: "contact",
+          publishedAt: "2026-08-06",
+          seo: { title: explicitSeoTitle },
+        },
+        locale: otherLocale ?? defaultLocale,
+        pageUrl: localeUrl(otherLocale ?? defaultLocale, "/contact"),
+      });
+
+      expect(pageConfig.title).toBe(explicitSeoTitle);
+      expect(metadata.title).toBe(explicitSeoTitle);
+      expect(schema.name).toBe(explicitSeoTitle);
     });
   });
 });
