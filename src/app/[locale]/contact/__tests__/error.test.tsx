@@ -1,5 +1,6 @@
 import { render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMockTranslations } from "@/test/utils";
 import ContactRouteError from "../error";
 
 /**
@@ -19,11 +20,6 @@ vi.mock("@/components/errors/route-error-view", () => ({
   RouteErrorView: mockRouteErrorView,
 }));
 
-vi.mock("next-intl", () => ({
-  useTranslations: (namespace: string) => (key: string) =>
-    `${namespace}.${key}`,
-}));
-
 describe("ContactRouteError", () => {
   const retry = vi.fn();
   const error = new Error("Contact form submission failed");
@@ -33,6 +29,7 @@ describe("ContactRouteError", () => {
   });
 
   it("wires the contact copy, log context, error and retry into RouteErrorView", () => {
+    const t = createMockTranslations();
     render(<ContactRouteError error={error} retry={retry} />);
 
     expect(mockRouteErrorView).toHaveBeenCalledTimes(1);
@@ -49,10 +46,10 @@ describe("ContactRouteError", () => {
       retry,
       logContext: "Contact",
       copy: {
-        title: "errors.contact.title",
-        description: "errors.contact.description",
-        tryAgain: "errors.contact.tryAgain",
-        goHome: "errors.contact.goHome",
+        title: t("errors.contact.title"),
+        description: t("errors.contact.description"),
+        tryAgain: t("errors.contact.tryAgain"),
+        goHome: t("errors.contact.goHome"),
       },
     });
   });

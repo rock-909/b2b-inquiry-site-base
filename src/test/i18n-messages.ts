@@ -8,9 +8,121 @@
  * 证明的是虚构文案，改动真实文案不会让任何测试变红。
  */
 
+import { createRequire } from "node:module";
+import type { createTranslator as NextIntlCreateTranslator } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
 import type { Locale } from "@/types/content.types";
+
+export type CreateTranslatorFn = typeof NextIntlCreateTranslator;
+export type TranslationValues = Record<string, string | number>;
+
+const CREATE_TRANSLATOR_SYMBOL = Symbol.for(
+  "b2b-inquiry-site-base.test.next-intl.createTranslator",
+);
+
+type GlobalWithCreateTranslator = typeof globalThis & {
+  [CREATE_TRANSLATOR_SYMBOL]?: CreateTranslatorFn;
+};
+
+/**
+ * 由测试 setup 通过 `vi.importActual("next-intl")` 注入真实的 `createTranslator`，
+ * 避免在 `i18n-messages.ts` 顶层静态导入 `next-intl` 触发 Vitest 循环初始化错误，
+ * 同时保证在 `vi.resetModules()` 或局部 `vi.mock("next-intl")` 后仍可获取真实实现。
+ */
+export function registerCreateTranslator(fn: CreateTranslatorFn): void {
+  (globalThis as GlobalWithCreateTranslator)[CREATE_TRANSLATOR_SYMBOL] = fn;
+}
+
+export function getRegisteredCreateTranslator(): CreateTranslatorFn {
+  const globalStore = globalThis as GlobalWithCreateTranslator;
+  const registered = globalStore[CREATE_TRANSLATOR_SYMBOL];
+  if (registered) {
+    return registered;
+  }
+  const requireFromHere = createRequire(import.meta.url);
+  const { createTranslator } = requireFromHere("next-intl") as {
+    createTranslator: CreateTranslatorFn;
+  };
+  globalStore[CREATE_TRANSLATOR_SYMBOL] = createTranslator;
+  return createTranslator;
+}
+
+function setNestedMessageValue(
+  target: Record<string, unknown>,
+  segments: readonly string[],
+  value: string,
+  flatKey: string,
+): void {
+  let cursor: Record<string, unknown> = target;
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    const segment = segments.at(index)!;
+    const next = Object.getOwnPropertyDescriptor(cursor, segment)?.value;
+    if (typeof next !== "object" || next === null) {
+      throw new Error(
+        `createStrictTranslator: 无法写入覆写 key "${flatKey}"（路径 "${segment}" 不是对象）`,
+      );
+    }
+    cursor = next as Record<string, unknown>;
+  }
+  const leaf = segments.at(-1)!;
+  Object.defineProperty(cursor, leaf, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+function applyFlatOverrides(
+  source: Record<string, unknown>,
+  overrides: Record<string, string>,
+): Record<string, unknown> {
+  const cloned = structuredClone(source);
+  for (const [flatKey, value] of Object.entries(overrides)) {
+    setNestedMessageValue(cloned, flatKey.split("."), value, flatKey);
+  }
+  return cloned;
+}
+
+/**
+ * 使用真实 `next-intl` 的 `createTranslator` 构建严格翻译器：
+ * - `onError` 直接抛错，缺键/错键（MISSING_MESSAGE）与缺参/错参（FORMATTING_ERROR）立即失败；
+ * - 调用时始终传入 `values ?? {}`，避免 `next-intl` 在省略第 2 参数时静默返回未插值的 `{param}`；
+ * - 完整保留 ICU 复数/选择语法、空字符串语义及 `t.rich` 支持。
+ */
+export function createStrictTranslator(
+  createTranslator: CreateTranslatorFn,
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+  namespace?: string,
+  overrides?: Record<string, string>,
+) {
+  const baseMessages = getSourceMessages(locale) as Record<string, unknown>;
+  const messages =
+    overrides && Object.keys(overrides).length > 0
+      ? applyFlatOverrides(baseMessages, overrides)
+      : baseMessages;
+  const translator = createTranslator({
+    locale,
+    messages,
+    ...(namespace ? { namespace } : {}),
+    onError(error) {
+      throw error;
+    },
+  } as Parameters<CreateTranslatorFn>[0]);
+
+  const translate = (key: string, values?: TranslationValues): string =>
+    (
+      translator as unknown as (
+        messageKey: string,
+        messageValues?: TranslationValues,
+      ) => string
+    )(key, values ?? {});
+
+  return Object.assign(translate, {
+    rich: translator.rich.bind(translator),
+  });
+}
 
 function flatten(
   source: Record<string, unknown>,
