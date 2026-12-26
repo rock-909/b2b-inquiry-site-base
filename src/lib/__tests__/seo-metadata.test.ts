@@ -313,7 +313,7 @@ describe("SEO Metadata", () => {
       "prefers localized metadata.title over site default title when $label",
       ({ seo }) => {
         const locale = otherLocale ?? defaultLocale;
-        const localizedTitle = locale === "es" ? "Contacto" : "Contact";
+        const localizedTitle = `Contact (${locale})`;
         const pageConfig = createStaticPageMetadataConfig({
           title: localizedTitle,
           description: "Localized description",
@@ -353,26 +353,28 @@ describe("SEO Metadata", () => {
     );
 
     it("preserves an explicit non-empty seo.title for both metadata and page schema", () => {
-      const explicitSeoTitle = "Contacto — Consulta técnica";
+      const locale = otherLocale ?? defaultLocale;
+      const localizedTitle = `Contact (${locale})`;
+      const explicitSeoTitle = `Contact — Technical Inquiry (${locale})`;
       const pageConfig = createStaticPageMetadataConfig({
-        title: "Contacto",
+        title: localizedTitle,
         seo: { title: explicitSeoTitle },
       });
       const metadata = generateMetadataForPath({
-        locale: otherLocale ?? defaultLocale,
+        locale,
         pageType: "contact",
         path: "/contact",
         config: pageConfig,
       });
       const schema = buildShellPageSchema({
         metadata: {
-          title: "Contacto",
+          title: localizedTitle,
           slug: "contact",
           publishedAt: "2026-08-06",
           seo: { title: explicitSeoTitle },
         },
-        locale: otherLocale ?? defaultLocale,
-        pageUrl: localeUrl(otherLocale ?? defaultLocale, "/contact"),
+        locale,
+        pageUrl: localeUrl(locale, "/contact"),
       });
 
       expect(pageConfig.title).toBe(explicitSeoTitle);

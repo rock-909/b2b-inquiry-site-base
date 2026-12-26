@@ -166,17 +166,26 @@ function compareLocales(localeData) {
   return allMatch;
 }
 
-function loadTypeScriptModule(filePath) {
+function loadTypeScriptModule(filePath, rootDir) {
+  const tsconfigPath = path.join(rootDir, "tsconfig.json");
+  const prevTsconfig = process.env.TSX_TSCONFIG_PATH;
+  const { register } = require("tsx/cjs/api");
+
+  if (fs.existsSync(tsconfigPath)) {
+    process.env.TSX_TSCONFIG_PATH = tsconfigPath;
+  }
+
+  const unregister = register();
   try {
-    // eslint-disable-next-line security/detect-non-literal-require -- 路径由 pages.config.ts 与配置语言拼接，仅加载本仓受控内容模块
+    // eslint-disable-next-line security/detect-non-literal-require -- 路径由受控配置与静态注册表拼接，仅加载本仓内容模块
     return require(filePath);
-  } catch (error) {
-    if (!require.extensions[".ts"]) {
-      require("tsx/cjs");
-      // eslint-disable-next-line security/detect-non-literal-require -- 回退到 tsx 解析含路径别名的派生内容模块
-      return require(filePath);
+  } finally {
+    unregister();
+    if (prevTsconfig === undefined) {
+      delete process.env.TSX_TSCONFIG_PATH;
+    } else {
+      process.env.TSX_TSCONFIG_PATH = prevTsconfig;
     }
-    throw error;
   }
 }
 
@@ -192,41 +201,58 @@ function validateStaticPageTitles(rootDir = ROOT, locales = I18N_LOCALES) {
     return true;
   }
 
-  const { PUBLIC_STATIC_PAGE_DEFINITIONS } =
-    loadTypeScriptModule(pagesConfigPath);
+  const { PUBLIC_STATIC_PAGE_DEFINITIONS } = loadTypeScriptModule(
+    pagesConfigPath,
+    rootDir,
+  );
   const enabledContentPages = PUBLIC_STATIC_PAGE_DEFINITIONS.filter(
     (definition) => definition.contentSlug !== null,
   );
+  if (enabledContentPages.length === 0) {
+    return true;
+  }
+
+  const staticPagesRelativePath = path.posix.join(
+    "src",
+    "lib",
+    "content",
+    "static-pages.ts",
+  );
+  const staticPagesPath = path.join(rootDir, staticPagesRelativePath);
+  if (!fs.existsSync(staticPagesPath)) {
+    console.error(
+      `   Error: static pages registry not found: ${staticPagesRelativePath}`,
+    );
+    return false;
+  }
+
+  const staticPagesModule = loadTypeScriptModule(staticPagesPath, rootDir);
+  if (typeof staticPagesModule?.getStaticPage !== "function") {
+    console.error(
+      `   Error: static pages registry does not export getStaticPage: ${staticPagesRelativePath}`,
+    );
+    return false;
+  }
 
   let allValid = true;
 
   for (const locale of locales) {
     for (const definition of enabledContentPages) {
       const slug = definition.contentSlug;
-      const relativePath = path.posix.join(
-        "src",
-        "content",
-        "pages",
-        locale,
-        `${slug}.ts`,
-      );
-      const absolutePath = path.join(rootDir, relativePath);
+      try {
+        const page = staticPagesModule.getStaticPage(slug, locale);
+        const title = page?.metadata?.title;
 
-      if (!fs.existsSync(absolutePath)) {
+        if (typeof title !== "string" || title.trim().length === 0) {
+          console.error(
+            `   Error: empty or whitespace-only metadata.title for page "${definition.pageType}" (slug "${slug}", locale "${locale}") in ${staticPagesRelativePath}`,
+          );
+          allValid = false;
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         console.error(
-          `   Error: missing static page content for page "${definition.pageType}" (locale "${locale}"): ${relativePath}`,
-        );
-        allValid = false;
-        continue;
-      }
-
-      const loaded = loadTypeScriptModule(absolutePath);
-      const page = loaded?.default ?? loaded;
-      const title = page?.metadata?.title;
-
-      if (typeof title !== "string" || title.trim().length === 0) {
-        console.error(
-          `   Error: empty or whitespace-only metadata.title for page "${definition.pageType}" (slug "${slug}", locale "${locale}") in ${relativePath}`,
+          `   Error: invalid static page "${definition.pageType}" (slug "${slug}", locale "${locale}") in ${staticPagesRelativePath}: ${message}`,
         );
         allValid = false;
       }
