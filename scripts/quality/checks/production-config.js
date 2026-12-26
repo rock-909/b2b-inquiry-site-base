@@ -1,8 +1,11 @@
-const crypto = require("node:crypto");
 const fs = require("node:fs");
 const { isIP } = require("node:net");
 const path = require("node:path");
 const ts = require("typescript");
+const {
+  validateConfiguredShareImage,
+  validatePageMetadataLaunchReadiness,
+} = require("../launch-asset-readiness");
 const {
   isPlaceholderHostname,
   isPublicBaseUrlReady,
@@ -296,39 +299,6 @@ const PLACEHOLDER_TEXT_FILES = [".env.production", SECURITY_TXT_PATH];
 // 页面模块和 messages 只扫实际导出的字符串：注释不会发布，也就不会影响结果。
 const PLACEHOLDER_VALUE_DIRS = ["messages/base", "src/content/pages"];
 
-// 模板默认分享图 public/opengraph-image.png 的精确 SHA-256 指纹：按内容校验，不按文件名一刀切。
-const DEFAULT_TEMPLATE_OG_IMAGE_HASHES = new Set([
-  "811d2adaea4aa93735d02ff1d88feaf674e721838f98a42032f923bf64a06e0b",
-]);
-
-// 仅针对当前模板内置英/西语言且实际对外发布的联系页默认描述做完整归一化精确匹配。
-function normalizeTemplateCopy(value) {
-  return value.trim().replace(/\s+/gu, " ").toLowerCase();
-}
-
-const DEFAULT_CONTACT_METADATA_RULES = [
-  [
-    "description",
-    "contact page description",
-    [
-      "Reference contact content for a B2B inquiry site.",
-      "Contenido de referencia para contactar con una empresa B2B.",
-    ],
-  ],
-  [
-    "seo.description",
-    "contact SEO description",
-    [
-      "Reference contact page showing the minimum information a future business should replace.",
-      "Página de contacto de referencia con la información mínima que debe sustituir una empresa real.",
-    ],
-  ],
-].map(([field, label, values]) => [
-  field,
-  new Set(values.map(normalizeTemplateCopy)),
-  label,
-]);
-
 // 从站点既有语言配置读取当前启用的语言集合，不新增派生配置项。
 function loadEnabledLocales(rootDir, input) {
   if (Array.isArray(input?.locales)) return input.locales;
@@ -339,39 +309,6 @@ function loadEnabledLocales(rootDir, input) {
     if (Array.isArray(locales)) return locales;
   }
   return require("../../../i18n-locales.config").locales;
-}
-
-// 仅校验指向站点 public/ 下的本地分享图精确 SHA-256 指纹；外部 URL 或越界路径跳过。
-function validateConfiguredShareImage(target, rootDir, assetPath, label) {
-  const trimmed = typeof assetPath === "string" ? assetPath.trim() : "";
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return;
-  let pathname;
-  try {
-    pathname = decodeURIComponent(trimmed.split(/[?#]/u, 1)[0]);
-  } catch {
-    return;
-  }
-  const publicRoot = path.resolve(rootDir, "public");
-  const filePath = path.resolve(publicRoot, pathname.replace(/^\/+/u, ""));
-  const relative = path.relative(publicRoot, filePath);
-  if (
-    !relative ||
-    relative.startsWith("..") ||
-    path.isAbsolute(relative) ||
-    !fs.existsSync(filePath) ||
-    !fs.statSync(filePath).isFile()
-  ) {
-    return;
-  }
-  const digest = crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(filePath))
-    .digest("hex");
-  if (DEFAULT_TEMPLATE_OG_IMAGE_HASHES.has(digest)) {
-    target.push(
-      `${label} (public/${relative.replace(/\\/gu, "/")}) is not public-launch ready (replace the default template share image before client launch).`,
-    );
-  }
 }
 
 function pushPlaceholderError(target, location) {
@@ -477,57 +414,12 @@ function scanPublishedValues(target, file, value, keyPath) {
   }
 }
 
-// 提取页面模块导出的 metadata 对象（兼容 export default 与命名导出）。
-function collectPageMetadataEntries(values) {
-  if (!isRecord(values)) return [];
-  if (isRecord(values.metadata)) {
-    return [{ prefix: "metadata", metadata: values.metadata }];
-  }
-  return Object.entries(values)
-    .filter(([, child]) => isRecord(child) && isRecord(child.metadata))
-    .map(([key, child]) => ({
-      prefix: `${key}.metadata`,
-      metadata: child.metadata,
-    }));
-}
-
-// 仅校验对外发布的联系页默认描述与已配置的本地分享图；不校验未渲染的 author 字段。
-function validatePageMetadataLaunchReadiness(
+function validateTemplatePlaceholderFiles(
   target,
   rootDir,
-  file,
-  locale,
-  values,
+  enabledLocales,
+  baseUrl,
 ) {
-  const isContactPage = file === `src/content/pages/${locale}/contact.ts`;
-  for (const { prefix, metadata } of collectPageMetadataEntries(values)) {
-    const seo = isRecord(metadata.seo) ? metadata.seo : undefined;
-    if (isContactPage) {
-      for (const [field, defaults, label] of DEFAULT_CONTACT_METADATA_RULES) {
-        const value =
-          field === "description" ? metadata.description : seo?.description;
-        if (
-          typeof value === "string" &&
-          defaults.has(normalizeTemplateCopy(value))
-        ) {
-          target.push(
-            `${file} (locale: ${locale}) ${prefix}.${field} is not public-launch ready (replace default template ${label} before client launch).`,
-          );
-        }
-      }
-    }
-    if (typeof seo?.ogImage === "string" && seo.ogImage.trim()) {
-      validateConfiguredShareImage(
-        target,
-        rootDir,
-        seo.ogImage,
-        `${file} (locale: ${locale}) ${prefix}.seo.ogImage`,
-      );
-    }
-  }
-}
-
-function validateTemplatePlaceholderFiles(target, rootDir, enabledLocales) {
   for (const file of PLACEHOLDER_TEXT_FILES) {
     validatePlaceholderTextFile(target, rootDir, file);
   }
@@ -549,9 +441,7 @@ function validateTemplatePlaceholderFiles(target, rootDir, enabledLocales) {
     if (file.startsWith(`src/content/pages/${locale}/`)) {
       validatePageMetadataLaunchReadiness(
         target,
-        rootDir,
-        file,
-        locale,
+        { rootDir, file, locale, baseUrl },
         values,
       );
     }
@@ -793,10 +683,15 @@ function validatePublicLaunchTrustContent(env, input) {
   const wranglerConfig = readWranglerConfig(rootDir);
   validateWranglerProductionPublicUrls(target, wranglerConfig);
   validateWranglerSentinelResources(target, wranglerConfig);
-  validateTemplatePlaceholderFiles(target, rootDir, enabledLocales);
-  validateConfiguredShareImage(
+  validateTemplatePlaceholderFiles(
     target,
     rootDir,
+    enabledLocales,
+    SINGLE_SITE_CONFIG.baseUrl,
+  );
+  validateConfiguredShareImage(
+    target,
+    { rootDir, baseUrl: SINGLE_SITE_CONFIG.baseUrl },
     SINGLE_SITE_CONFIG.brandAssets?.ogImage,
     "brandAssets.ogImage",
   );

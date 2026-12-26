@@ -348,8 +348,9 @@ describe("default contact metadata and share image strict launch guard", () => {
     APP_ENV: "production",
     PUBLIC_LAUNCH_STRICT: "true",
   };
-  const repoTemplateOgImage = readFileSync(
-    path.resolve(process.cwd(), "public/opengraph-image.png"),
+  // 使用独立固定的模板样本，避免派生站合法替换或删除真实 public/opengraph-image.png 时破坏单测。
+  const templateOgImageFixture = readFileSync(
+    path.resolve(__dirname, "fixtures/template-opengraph-image.png"),
   );
   const customOgImageBytes = Buffer.from("custom-acme-og-image-bytes");
 
@@ -504,12 +505,12 @@ describe("default contact metadata and share image strict launch guard", () => {
     expect(result.errors).toEqual([]);
   });
 
-  // 默认模板分享图按精确 SHA-256 指纹拦截；同名自定义图或未启用的残留文件均放行。
+  // 默认模板分享图按精确 SHA-256 指纹拦截（支持根相对路径与同源绝对 HTTPS URL）；同名自定义图、外源 HTTPS 或未启用文件均放行。
   it("blocks the default template share image by SHA-256 hash when configured", () => {
     const defaultPathResult = validateProductionConfig(
       strictEnv,
       createIsolatedSiteInput(
-        { "public/opengraph-image.png": repoTemplateOgImage },
+        { "public/opengraph-image.png": templateOgImageFixture },
         { locales: ["en"], ogImage: "/opengraph-image.png" },
       ),
     );
@@ -519,10 +520,47 @@ describe("default contact metadata and share image strict launch guard", () => {
     expect(defaultPathResult.errors[0]).toContain("public/opengraph-image.png");
     expect(defaultPathResult.errors.every(isSentinelBlocker)).toBe(true);
 
+    const sameOriginHttpsResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        { "public/opengraph-image.png": templateOgImageFixture },
+        {
+          locales: ["en"],
+          ogImage: "https://reference-site.com/opengraph-image.png",
+        },
+      ),
+    );
+
+    expect(sameOriginHttpsResult.errors).toHaveLength(1);
+    expect(sameOriginHttpsResult.errors[0]).toContain("brandAssets.ogImage");
+    expect(sameOriginHttpsResult.errors[0]).toContain(
+      "public/opengraph-image.png",
+    );
+    expect(sameOriginHttpsResult.errors.every(isSentinelBlocker)).toBe(true);
+
+    const sameOriginQueryResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        { "public/images/copied-template-og.png": templateOgImageFixture },
+        {
+          locales: ["en"],
+          ogImage:
+            "https://REFERENCE-SITE.COM:443/images/copied-template-og.png?v=2#share",
+        },
+      ),
+    );
+
+    expect(sameOriginQueryResult.errors).toHaveLength(1);
+    expect(sameOriginQueryResult.errors[0]).toContain("brandAssets.ogImage");
+    expect(sameOriginQueryResult.errors[0]).toContain(
+      "public/images/copied-template-og.png",
+    );
+    expect(sameOriginQueryResult.errors.every(isSentinelBlocker)).toBe(true);
+
     const queryPathResult = validateProductionConfig(
       strictEnv,
       createIsolatedSiteInput(
-        { "public/images/copied-template-og.png": repoTemplateOgImage },
+        { "public/images/copied-template-og.png": templateOgImageFixture },
         { locales: ["en"], ogImage: "/images/copied-template-og.png?v=2" },
       ),
     );
@@ -538,10 +576,10 @@ describe("default contact metadata and share image strict launch guard", () => {
       strictEnv,
       createIsolatedSiteInput(
         {
-          "public/opengraph-image.png": repoTemplateOgImage,
+          "public/opengraph-image.png": templateOgImageFixture,
           "public/images/acme-og.png": customOgImageBytes,
           "src/content/pages/en/contact.ts":
-            'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial.", ogImage: "/opengraph-image.png" } }, content: "Contact our engineering desk." };\n',
+            'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial.", ogImage: "https://reference-site.com/opengraph-image.png" } }, content: "Contact our engineering desk." };\n',
         },
         { locales: ["en"], ogImage: "/images/acme-og.png" },
       ),
@@ -564,11 +602,23 @@ describe("default contact metadata and share image strict launch guard", () => {
     );
     expect(sameNameCustomResult.errors).toEqual([]);
 
+    const sameOriginCustomResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        { "public/opengraph-image.png": customOgImageBytes },
+        {
+          locales: ["en"],
+          ogImage: "https://reference-site.com/opengraph-image.png",
+        },
+      ),
+    );
+    expect(sameOriginCustomResult.errors).toEqual([]);
+
     const customLocalPathResult = validateProductionConfig(
       strictEnv,
       createIsolatedSiteInput(
         {
-          "public/opengraph-image.png": repoTemplateOgImage,
+          "public/opengraph-image.png": templateOgImageFixture,
           "public/images/acme-og.png": customOgImageBytes,
         },
         { locales: ["en"], ogImage: "/images/acme-og.png" },
@@ -579,8 +629,11 @@ describe("default contact metadata and share image strict launch guard", () => {
     const externalHttpsResult = validateProductionConfig(
       strictEnv,
       createIsolatedSiteInput(
-        { "public/opengraph-image.png": repoTemplateOgImage },
-        { locales: ["en"], ogImage: "https://cdn.acme-industrial.com/og.png" },
+        { "public/opengraph-image.png": templateOgImageFixture },
+        {
+          locales: ["en"],
+          ogImage: "https://cdn.acme-industrial.com/opengraph-image.png",
+        },
       ),
     );
     expect(externalHttpsResult.errors).toEqual([]);
@@ -604,7 +657,7 @@ describe("default contact metadata and share image strict launch guard", () => {
 
   it("preserves dev, non-strict preview, and warning-only modes without blocking errors", () => {
     const defaultFiles = {
-      "public/opengraph-image.png": repoTemplateOgImage,
+      "public/opengraph-image.png": templateOgImageFixture,
       "src/content/pages/en/contact.ts":
         'export default { slug: "contact", metadata: { title: "Contact", description: "Reference contact content for a B2B inquiry site.", seo: { title: "Contact — Acme Industrial", description: "Reference contact page showing the minimum information a future business should replace." } }, content: "Contact our engineering desk." };\n',
     };
