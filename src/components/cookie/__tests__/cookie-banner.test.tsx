@@ -50,6 +50,60 @@ describe("CookieBanner", () => {
     click(t("cookie.customize"));
     expect(customize).toHaveAttribute("aria-expanded", "true");
     expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+
+    // 展开后的复选框与保存按钮必须位于操作按钮之后，确保前向 Tab 顺序自然经过所有选项。
+    const accept = screen.getByRole("button", { name: t("cookie.acceptAll") });
+    const analytics = screen.getByRole("checkbox", {
+      name: t("cookie.analytics"),
+    });
+    const advertising = screen.getByRole("checkbox", {
+      name: t("cookie.advertising"),
+    });
+    const saveChoices = screen.getByRole("button", {
+      name: t("cookie.saveChoices"),
+    });
+    expect(
+      Boolean(
+        accept.compareDocumentPosition(analytics) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        analytics.compareDocumentPosition(advertising) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(
+      Boolean(
+        advertising.compareDocumentPosition(saveChoices) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+  });
+
+  it("reports whether a node is contained inside the banner via handle.contains()", () => {
+    const handleRef = createRef<CookieBannerHandle>();
+    const outsideButton = document.createElement("button");
+    document.body.append(outsideButton);
+    try {
+      render(
+        <CookieBanner
+          ref={handleRef}
+          onAccept={vi.fn()}
+          onReject={vi.fn()}
+          onSave={vi.fn()}
+        />,
+      );
+      const customize = screen.getByRole("button", {
+        name: t("cookie.customize"),
+      });
+      expect(handleRef.current?.contains(customize)).toBe(true);
+      expect(handleRef.current?.contains(outsideButton)).toBe(false);
+      expect(handleRef.current?.contains(null)).toBe(false);
+    } finally {
+      outsideButton.remove();
+    }
   });
 
   it("starts with both categories unchecked and saves nothing granted by default", () => {
