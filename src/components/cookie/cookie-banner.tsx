@@ -17,9 +17,10 @@ const FLOW_LAYOUT_DATASET_KEY = "cookieBannerFlow";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
 const HEADER_SELECTOR = "body > header";
 const SHORT_VIEWPORT_MEDIA_QUERY = "(max-height: 480px)";
-// 允许长文案或大字号下按钮在卡片宽度内自然换行，不裁切、不缩小字号。
+// 允许长文案或大字号下按钮在卡片宽度内自然换行，不裁切、不缩小字号；
+// 使用 ! 防止按钮基础类名中的 break-words（编译顺序在任意属性之后）覆写为 overflow-wrap: break-word。
 const WRAPPABLE_BUTTON_CLASS =
-  "h-auto min-h-[var(--button-height-sm)] min-w-0 max-w-full shrink py-1 text-center whitespace-normal [overflow-wrap:anywhere]";
+  "h-auto min-h-[var(--button-height-sm)] min-w-0 max-w-full shrink py-1 text-center whitespace-normal [overflow-wrap:anywhere]!";
 // 拒绝与允许保持完全一致的按钮样式与伸缩规则：宽度足够时并排，不足时自动折成单列等宽。
 const EQUAL_ACTION_BUTTON_CLASS = `${WRAPPABLE_BUTTON_CLASS} flex-[1_0_auto]`;
 
