@@ -347,204 +347,215 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
     buildHandle?.cleanup();
   });
 
-  for (const fontSize of [16, 20] as const) {
-    test(`desktop submenu scrolls internally at 1100x530 (${fontSize}px font, consent undecided), keeps End focus visible, and activates last link`, async ({
+  test.describe("desktop submenu interactions", () => {
+    // 桌面滚轮与 hover bridge 必须运行在桌面上下文中，避免 Mobile Safari (isMobile: true) 拒绝 mouse.wheel。
+    test.use({
+      viewport: { width: 1100, height: 530 },
+      isMobile: false,
+      hasTouch: false,
+    });
+
+    for (const fontSize of [16, 20] as const) {
+      test(`desktop submenu scrolls internally at 1100x530 (${fontSize}px font, consent undecided), keeps End focus visible, and activates last link`, async ({
+        page,
+      }) => {
+        await page.goto(`${fixtureServer.baseUrl}${HOME_PATH}`, {
+          waitUntil: "networkidle",
+        });
+
+        if (fontSize !== 16) {
+          await page.evaluate((size) => {
+            document.documentElement.style.fontSize = `${size}px`;
+          }, fontSize);
+        }
+
+        // Consent undecided: cookie banner should be visible at bottom.
+        await expect(page.locator("[data-cookie-banner]")).toBeVisible();
+
+        const trigger = page.locator(
+          `header button[data-nav-trigger="${TALL_MENU_KEY}"]`,
+        );
+        await expect(trigger).toBeVisible();
+        await trigger.click();
+        await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+        const outerPanel = page.locator(`#header-nav-panel-${TALL_MENU_KEY}`);
+        await expect(outerPanel).toBeVisible();
+
+        // Inspect geometry, outer overflow (must stay visible for before:/after:), and inner scroll container.
+        const metrics = await page.evaluate((menuKey) => {
+          const header = document.querySelector<HTMLElement>("body > header");
+          const outer = document.getElementById(`header-nav-panel-${menuKey}`);
+          const inner = outer?.firstElementChild as HTMLElement | null;
+          const links = outer
+            ? Array.from(outer.querySelectorAll<HTMLAnchorElement>("a"))
+            : [];
+          const lastLink = links.at(-1) ?? null;
+          if (!header || !outer || !inner || !lastLink) {
+            throw new Error("Missing header/panel/link elements");
+          }
+          const outerStyle = getComputedStyle(outer);
+          const beforeStyle = getComputedStyle(outer, "::before");
+          const afterStyle = getComputedStyle(outer, "::after");
+          const innerStyle = getComputedStyle(inner);
+          return {
+            viewportHeight: window.innerHeight,
+            headerBottom: Number(
+              header.getBoundingClientRect().bottom.toFixed(2),
+            ),
+            outerBottom: Number(
+              outer.getBoundingClientRect().bottom.toFixed(2),
+            ),
+            outerOverflowY: outerStyle.overflowY,
+            beforeHeight: Number.parseFloat(beforeStyle.height) || 0,
+            afterHeight: Number.parseFloat(afterStyle.height) || 0,
+            innerOverflowY: innerStyle.overflowY,
+            innerOverscrollY: innerStyle.overscrollBehaviorY,
+            innerClientHeight: inner.clientHeight,
+            innerScrollHeight: inner.scrollHeight,
+            lastLinkInitialBottom: Number(
+              lastLink.getBoundingClientRect().bottom.toFixed(2),
+            ),
+          };
+        }, TALL_MENU_KEY);
+
+        expect(
+          metrics.outerOverflowY,
+          `outer [data-nav-panel] must keep overflowY visible so before:/after: are unclipped (got ${JSON.stringify(metrics)})`,
+        ).toBe("visible");
+        expect(metrics.beforeHeight).toBeGreaterThanOrEqual(12);
+        expect(metrics.afterHeight).toBeGreaterThanOrEqual(400);
+        expect(
+          metrics.outerBottom,
+          `desktop submenu outer panel bottom must fit within viewport (${JSON.stringify(metrics)})`,
+        ).toBeLessThanOrEqual(metrics.viewportHeight + 1);
+        expect(
+          metrics.innerScrollHeight,
+          `inner panel must overflow and scroll internally (${JSON.stringify(metrics)})`,
+        ).toBeGreaterThan(metrics.innerClientHeight);
+
+        // Wheel over panel must scroll inner container without scrolling the underlying page.
+        const scrollContainer = outerPanel.locator("> div").first();
+        const wheelResult = await wheelElementToBottom(page, scrollContainer);
+        expect(
+          wheelResult.finalScrollTop,
+          `wheel must scroll inner panel (${JSON.stringify(wheelResult)})`,
+        ).toBeGreaterThan(0);
+        expect(
+          wheelResult.windowScrollY,
+          "wheel over submenu panel must not scroll underlying page",
+        ).toBe(0);
+
+        // Reset inner scroll to top, focus first link, and verify End brings last link cleanly into viewport.
+        await scrollContainer.evaluate((el) => {
+          el.scrollTop = 0;
+        });
+        const firstLink = outerPanel.locator("a").first();
+        const lastLink = outerPanel.locator("a").last();
+        await firstLink.focus();
+        await expect(firstLink).toBeFocused();
+
+        await page.keyboard.press("End");
+        await expect(lastLink).toBeFocused();
+        await assertElementInsidePanelViewport(
+          lastLink,
+          "[data-nav-panel]",
+          "End-focused last link",
+        );
+
+        // Home returns focus to first link, ArrowDown & Tab advance focus while staying visible inside panel.
+        await page.keyboard.press("Home");
+        await expect(firstLink).toBeFocused();
+        await page.keyboard.press("ArrowDown");
+        await expect(outerPanel.locator("a").nth(1)).toBeFocused();
+        await page.keyboard.press("Tab");
+        const tabbedLink = outerPanel.locator("a").nth(2);
+        await expect(tabbedLink).toBeFocused();
+        await assertElementInsidePanelViewport(
+          tabbedLink,
+          "[data-nav-panel]",
+          "Tab-focused link",
+        );
+
+        // Escape closes panel and restores focus to trigger.
+        await page.keyboard.press("Escape");
+        await expect(outerPanel).toBeHidden();
+        await expect(trigger).toBeFocused();
+
+        // Reopen, scroll to bottom via wheel, and perform real user click on the last link to navigate.
+        await trigger.click();
+        await expect(outerPanel).toBeVisible();
+        await wheelElementToBottom(page, scrollContainer);
+        await lastLink.click();
+        await expect
+          .poll(() => new URL(page.url()).pathname)
+          .toBe(CONTACT_PATH);
+        await expect(outerPanel).toBeHidden();
+      });
+    }
+
+    test("desktop submenu preserves hover bridge, outside-click dismissal, and compact short menu without scroll distortion", async ({
       page,
     }) => {
-      await page.setViewportSize({ width: 1100, height: 530 });
       await page.goto(`${fixtureServer.baseUrl}${HOME_PATH}`, {
         waitUntil: "networkidle",
       });
 
-      if (fontSize !== 16) {
-        await page.evaluate((size) => {
-          document.documentElement.style.fontSize = `${size}px`;
-        }, fontSize);
-      }
-
-      // Consent undecided: cookie banner should be visible at bottom.
-      await expect(page.locator("[data-cookie-banner]")).toBeVisible();
-
-      const trigger = page.locator(
-        `header button[data-nav-trigger="${TALL_MENU_KEY}"]`,
+      // 1. Short menu fits without scrollbar or height distortion.
+      const shortTrigger = page.locator(
+        `header button[data-nav-trigger="${SHORT_MENU_KEY}"]`,
       );
-      await expect(trigger).toBeVisible();
-      await trigger.click();
-      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await shortTrigger.click();
+      const shortPanel = page.locator(`#header-nav-panel-${SHORT_MENU_KEY}`);
+      await expect(shortPanel).toBeVisible();
 
-      const outerPanel = page.locator(`#header-nav-panel-${TALL_MENU_KEY}`);
-      await expect(outerPanel).toBeVisible();
-
-      // Inspect geometry, outer overflow (must stay visible for before:/after:), and inner scroll container.
-      const metrics = await page.evaluate((menuKey) => {
-        const header = document.querySelector<HTMLElement>("body > header");
-        const outer = document.getElementById(`header-nav-panel-${menuKey}`);
-        const inner = outer?.firstElementChild as HTMLElement | null;
-        const links = outer
-          ? Array.from(outer.querySelectorAll<HTMLAnchorElement>("a"))
-          : [];
-        const lastLink = links.at(-1) ?? null;
-        if (!header || !outer || !inner || !lastLink) {
-          throw new Error("Missing header/panel/link elements");
-        }
-        const outerStyle = getComputedStyle(outer);
-        const beforeStyle = getComputedStyle(outer, "::before");
-        const afterStyle = getComputedStyle(outer, "::after");
-        const innerStyle = getComputedStyle(inner);
+      const shortMetrics = await shortPanel.evaluate((outer) => {
+        const inner = outer.firstElementChild as HTMLElement;
         return {
-          viewportHeight: window.innerHeight,
-          headerBottom: Number(
-            header.getBoundingClientRect().bottom.toFixed(2),
-          ),
-          outerBottom: Number(outer.getBoundingClientRect().bottom.toFixed(2)),
-          outerOverflowY: outerStyle.overflowY,
-          beforeHeight: Number.parseFloat(beforeStyle.height) || 0,
-          afterHeight: Number.parseFloat(afterStyle.height) || 0,
-          innerOverflowY: innerStyle.overflowY,
-          innerOverscrollY: innerStyle.overscrollBehaviorY,
-          innerClientHeight: inner.clientHeight,
+          outerHeight: Number(outer.getBoundingClientRect().height.toFixed(2)),
           innerScrollHeight: inner.scrollHeight,
-          lastLinkInitialBottom: Number(
-            lastLink.getBoundingClientRect().bottom.toFixed(2),
-          ),
+          innerClientHeight: inner.clientHeight,
         };
-      }, TALL_MENU_KEY);
-
-      expect(
-        metrics.outerOverflowY,
-        `outer [data-nav-panel] must keep overflowY visible so before:/after: are unclipped (got ${JSON.stringify(metrics)})`,
-      ).toBe("visible");
-      expect(metrics.beforeHeight).toBeGreaterThanOrEqual(12);
-      expect(metrics.afterHeight).toBeGreaterThanOrEqual(400);
-      expect(
-        metrics.outerBottom,
-        `desktop submenu outer panel bottom must fit within viewport (${JSON.stringify(metrics)})`,
-      ).toBeLessThanOrEqual(metrics.viewportHeight + 1);
-      expect(
-        metrics.innerScrollHeight,
-        `inner panel must overflow and scroll internally (${JSON.stringify(metrics)})`,
-      ).toBeGreaterThan(metrics.innerClientHeight);
-
-      // Wheel over panel must scroll inner container without scrolling the underlying page.
-      const scrollContainer = outerPanel.locator("> div").first();
-      const wheelResult = await wheelElementToBottom(page, scrollContainer);
-      expect(
-        wheelResult.finalScrollTop,
-        `wheel must scroll inner panel (${JSON.stringify(wheelResult)})`,
-      ).toBeGreaterThan(0);
-      expect(
-        wheelResult.windowScrollY,
-        "wheel over submenu panel must not scroll underlying page",
-      ).toBe(0);
-
-      // Reset inner scroll to top, focus first link, and verify End brings last link cleanly into viewport.
-      await scrollContainer.evaluate((el) => {
-        el.scrollTop = 0;
       });
-      const firstLink = outerPanel.locator("a").first();
-      const lastLink = outerPanel.locator("a").last();
-      await firstLink.focus();
-      await expect(firstLink).toBeFocused();
-
-      await page.keyboard.press("End");
-      await expect(lastLink).toBeFocused();
-      await assertElementInsidePanelViewport(
-        lastLink,
-        "[data-nav-panel]",
-        "End-focused last link",
+      expect(shortMetrics.innerScrollHeight).toBeLessThanOrEqual(
+        shortMetrics.innerClientHeight + 1,
       );
+      expect(shortMetrics.outerHeight).toBeLessThan(200);
 
-      // Home returns focus to first link, ArrowDown & Tab advance focus while staying visible inside panel.
-      await page.keyboard.press("Home");
-      await expect(firstLink).toBeFocused();
-      await page.keyboard.press("ArrowDown");
-      await expect(outerPanel.locator("a").nth(1)).toBeFocused();
-      await page.keyboard.press("Tab");
-      const tabbedLink = outerPanel.locator("a").nth(2);
-      await expect(tabbedLink).toBeFocused();
-      await assertElementInsidePanelViewport(
-        tabbedLink,
-        "[data-nav-panel]",
-        "Tab-focused link",
+      // Outside click closes panel.
+      await page.mouse.click(20, 400);
+      await expect(shortPanel).toBeHidden();
+
+      // 2. Pointer hover bridge from trigger into panel keeps panel open.
+      const triggerBox = await shortTrigger.boundingBox();
+      expect(triggerBox).not.toBeNull();
+      await page.mouse.move(
+        triggerBox!.x + triggerBox!.width / 2,
+        triggerBox!.y + triggerBox!.height / 2,
       );
+      await expect(shortPanel).toBeVisible();
 
-      // Escape closes panel and restores focus to trigger.
-      await page.keyboard.press("Escape");
-      await expect(outerPanel).toBeHidden();
-      await expect(trigger).toBeFocused();
+      const panelBox = await shortPanel.boundingBox();
+      expect(panelBox).not.toBeNull();
+      // Move through the vertical gap (covered by ::before hover bridge) and verify hit-test lands on the panel.
+      const bridgeX = triggerBox!.x + triggerBox!.width / 2;
+      const bridgeY = panelBox!.y - 4;
+      await page.mouse.move(bridgeX, bridgeY);
+      const bridgeHitPanel = await page.evaluate(
+        ({ x, y, menuKey }) => {
+          const panel = document.getElementById(`header-nav-panel-${menuKey}`);
+          const hit = document.elementFromPoint(x, y);
+          return panel !== null && hit !== null && panel.contains(hit);
+        },
+        { x: bridgeX, y: bridgeY, menuKey: SHORT_MENU_KEY },
+      );
+      expect(bridgeHitPanel).toBe(true);
 
-      // Reopen, scroll to bottom via wheel, and perform real user click on the last link to navigate.
-      await trigger.click();
-      await expect(outerPanel).toBeVisible();
-      await wheelElementToBottom(page, scrollContainer);
-      await lastLink.click();
-      await expect.poll(() => new URL(page.url()).pathname).toBe(CONTACT_PATH);
-      await expect(outerPanel).toBeHidden();
+      // Continue into the panel and click the first link to prove the hover bridge kept the panel interactive.
+      await shortPanel.locator("a").first().click();
+      await expect.poll(() => new URL(page.url()).pathname).toBe(PRIVACY_PATH);
+      await expect(shortPanel).toBeHidden();
     });
-  }
-
-  test("desktop submenu preserves hover bridge, outside-click dismissal, and compact short menu without scroll distortion", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1100, height: 530 });
-    await page.goto(`${fixtureServer.baseUrl}${HOME_PATH}`, {
-      waitUntil: "networkidle",
-    });
-
-    // 1. Short menu fits without scrollbar or height distortion.
-    const shortTrigger = page.locator(
-      `header button[data-nav-trigger="${SHORT_MENU_KEY}"]`,
-    );
-    await shortTrigger.click();
-    const shortPanel = page.locator(`#header-nav-panel-${SHORT_MENU_KEY}`);
-    await expect(shortPanel).toBeVisible();
-
-    const shortMetrics = await shortPanel.evaluate((outer) => {
-      const inner = outer.firstElementChild as HTMLElement;
-      return {
-        outerHeight: Number(outer.getBoundingClientRect().height.toFixed(2)),
-        innerScrollHeight: inner.scrollHeight,
-        innerClientHeight: inner.clientHeight,
-      };
-    });
-    expect(shortMetrics.innerScrollHeight).toBeLessThanOrEqual(
-      shortMetrics.innerClientHeight + 1,
-    );
-    expect(shortMetrics.outerHeight).toBeLessThan(200);
-
-    // Outside click closes panel.
-    await page.mouse.click(20, 400);
-    await expect(shortPanel).toBeHidden();
-
-    // 2. Pointer hover bridge from trigger into panel keeps panel open.
-    const triggerBox = await shortTrigger.boundingBox();
-    expect(triggerBox).not.toBeNull();
-    await page.mouse.move(
-      triggerBox!.x + triggerBox!.width / 2,
-      triggerBox!.y + triggerBox!.height / 2,
-    );
-    await expect(shortPanel).toBeVisible();
-
-    const panelBox = await shortPanel.boundingBox();
-    expect(panelBox).not.toBeNull();
-    // Move through the vertical gap (covered by ::before hover bridge) and verify hit-test lands on the panel.
-    const bridgeX = triggerBox!.x + triggerBox!.width / 2;
-    const bridgeY = panelBox!.y - 4;
-    await page.mouse.move(bridgeX, bridgeY);
-    const bridgeHitPanel = await page.evaluate(
-      ({ x, y, menuKey }) => {
-        const panel = document.getElementById(`header-nav-panel-${menuKey}`);
-        const hit = document.elementFromPoint(x, y);
-        return panel !== null && hit !== null && panel.contains(hit);
-      },
-      { x: bridgeX, y: bridgeY, menuKey: SHORT_MENU_KEY },
-    );
-    expect(bridgeHitPanel).toBe(true);
-
-    // Continue into the panel and click the first link to prove the hover bridge kept the panel interactive.
-    await shortPanel.locator("a").first().click();
-    await expect.poll(() => new URL(page.url()).pathname).toBe(PRIVACY_PATH);
-    await expect(shortPanel).toBeHidden();
   });
 
   for (const scenario of [
@@ -558,6 +569,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
   ] as const) {
     test(`mobile no-JS fallback panel scrolls internally on ${scenario.name} and reaches last link and CTA`, async ({
       browser,
+      isMobile,
     }) => {
       const context = await browser.newContext({
         javaScriptEnabled: false,
@@ -624,13 +636,6 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           `no-JS fallback panel must be internally scrollable (${JSON.stringify(panelMetrics)})`,
         ).toBeGreaterThan(panelMetrics.clientHeight);
 
-        // Wheel inside the panel all the way to the bottom.
-        const wheelResult = await wheelElementToBottom(page, fallbackPanel, 60);
-        expect(
-          wheelResult.finalScrollTop,
-          `wheel must scroll no-JS fallback panel (${JSON.stringify(wheelResult)})`,
-        ).toBeGreaterThan(0);
-
         // Verify last link of group 2 and mobile CTA are both reachable inside viewport and unobstructed.
         const lastGroupLink = fallbackPanel.getByRole("link", {
           name: `Series B Item ${padIndex(GROUP_LINK_COUNT)}`,
@@ -640,6 +645,34 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           name: DEFAULT_MESSAGES.navigation.contactSales,
           exact: true,
         });
+
+        if (isMobile) {
+          // Mobile WebKit (isMobile: true) does not support mouse.wheel; verify native internal container scroll.
+          await ctaLink.scrollIntoViewIfNeeded();
+          const mobileScrollState = await fallbackPanel.evaluate((el) => ({
+            scrollTop: el.scrollTop,
+            windowScrollY: window.scrollY,
+          }));
+          expect(
+            mobileScrollState.scrollTop,
+            `no-JS fallback panel must scroll internally on mobile (${JSON.stringify(mobileScrollState)})`,
+          ).toBeGreaterThan(0);
+          expect(
+            mobileScrollState.windowScrollY,
+            "scrolling no-JS fallback panel must not scroll underlying page",
+          ).toBe(0);
+        } else {
+          // Wheel inside the panel all the way to the bottom.
+          const wheelResult = await wheelElementToBottom(
+            page,
+            fallbackPanel,
+            60,
+          );
+          expect(
+            wheelResult.finalScrollTop,
+            `wheel must scroll no-JS fallback panel (${JSON.stringify(wheelResult)})`,
+          ).toBeGreaterThan(0);
+        }
 
         // Scroll to the last group link and check it is inside viewport and hit-testable.
         await lastGroupLink.scrollIntoViewIfNeeded();
@@ -670,7 +703,11 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
         await menuSummary.click();
         await expect(fallbackPanel).toBeVisible();
         await groupSummary.click();
-        await wheelElementToBottom(page, fallbackPanel, 60);
+        if (isMobile) {
+          await ctaLink.scrollIntoViewIfNeeded();
+        } else {
+          await wheelElementToBottom(page, fallbackPanel, 60);
+        }
         await ctaLink.click();
         await expect
           .poll(() => new URL(page.url()).pathname)
