@@ -125,16 +125,23 @@ describe("explicit locale registries", () => {
   });
 
   it("fails loudly at runtime when an active locale is not registered", async () => {
+    // 使用不会与正常派生语言（如 fr/de）冲突的专用测试哨兵，避免合法派生站测试误红。
+    const unregisteredLocaleSentinel = "__unregistered_test_locale__" as const;
+
     vi.resetModules();
     vi.doMock("@/config/paths/locales-config", () => ({
       LOCALES_CONFIG: Object.freeze({
-        locales: Object.freeze(["fr"] as const),
-        defaultLocale: "fr" as const,
+        locales: Object.freeze([unregisteredLocaleSentinel] as const),
+        defaultLocale: unregisteredLocaleSentinel,
         localePrefix: "as-needed" as const,
-        displayNames: Object.freeze({ fr: "Français" }),
-        timeZones: Object.freeze({ fr: "Europe/Paris" }),
+        displayNames: Object.freeze({
+          [unregisteredLocaleSentinel]: "Unregistered Test Locale",
+        }),
+        timeZones: Object.freeze({
+          [unregisteredLocaleSentinel]: "UTC",
+        }),
       } as const),
-      getLocaleTimeZone: () => "Europe/Paris",
+      getLocaleTimeZone: () => "UTC",
     }));
 
     const { loadCompleteMessages: loadMockedCompleteMessages } =
@@ -146,10 +153,14 @@ describe("explicit locale registries", () => {
       getStaticPage: getMockedStaticPage,
     } = await import("@/lib/content/static-pages");
 
-    const unregisteredLocale = resolveMockedLocaleParam({ locale: "fr" });
+    const unregisteredLocale = resolveMockedLocaleParam({
+      locale: unregisteredLocaleSentinel,
+    });
 
-    expect(() => loadMockedCompleteMessages("fr")).toThrow(
-      "Messages not registered for locale: fr",
+    expect(() =>
+      loadMockedCompleteMessages(unregisteredLocaleSentinel),
+    ).toThrow(
+      `Messages not registered for locale: ${unregisteredLocaleSentinel}`,
     );
     expect(() => getMockedStaticPage("contact", unregisteredLocale)).toThrow(
       "Content not found: contact",
