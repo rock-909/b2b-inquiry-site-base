@@ -82,7 +82,9 @@ export function MobileNavigationLinks({
           <Link
             href={contactHref}
             prefetch={false}
-            className={buttonVariants({ className: "h-11 w-full text-base" })}
+            className={buttonVariants({
+              className: "min-h-11 w-full text-base",
+            })}
             onClick={onNavigate}
           >
             {resolvedContactSalesLabel}

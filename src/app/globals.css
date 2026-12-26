@@ -246,34 +246,37 @@
 @layer utilities {
   .header-mobile-only {
     @apply block;
-    @media (min-width: 840px) {
+    @media (min-width: 1024px) {
       @apply hidden;
     }
   }
 
   .header-desktop-only {
     @apply hidden;
-    @media (min-width: 840px) {
+    @media (min-width: 1024px) {
       @apply flex;
     }
   }
 
   .header-cta-desktop-only {
     @apply hidden;
-    @media (min-width: 840px) {
+    @media (min-width: 1024px) {
       @apply inline-flex;
     }
   }
 
   .header-nav-layout {
-    @apply grid h-16 grid-cols-[minmax(0,1fr)_auto_auto] items-center;
-    @media (min-width: 840px) {
-      @apply grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] gap-x-4;
+    @apply flex min-h-16 items-center justify-between gap-2 py-2;
+    @media (min-width: 1024px) {
+      @apply grid grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] gap-x-4;
     }
   }
 
   .header-nav-left {
-    @apply col-start-1 -ml-1 flex min-w-0 items-center gap-4 overflow-x-clip pr-3 pl-1;
+    @apply -ml-1 flex min-w-0 items-center gap-4 pl-1;
+    @media (min-width: 1024px) {
+      @apply col-start-1 pr-3;
+    }
   }
 
   .header-nav-links-compact {
@@ -287,10 +290,16 @@
   }
 
   .header-nav-center {
-    @apply col-start-2 flex min-w-0 items-center justify-center;
+    @apply hidden;
+    @media (min-width: 1024px) {
+      @apply col-start-2 flex min-w-0 items-center justify-center;
+    }
   }
 
   .header-nav-right {
-    @apply col-start-3 flex min-w-0 items-center justify-end gap-2;
+    @apply flex min-w-0 items-center justify-end gap-2;
+    @media (min-width: 1024px) {
+      @apply col-start-3;
+    }
   }
 }
