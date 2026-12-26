@@ -133,7 +133,59 @@ function validatePageMetadataLaunchReadiness(target, context, values) {
   }
 }
 
+const LOCALES_CONFIG_PATH = "src/config/paths/locales-config.ts";
+
+// 从站点既有语言配置读取当前启用的语言集合，不新增派生配置项。
+function loadEnabledLocales(rootDir, input) {
+  if (Array.isArray(input?.locales)) return input.locales;
+  const localesConfigPath = path.join(rootDir, LOCALES_CONFIG_PATH);
+  if (fs.existsSync(localesConfigPath)) {
+    // eslint-disable-next-line security/detect-non-literal-require -- 路径固定指向站点根目录下的语言配置文件
+    const locales = require(localesConfigPath)?.LOCALES_CONFIG?.locales;
+    if (Array.isArray(locales)) return locales;
+  }
+  return require("../../i18n-locales.config").locales;
+}
+
+// 统一编排站点级分享图与启用语言页面元数据/分享图检查，保持 production-config.js 精简。
+function validatePublicLaunchAssets(
+  target,
+  { rootDir, enabledLocales, siteConfig, loadPublishedValues },
+) {
+  const baseUrl = siteConfig?.baseUrl;
+  validateConfiguredShareImage(
+    target,
+    { rootDir, baseUrl },
+    siteConfig?.brandAssets?.ogImage,
+    "brandAssets.ogImage",
+  );
+
+  for (const locale of new Set(enabledLocales)) {
+    const localeDir = path.posix.join("src/content/pages", locale);
+    const absDir = path.join(rootDir, localeDir);
+    if (!fs.existsSync(absDir)) continue;
+    for (const entry of fs.readdirSync(absDir, { recursive: true })) {
+      if (!/\.ts$/u.test(entry)) continue;
+      const file = path.posix.join(localeDir, entry.replace(/\\/gu, "/"));
+      let values;
+      try {
+        values = loadPublishedValues(rootDir, file);
+      } catch {
+        // 无法加载的文件已由 validateTemplatePlaceholderFiles 报告，这里不重复上报。
+        continue;
+      }
+      validatePageMetadataLaunchReadiness(
+        target,
+        { rootDir, file, locale, baseUrl },
+        values,
+      );
+    }
+  }
+}
+
 module.exports = {
+  loadEnabledLocales,
   validateConfiguredShareImage,
   validatePageMetadataLaunchReadiness,
+  validatePublicLaunchAssets,
 };

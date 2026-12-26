@@ -3,8 +3,8 @@ const { isIP } = require("node:net");
 const path = require("node:path");
 const ts = require("typescript");
 const {
-  validateConfiguredShareImage,
-  validatePageMetadataLaunchReadiness,
+  loadEnabledLocales,
+  validatePublicLaunchAssets,
 } = require("../launch-asset-readiness");
 const {
   isPlaceholderHostname,
@@ -293,23 +293,10 @@ function validateNoStarterMarker(target, markerPath, value, reason) {
 }
 
 const SECURITY_TXT_PATH = "public/.well-known/security.txt";
-const LOCALES_CONFIG_PATH = "src/config/paths/locales-config.ts";
 // 纯文本文件会原样上线（或在本地 release 构建时生效），逐行扫模板占位。
 const PLACEHOLDER_TEXT_FILES = [".env.production", SECURITY_TXT_PATH];
 // 页面模块和 messages 只扫实际导出的字符串：注释不会发布，也就不会影响结果。
 const PLACEHOLDER_VALUE_DIRS = ["messages/base", "src/content/pages"];
-
-// 从站点既有语言配置读取当前启用的语言集合，不新增派生配置项。
-function loadEnabledLocales(rootDir, input) {
-  if (Array.isArray(input?.locales)) return input.locales;
-  const localesConfigPath = path.join(rootDir, LOCALES_CONFIG_PATH);
-  if (fs.existsSync(localesConfigPath)) {
-    // eslint-disable-next-line security/detect-non-literal-require -- 路径固定指向站点根目录下的语言配置文件
-    const locales = require(localesConfigPath)?.LOCALES_CONFIG?.locales;
-    if (Array.isArray(locales)) return locales;
-  }
-  return require("../../../i18n-locales.config").locales;
-}
 
 function pushPlaceholderError(target, location) {
   target.push(
@@ -372,18 +359,14 @@ function isSecurityContactReady(contact) {
 
 function listPlaceholderValueFiles(rootDir, enabledLocales) {
   const files = [];
-  const uniqueLocales = [...new Set(enabledLocales)];
   for (const dir of PLACEHOLDER_VALUE_DIRS) {
-    for (const locale of uniqueLocales) {
+    for (const locale of new Set(enabledLocales)) {
       const localeDir = path.posix.join(dir, locale);
       const absDir = path.join(rootDir, localeDir);
       if (!fs.existsSync(absDir)) continue;
       for (const entry of fs.readdirSync(absDir, { recursive: true })) {
         if (/\.(?:json|ts)$/u.test(entry)) {
-          files.push({
-            file: path.posix.join(localeDir, entry.replace(/\\/gu, "/")),
-            locale,
-          });
+          files.push(path.posix.join(localeDir, entry.replace(/\\/gu, "/")));
         }
       }
     }
@@ -414,19 +397,11 @@ function scanPublishedValues(target, file, value, keyPath) {
   }
 }
 
-function validateTemplatePlaceholderFiles(
-  target,
-  rootDir,
-  enabledLocales,
-  baseUrl,
-) {
+function validateTemplatePlaceholderFiles(target, rootDir, enabledLocales) {
   for (const file of PLACEHOLDER_TEXT_FILES) {
     validatePlaceholderTextFile(target, rootDir, file);
   }
-  for (const { file, locale } of listPlaceholderValueFiles(
-    rootDir,
-    enabledLocales,
-  )) {
+  for (const file of listPlaceholderValueFiles(rootDir, enabledLocales)) {
     let values;
     try {
       values = loadPublishedValues(rootDir, file);
@@ -438,13 +413,6 @@ function validateTemplatePlaceholderFiles(
       continue;
     }
     scanPublishedValues(target, file, values, []);
-    if (file.startsWith(`src/content/pages/${locale}/`)) {
-      validatePageMetadataLaunchReadiness(
-        target,
-        { rootDir, file, locale, baseUrl },
-        values,
-      );
-    }
   }
 }
 
@@ -683,18 +651,13 @@ function validatePublicLaunchTrustContent(env, input) {
   const wranglerConfig = readWranglerConfig(rootDir);
   validateWranglerProductionPublicUrls(target, wranglerConfig);
   validateWranglerSentinelResources(target, wranglerConfig);
-  validateTemplatePlaceholderFiles(
-    target,
+  validateTemplatePlaceholderFiles(target, rootDir, enabledLocales);
+  validatePublicLaunchAssets(target, {
     rootDir,
     enabledLocales,
-    SINGLE_SITE_CONFIG.baseUrl,
-  );
-  validateConfiguredShareImage(
-    target,
-    { rootDir, baseUrl: SINGLE_SITE_CONFIG.baseUrl },
-    SINGLE_SITE_CONFIG.brandAssets?.ogImage,
-    "brandAssets.ogImage",
-  );
+    siteConfig: SINGLE_SITE_CONFIG,
+    loadPublishedValues,
+  });
 
   validateNoStarterMarker(
     target,
