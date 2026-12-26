@@ -1,7 +1,21 @@
 import { expect, test } from "@playwright/test";
-import en from "../../messages/base/en/messages.json";
-import { SITE_PAGE_CASES } from "./site-page-cases";
+import { createTranslator, type Messages } from "next-intl";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  SITE_PAGE_CASES,
+} from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
+
+const t = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  namespace: "theme",
+  onError: (error) => {
+    throw error;
+  },
+});
+const switchToSystemLabel = t("switchToSystem");
 
 test.describe("site smoke", () => {
   for (const [path, heading] of SITE_PAGE_CASES) {
@@ -19,7 +33,10 @@ test.describe("site smoke", () => {
       // domcontentloaded 和 load 都不能保证 hydration 已完成；等待页脚主题按钮
       // 在自身 hydration 后启用，再检查截至此时收集到的客户端错误。
       await expect(
-        page.getByRole("button", { name: en.theme.switchToSystem }),
+        page.getByRole("button", {
+          name: switchToSystemLabel,
+          exact: true,
+        }),
       ).toBeEnabled();
       expect(
         pageErrors,
@@ -45,7 +62,10 @@ test.describe("router prefetch", () => {
       await page.goto(path, { waitUntil: "domcontentloaded" });
       // 预取在 hydration 后、链接进入视口时发出；等主题按钮启用，再滚到底让所有链接进入视口。
       await expect(
-        page.getByRole("button", { name: en.theme.switchToSystem }),
+        page.getByRole("button", {
+          name: switchToSystemLabel,
+          exact: true,
+        }),
       ).toBeEnabled();
       await page.keyboard.press("End");
       await page.waitForLoadState("networkidle");
