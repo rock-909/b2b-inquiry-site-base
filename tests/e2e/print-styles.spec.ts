@@ -295,4 +295,145 @@ test.describe("print media styles and A4 PDF output", () => {
       });
     }
   }
+
+  for (const screenTheme of ["dark", "light"] as const) {
+    test(`preserves derived theme.css brand tokens in print without falling back to template blue (${screenTheme} screen theme)`, async ({
+      page,
+    }) => {
+      const response = await page.goto(
+        localizePath(DEFAULT_LOCALE, "/contact"),
+        { waitUntil: "domcontentloaded" },
+      );
+      expect(response?.status()).toBe(200);
+
+      const submitButton = page.locator("main button[type='submit']").first();
+      await expect(submitButton).toBeVisible();
+
+      // Mutate the light :root CSSStyleRule directly inside document.styleSheets
+      // (same cascade layer & source order as src/app/theme.css, not inline style)
+      // to simulate a derived site replacing theme.css with a non-blue brand scale.
+      const patchedRuleCount = await page.evaluate(() => {
+        const derivedBrand: Record<string, string> = {
+          "--brand-9": "#1a8a4a",
+          "--brand-11": "#116b38",
+          "--brand-12": "#0a4424",
+        };
+        let patched = 0;
+
+        const visitRules = (rules: CSSRuleList, inPrint: boolean) => {
+          for (const rule of Array.from(rules)) {
+            if (rule instanceof CSSMediaRule) {
+              const isPrintMedia = /\bprint\b/iu.test(rule.conditionText);
+              visitRules(rule.cssRules, inPrint || isPrintMedia);
+            } else if (
+              !inPrint &&
+              rule instanceof CSSStyleRule &&
+              rule.selectorText === ":root" &&
+              rule.style.getPropertyValue("--brand-11").trim().length > 0
+            ) {
+              for (const [token, value] of Object.entries(derivedBrand)) {
+                rule.style.setProperty(token, value);
+              }
+              patched += 1;
+            }
+          }
+        };
+
+        for (const sheet of Array.from(document.styleSheets)) {
+          try {
+            visitRules(sheet.cssRules, false);
+          } catch {
+            // Skip cross-origin stylesheets if any.
+          }
+        }
+        return patched;
+      });
+      expect(patchedRuleCount).toBeGreaterThan(0);
+
+      const readColorChannels = async (cssExpression: string) =>
+        page.evaluate((expr) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 1;
+          canvas.height = 1;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          if (!ctx) throw new Error("2D canvas context unavailable");
+          ctx.clearRect(0, 0, 1, 1);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, 1, 1);
+          ctx.fillStyle = expr;
+          ctx.fillRect(0, 0, 1, 1);
+          const [r = 0, g = 0, b = 0] = ctx.getImageData(0, 0, 1, 1).data;
+          return [r, g, b] as const;
+        }, cssExpression);
+
+      const readBrandState = async () =>
+        page.evaluate(() => {
+          const rootStyle = getComputedStyle(document.documentElement);
+          const button = document.querySelector<HTMLElement>(
+            "main button[type='submit']",
+          );
+          return {
+            colorScheme: rootStyle.colorScheme,
+            buttonBg: button ? getComputedStyle(button).backgroundColor : "",
+            buttonPrimaryBgToken: rootStyle
+              .getPropertyValue("--button-primary-bg")
+              .trim(),
+            primary: rootStyle.getPropertyValue("--primary").trim(),
+            primaryText: rootStyle.getPropertyValue("--primary-text").trim(),
+            isDarkClass: document.documentElement.classList.contains("dark"),
+          };
+        });
+
+      const expectedDerivedButtonRgb = await readColorChannels("#116b38");
+      const expectedDerivedPrimaryRgb = await readColorChannels("#1a8a4a");
+
+      await setScreenTheme(page, screenTheme);
+      let beforePrintScreenButtonRgb: readonly [number, number, number] = [
+        0, 0, 0,
+      ];
+      await expect(async () => {
+        const beforePrintScreen = await readBrandState();
+        beforePrintScreenButtonRgb = await readColorChannels(
+          beforePrintScreen.buttonBg,
+        );
+        const settledTokenRgb = await readColorChannels(
+          beforePrintScreen.buttonPrimaryBgToken,
+        );
+        expect(beforePrintScreenButtonRgb).toEqual(settledTokenRgb);
+        if (screenTheme === "light") {
+          expect(beforePrintScreenButtonRgb).toEqual(expectedDerivedButtonRgb);
+        } else {
+          expect(beforePrintScreen.isDarkClass).toBe(true);
+          expect(beforePrintScreenButtonRgb).not.toEqual(
+            expectedDerivedButtonRgb,
+          );
+        }
+      }).toPass();
+
+      await page.emulateMedia({ media: "print" });
+      await expect(async () => {
+        const printState = await readBrandState();
+        expect(printState.colorScheme).toBe("light");
+        expect(await readColorChannels(printState.buttonBg)).toEqual(
+          expectedDerivedButtonRgb,
+        );
+        expect(await readColorChannels(printState.primary)).toEqual(
+          expectedDerivedPrimaryRgb,
+        );
+        expect(await readColorChannels(printState.primaryText)).toEqual(
+          expectedDerivedButtonRgb,
+        );
+        assertContrastAudit(await auditPrintContrast(page));
+      }).toPass();
+
+      await page.emulateMedia({ media: "screen" });
+      await expect(async () => {
+        const afterPrintScreen = await readBrandState();
+        expect(afterPrintScreen.isDarkClass).toBe(screenTheme === "dark");
+        expect(await readColorChannels(afterPrintScreen.buttonBg)).toEqual(
+          beforePrintScreenButtonRgb,
+        );
+      }).toPass();
+    });
+  }
 });
