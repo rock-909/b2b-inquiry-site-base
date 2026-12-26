@@ -318,9 +318,9 @@
   }
 }
 
-/* 语言建议条在页头上方可见时，页头下拉面板的可用视口高度同步扣减建议条高度，避免首屏展开时底部溢出。 */
+/* 语言建议条在页头上方可见时，页头下拉面板的可用视口高度同步扣减建议条实际高度（水合前以 2.75rem 兜底），避免长文案换行或放大字号时首屏展开底部溢出。 */
 [id^="language-suggestion-"]:not([hidden]) ~ header {
-  --header-panel-top-offset: 2.75rem;
+  --header-panel-top-offset: var(--language-suggestion-height, 2.75rem);
 }
 
 /* 低高度视口（横屏手机、200%/400% 缩放等），或页头与同意卡片占用后剩余可用正文高度不足时：

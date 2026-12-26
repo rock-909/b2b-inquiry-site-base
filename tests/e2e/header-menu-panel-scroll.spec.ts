@@ -21,6 +21,8 @@ const HOME_PATH = localizePath(DEFAULT_LOCALE, "/");
 const CONTACT_PATH = localizePath(DEFAULT_LOCALE, "/contact");
 const PRIVACY_PATH = localizePath(DEFAULT_LOCALE, "/privacy");
 const DEFAULT_MESSAGES = getLocaleMessages(DEFAULT_LOCALE);
+const SECONDARY_LOCALE =
+  LOCALES_CONFIG.locales.find((locale) => locale !== DEFAULT_LOCALE) ?? null;
 
 const GROUP_LINK_COUNT = 18;
 const TALL_MENU_KEY = "catalog";
@@ -113,11 +115,25 @@ function writeDerivedNavigationFixture(buildRoot: string): void {
     );
     const parsed = JSON.parse(readFileSync(messagesPath, "utf8")) as {
       navigation: Record<string, string>;
+      languageSuggestion?: {
+        label: string;
+        message: string;
+        switchAction: string;
+        dismiss: string;
+      };
     };
     parsed.navigation = {
       ...parsed.navigation,
       ...navMessages,
     };
+    if (locale === SECONDARY_LOCALE && parsed.languageSuggestion) {
+      // 模拟较长的多行折行译文，用于验证放大字号下语言建议条实高扣减。
+      parsed.languageSuggestion = {
+        ...parsed.languageSuggestion,
+        message:
+          "Esta página también está disponible en una versión completa traducida al español para compradores industriales internacionales con documentación técnica, especificaciones de productos y formularios de consulta localizados.",
+      };
+    }
     writeFileSync(messagesPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
   }
 
@@ -556,6 +572,77 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
       await expect.poll(() => new URL(page.url()).pathname).toBe(PRIVACY_PATH);
       await expect(shortPanel).toBeHidden();
     });
+
+    test("desktop submenu stays inside viewport and last link passes hit-test with long wrapped LanguageSuggestion at 20px font", async ({
+      page,
+    }) => {
+      test.skip(
+        SECONDARY_LOCALE === null,
+        "LanguageSuggestion requires at least two configured locales",
+      );
+
+      await page.addInitScript((preferredLocale) => {
+        window.localStorage.setItem("preferred-locale", preferredLocale);
+      }, SECONDARY_LOCALE!);
+
+      await page.goto(`${fixtureServer.baseUrl}${HOME_PATH}`, {
+        waitUntil: "networkidle",
+      });
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "20px";
+      });
+
+      const suggestionBar = page.locator(
+        `#language-suggestion-${SECONDARY_LOCALE}`,
+      );
+      await expect(suggestionBar).toBeVisible();
+
+      const trigger = page.locator(
+        `header button[data-nav-trigger="${TALL_MENU_KEY}"]`,
+      );
+      await trigger.click();
+      const outerPanel = page.locator(`#header-nav-panel-${TALL_MENU_KEY}`);
+      await expect(outerPanel).toBeVisible();
+
+      const scrollContainer = outerPanel.locator("> div").first();
+      await wheelElementToBottom(page, scrollContainer);
+
+      const metrics = await page.evaluate(
+        ({ menuKey, secondaryLocale }) => {
+          const bar = document.getElementById(
+            `language-suggestion-${secondaryLocale}`,
+          );
+          const outer = document.getElementById(`header-nav-panel-${menuKey}`);
+          if (!bar || !outer) throw new Error("Missing bar or panel");
+          return {
+            viewportHeight: window.innerHeight,
+            barHeight: Number(bar.getBoundingClientRect().height.toFixed(2)),
+            outerBottom: Number(
+              outer.getBoundingClientRect().bottom.toFixed(2),
+            ),
+          };
+        },
+        { menuKey: TALL_MENU_KEY, secondaryLocale: SECONDARY_LOCALE! },
+      );
+
+      // Confirm the notice actually wrapped taller than the 2.75rem (55px at 20px) single-line baseline.
+      expect(metrics.barHeight).toBeGreaterThan(70);
+      expect(
+        metrics.outerBottom,
+        `submenu panel must stay inside viewport even with wrapped LanguageSuggestion (${JSON.stringify(metrics)})`,
+      ).toBeLessThanOrEqual(metrics.viewportHeight + 1);
+
+      const lastLink = outerPanel.locator("a").last();
+      await assertElementInsidePanelViewport(
+        lastLink,
+        "[data-nav-panel]",
+        "last link with wrapped LanguageSuggestion",
+      );
+
+      await lastLink.click();
+      await expect.poll(() => new URL(page.url()).pathname).toBe(CONTACT_PATH);
+      await expect(outerPanel).toBeHidden();
+    });
   });
 
   for (const scenario of [
@@ -574,6 +661,8 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
       const context = await browser.newContext({
         javaScriptEnabled: false,
         viewport: { width: scenario.width, height: scenario.height },
+        isMobile,
+        hasTouch: isMobile,
       });
       const page = await context.newPage();
       try {

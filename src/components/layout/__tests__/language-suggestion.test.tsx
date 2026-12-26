@@ -265,6 +265,44 @@ describe("LanguageSuggestion", () => {
     );
   });
 
+  it("publishes --language-suggestion-height while visible and clears it on dismiss", async () => {
+    setBrowserLanguages(["de"]);
+    const user = userEvent.setup();
+    renderSuggestion();
+
+    const region = await screen.findByRole("region", {
+      name: "Sprachvorschlag",
+    });
+    vi.spyOn(region, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      left: 0,
+      right: 1100,
+      bottom: 105.4,
+      width: 1100,
+      height: 105.4,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent(window, new Event("resize"));
+
+    expect(
+      document.documentElement.style.getPropertyValue(
+        "--language-suggestion-height",
+      ),
+    ).toBe("106px");
+
+    await user.click(screen.getByRole("button", { name: "Schließen" }));
+    await waitFor(() => {
+      expect(visibleSuggestion()).toBeNull();
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--language-suggestion-height",
+        ),
+      ).toBe("");
+    });
+  });
+
   it("renders nothing when only one locale is configured", async () => {
     vi.resetModules();
     vi.doMock("@/config/paths/locales-config", () => ({

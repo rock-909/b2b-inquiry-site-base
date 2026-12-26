@@ -30,6 +30,7 @@ interface LanguageSuggestionProps {
 }
 
 const BAR_ID_PREFIX = "language-suggestion-";
+const CSS_VAR_SUGGESTION_HEIGHT = "--language-suggestion-height";
 const HEADER_SELECTOR = "body > header";
 const MAIN_CONTENT_ID = "main-content";
 const FOCUSABLE_HEADER_CONTROL_SELECTOR =
@@ -109,6 +110,41 @@ export function LanguageSuggestion({ locale, copy }: LanguageSuggestionProps) {
     // 换路由后按新页面的备用地址重新判断。
     queueMicrotask(() => setSuggested(decide(locale)));
   }, [locale, pathname]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!suggested) {
+      root.style.removeProperty(CSS_VAR_SUGGESTION_HEIGHT);
+      return undefined;
+    }
+    const bar = document.getElementById(`${BAR_ID_PREFIX}${suggested}`);
+    if (!bar) {
+      root.style.removeProperty(CSS_VAR_SUGGESTION_HEIGHT);
+      return undefined;
+    }
+
+    const syncHeight = () => {
+      const height = Math.ceil(bar.getBoundingClientRect().height);
+      if (height > 0) {
+        root.style.setProperty(CSS_VAR_SUGGESTION_HEIGHT, `${height}px`);
+      } else {
+        root.style.removeProperty(CSS_VAR_SUGGESTION_HEIGHT);
+      }
+    };
+    syncHeight();
+
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(syncHeight)
+        : null;
+    observer?.observe(bar);
+    window.addEventListener("resize", syncHeight);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncHeight);
+      root.style.removeProperty(CSS_VAR_SUGGESTION_HEIGHT);
+    };
+  }, [suggested]);
 
   const candidates: ConfiguredLocale[] = LOCALES_CONFIG.locales.filter(
     (candidate): boolean => candidate !== locale,
