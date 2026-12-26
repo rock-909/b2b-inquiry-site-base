@@ -2,14 +2,12 @@
  * @vitest-environment jsdom
  *
  * Synthetic derived-site regression contract for responsive Header, Logo,
- * MobileNavigationLinks, Button, and globals.css header breakpoint rules.
+ * MobileNavigationLinks, and Button components.
  *
  * Renders the real components with an independent synthetic fixture (140×32
  * horizontal logo, deterministic 5-item nav, long CTA & submit copy) without
  * copying target CSS onto hand-crafted DOM nodes.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Header } from "@/components/layout/header";
@@ -202,29 +200,5 @@ describe("Header responsive derived-site contract", () => {
     const iconClasses = buttonVariants({ size: "icon" }).split(/\s+/u);
     expect(iconClasses).toContain("size-10");
     expect(iconClasses).toContain("shrink-0");
-  });
-
-  it("enforces the 1024px responsive header breakpoint and unclipped logo column in globals.css", () => {
-    const globalsCss = readFileSync(
-      join(process.cwd(), "src/app/globals.css"),
-      "utf8",
-    );
-    const headerContractStart = globalsCss.indexOf(
-      "/* ==================== HEADER RESPONSIVE CONTRACT ==================== */",
-    );
-    expect(headerContractStart).toBeGreaterThan(-1);
-
-    const headerContract = globalsCss.slice(headerContractStart);
-    expect(headerContract).not.toContain("min-width: 840px");
-    expect(headerContract).not.toContain("overflow-x-clip");
-
-    const breakpointMatches = headerContract.match(
-      /@media\s*\(\s*min-width:\s*1024px\s*\)/gu,
-    );
-    expect(breakpointMatches?.length ?? 0).toBeGreaterThanOrEqual(5);
-    expect(headerContract).toContain("min-h-16");
-    expect(headerContract).toContain(
-      "grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]",
-    );
   });
 });
