@@ -19,7 +19,6 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import type { NavigationLabelKey } from "@/config/site-types";
 import { MobileNavigationLinks } from "@/components/layout/mobile-navigation";
 import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { createMockUseTranslations } from "@/test/utils";
@@ -145,25 +144,31 @@ describe("MobileNavigationLinks", () => {
   });
 
   it("renders grouped submenu disclosures, internal and external sub-links, and active state", () => {
+    const homeLabel = lookupMessage(messages, "navigation.home");
+    const languageLabel = lookupMessage(messages, "navigation.language");
+    const siteDescriptionLabel = lookupMessage(
+      messages,
+      "navigation.siteDescription",
+    );
     const groupedFixture: readonly SiteNavigationItem[] = [
       { key: "home", href: "/", messageKey: "home" },
       {
-        key: "solutions",
-        messageKey: "solutions" as NavigationLabelKey,
+        key: "resources",
+        messageKey: "language",
         groups: [
           {
-            key: "industries",
-            messageKey: "industries" as NavigationLabelKey,
+            key: "overview",
+            messageKey: "siteDescription",
             links: [
               {
-                key: "mining",
+                key: "terms",
                 href: "/terms",
-                messageKey: "mining" as NavigationLabelKey,
+                messageKey: "language",
               },
               {
                 key: "catalog",
                 href: "https://acme.example/catalog",
-                messageKey: "catalog" as NavigationLabelKey,
+                messageKey: "siteDescription",
                 external: true,
               },
             ],
@@ -171,25 +176,6 @@ describe("MobileNavigationLinks", () => {
         ],
       },
     ];
-    const fixtureLabels: Record<string, string> = {
-      "navigation.solutions": "Solutions",
-      "navigation.industries": "Industries",
-      "navigation.mining": "Mining",
-      "navigation.catalog": "Catalog",
-    };
-    const baseUseTranslations = createMockUseTranslations();
-    (useTranslations as ReturnType<typeof vi.fn>).mockImplementation(
-      (namespace?: string) => {
-        const baseT = baseUseTranslations(namespace);
-        return (key: string, values?: Record<string, string | number>) => {
-          const fullKey = namespace ? `${namespace}.${key}` : key;
-          if (fullKey in fixtureLabels) {
-            return fixtureLabels[fullKey];
-          }
-          return baseT(key, values);
-        };
-      },
-    );
 
     const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
     mutableNavigation.splice(0, mutableNavigation.length, ...groupedFixture);
@@ -199,15 +185,17 @@ describe("MobileNavigationLinks", () => {
     );
 
     expect(container.querySelector("details > summary")).toHaveTextContent(
-      "Solutions",
+      languageLabel,
     );
-    expect(screen.getByText("Industries")).toBeInTheDocument();
+    expect(
+      container.querySelector(`ul[aria-label="${siteDescriptionLabel}"]`),
+    ).toBeInTheDocument();
 
     const links = screen.getAllByRole("link");
     expect(links.map((link) => link.textContent?.trim())).toEqual([
-      "Home",
-      "Mining",
-      "Catalog↗",
+      homeLabel,
+      languageLabel,
+      `${siteDescriptionLabel}↗`,
       CTA_LABEL,
     ]);
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
@@ -217,16 +205,14 @@ describe("MobileNavigationLinks", () => {
       "/contact",
     ]);
     expect(
-      screen.getByRole("link", { name: "Mining", current: "page" }),
+      screen.getByRole("link", { name: languageLabel, current: "page" }),
     ).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute(
-      "target",
-      "_blank",
-    );
-    expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute(
-      "rel",
-      "noopener noreferrer",
-    );
+    expect(
+      screen.getByRole("link", { name: siteDescriptionLabel }),
+    ).toHaveAttribute("target", "_blank");
+    expect(
+      screen.getByRole("link", { name: siteDescriptionLabel }),
+    ).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   it("points the CTA at the inquiry form", () => {

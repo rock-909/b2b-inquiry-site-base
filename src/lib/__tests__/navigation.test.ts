@@ -4,7 +4,6 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import type { NavigationLabelKey } from "@/config/site-types";
 import { isActivePath } from "../navigation";
 
 // Use vi.hoisted to ensure proper mock setup
@@ -74,21 +73,21 @@ describe("navigation", () => {
         { key: "home", href: "/", messageKey: "home" },
         {
           key: "solutions",
-          messageKey: "solutions" as NavigationLabelKey,
+          messageKey: "language",
           groups: [
             {
               key: "industries",
-              messageKey: "industries" as NavigationLabelKey,
+              messageKey: "siteDescription",
               links: [
                 {
                   key: "mining",
                   href: "/solutions/mining",
-                  messageKey: "mining" as NavigationLabelKey,
+                  messageKey: "language",
                 },
                 {
                   key: "catalog",
                   href: "https://acme.example/catalog",
-                  messageKey: "catalog" as NavigationLabelKey,
+                  messageKey: "siteDescription",
                   external: true,
                 },
               ],

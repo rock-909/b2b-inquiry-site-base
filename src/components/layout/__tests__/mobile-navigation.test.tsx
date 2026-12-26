@@ -25,8 +25,8 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import type { NavigationLabelKey } from "@/config/site-types";
 import { MobileNavigationInteractive as MobileNavigation } from "@/components/layout/mobile-navigation-interactive";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { createMockUseTranslations } from "@/test/utils";
 
 type MockLinkHref =
@@ -217,25 +217,31 @@ describe("MobileNavigationInteractive", () => {
     });
 
     it("renders grouped submenu toggles with ChevronDown and closes the drawer when a sub-link is clicked", async () => {
+      const messages = getFlatMessages();
+      const languageLabel = lookupMessage(messages, "navigation.language");
+      const siteDescriptionLabel = lookupMessage(
+        messages,
+        "navigation.siteDescription",
+      );
       const groupedFixture: readonly SiteNavigationItem[] = [
         { key: "home", href: "/", messageKey: "home" },
         {
-          key: "solutions",
-          messageKey: "solutions" as NavigationLabelKey,
+          key: "resources",
+          messageKey: "language",
           groups: [
             {
-              key: "industries",
-              messageKey: "industries" as NavigationLabelKey,
+              key: "overview",
+              messageKey: "siteDescription",
               links: [
                 {
-                  key: "mining",
+                  key: "terms",
                   href: "/terms",
-                  messageKey: "mining" as NavigationLabelKey,
+                  messageKey: "language",
                 },
                 {
                   key: "catalog",
                   href: "https://acme.example/catalog",
-                  messageKey: "catalog" as NavigationLabelKey,
+                  messageKey: "siteDescription",
                   external: true,
                 },
               ],
@@ -243,25 +249,6 @@ describe("MobileNavigationInteractive", () => {
           ],
         },
       ];
-      const fixtureLabels: Record<string, string> = {
-        "navigation.solutions": "Solutions",
-        "navigation.industries": "Industries",
-        "navigation.mining": "Mining",
-        "navigation.catalog": "Catalog",
-      };
-      const baseUseTranslations = createMockUseTranslations();
-      (useTranslations as ReturnType<typeof vi.fn>).mockImplementation(
-        (namespace?: string) => {
-          const baseT = baseUseTranslations(namespace);
-          return (key: string, values?: Record<string, string | number>) => {
-            const fullKey = namespace ? `${namespace}.${key}` : key;
-            if (fullKey in fixtureLabels) {
-              return fixtureLabels[fullKey];
-            }
-            return baseT(key, values);
-          };
-        },
-      );
 
       const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
       mutableNavigation.splice(0, mutableNavigation.length, ...groupedFixture);
@@ -273,15 +260,27 @@ describe("MobileNavigationInteractive", () => {
       await user.click(trigger);
 
       expect(screen.getByTestId("chevron-down-icon")).toBeInTheDocument();
+      const drawer = screen.getByTestId("mobile-menu-content");
+      const details = drawer.querySelector("details");
+      const summary = drawer.querySelector("details > summary");
+      if (!details || !summary) {
+        throw new Error("Expected grouped submenu disclosure in drawer");
+      }
+      expect(details).not.toHaveAttribute("open");
+      await user.click(summary);
+      expect(details).toHaveAttribute("open");
+
       const subLink = screen.getByRole("link", {
-        name: "Mining",
+        name: languageLabel,
         current: "page",
       });
       expect(subLink).toHaveAttribute("aria-current", "page");
-      expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute(
-        "target",
-        "_blank",
-      );
+      expect(
+        screen.getByRole("link", { name: siteDescriptionLabel }),
+      ).toHaveAttribute("target", "_blank");
+      expect(
+        screen.getByRole("link", { name: siteDescriptionLabel }),
+      ).toHaveAttribute("rel", "noopener noreferrer");
 
       await user.click(subLink);
       expect(trigger).toHaveAttribute("aria-expanded", "false");
