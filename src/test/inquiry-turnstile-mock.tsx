@@ -13,10 +13,12 @@ import { INQUIRY_TURNSTILE_ACTION } from "@/constants/turnstile-constants";
 interface InquiryTurnstileLabels {
   unavailable: string;
   loadFailed: string;
+  retry: string;
   devBypass: string;
   testMode: string;
   rescueBeforeEmail: string;
   rescueAfterEmail: string;
+  rescueFallback: string;
   rescueEmail: string | undefined;
   rescueSubject: string;
 }

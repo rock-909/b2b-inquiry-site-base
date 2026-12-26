@@ -22,11 +22,13 @@ type InquiryFormMessageKey =
   | InquiryFieldErrorDetail
   | "turnstile.unavailable"
   | "turnstile.loadFailed"
+  | "turnstile.retry"
   | "turnstile.devBypass"
   | "turnstile.testMode"
   | "turnstile.expired"
   | "turnstile.rescueBeforeEmail"
   | "turnstile.rescueAfterEmail"
+  | "turnstile.rescueFallback"
   | "turnstile.rescueSubject";
 
 type InquiryTranslate = (key: InquiryFormMessageKey) => string;
@@ -66,11 +68,13 @@ export function createInquiryFormCopy(
     turnstile: {
       unavailable: t("turnstile.unavailable"),
       loadFailed: t("turnstile.loadFailed"),
+      retry: t("turnstile.retry"),
       devBypass: t("turnstile.devBypass"),
       testMode: t("turnstile.testMode"),
       expired: t("turnstile.expired"),
       rescueBeforeEmail: t("turnstile.rescueBeforeEmail"),
       rescueAfterEmail: t("turnstile.rescueAfterEmail"),
+      rescueFallback: t("turnstile.rescueFallback"),
       rescueEmail,
       rescueSubject: t("turnstile.rescueSubject"),
     },

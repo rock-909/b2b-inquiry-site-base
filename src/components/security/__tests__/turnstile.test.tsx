@@ -243,10 +243,11 @@ describe("TurnstileWidget", () => {
         labels: { ...sentinelTurnstileLabels, rescueEmail: undefined },
       });
 
-      expect(screen.getByRole("status")).toHaveTextContent(
-        sentinelTurnstileLabels.unavailable,
-      );
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent(sentinelTurnstileLabels.unavailable);
+      expect(status).toHaveTextContent(sentinelTurnstileLabels.rescueFallback);
       expect(screen.queryByRole("link")).toBeNull();
+      expect(screen.queryByRole("button")).toBeNull();
     });
   });
 
