@@ -368,4 +368,25 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(client.send(SAMPLE_PAYLOAD)).rejects.toThrow("terminated");
   });
+
+  it.each([
+    ["CRLF injection", "bad\r\nX-Injected: 1"],
+    ["ASCII control char", "bad\u0001key"],
+    ["non-ByteString char", "bad\u2028key"],
+  ])(
+    "classifies invalid Authorization header (%s) as local_error without calling fetch",
+    async (_label, invalidApiKey) => {
+      const fetchFn = vi.fn<typeof fetch>();
+      const client = new ResendHttpEmailClient(invalidApiKey, fetchFn);
+
+      await expect(client.send(SAMPLE_PAYLOAD)).resolves.toEqual({
+        data: null,
+        error: {
+          message: "Resend request could not be constructed",
+          kind: "local_error",
+        },
+      });
+      expect(fetchFn).not.toHaveBeenCalled();
+    },
+  );
 });

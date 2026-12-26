@@ -6,6 +6,7 @@ import {
   ChannelDeliveryError,
   classifyHttpFailureKind,
   isAbortOrTimeoutError,
+  prepareOutboundBearerJsonRequest,
   type DeliveryFailureKind,
 } from "@/lib/lead-pipeline/delivery-error";
 import type { ValidatedInquiry } from "@/lib/lead-pipeline/lead-schema";
@@ -117,6 +118,10 @@ function isAirtableLikeError(error: unknown): error is AirtableLikeError {
 
 function buildCreateLeadRecordLogContext(
   error: unknown,
+  classified: {
+    readonly failureKind: DeliveryFailureKind;
+    readonly statusCode?: number | undefined;
+  },
 ): Record<string, string | number> {
   if (isAirtableLikeError(error)) {
     return {
@@ -128,16 +133,16 @@ function buildCreateLeadRecordLogContext(
     };
   }
 
-  if (error instanceof Error) {
-    return {
-      error:
-        error instanceof SyntaxError
-          ? "Invalid Airtable JSON response"
-          : error.message,
-    };
-  }
-
-  return { error: "Unknown error" };
+  // 仅输出安全的结构化字段，禁止记录原始 error.message、请求头或响应体。
+  return {
+    failureKind: classified.failureKind,
+    ...(classified.statusCode !== undefined && {
+      statusCode: classified.statusCode,
+    }),
+    ...(error instanceof SyntaxError && {
+      errorType: "INVALID_AIRTABLE_JSON_RESPONSE",
+    }),
+  };
 }
 
 interface AirtableFailureContext {
@@ -195,12 +200,23 @@ async function parseAirtableRecordId(response: Response): Promise<string> {
     });
   }
 
-  const body = (await response.json()) as {
-    records?: Array<{ id?: unknown }>;
-  };
-  const createdRecord = body.records?.[0];
-  const recordId =
-    typeof createdRecord?.id === "string" ? createdRecord.id.trim() : "";
+  const body: unknown = await response.json();
+  // 严格校验 2xx 回执结构：顶层必须为非空对象，records 必须为数组，首条记录必须含非空字符串 id。
+  const records =
+    body !== null &&
+    typeof body === "object" &&
+    !Array.isArray(body) &&
+    Array.isArray((body as { records?: unknown }).records)
+      ? (body as { records: unknown[] }).records
+      : null;
+  const firstRecord = records?.[0];
+  const rawId =
+    firstRecord !== null &&
+    typeof firstRecord === "object" &&
+    !Array.isArray(firstRecord)
+      ? (firstRecord as { id?: unknown }).id
+      : undefined;
+  const recordId = typeof rawId === "string" ? rawId.trim() : "";
 
   if (recordId.length === 0) {
     throw new ChannelDeliveryError({
@@ -227,17 +243,17 @@ export async function createLeadRecord(params: {
 
   try {
     const fields = buildLeadFields(data, new Date().toISOString());
-    const url = `https://api.airtable.com/v0/${encodeURIComponent(baseId)}/${encodeURIComponent(tableName)}`;
-    const serializedBody = JSON.stringify({ records: [{ fields }] });
+    const preparedRequest = prepareOutboundBearerJsonRequest({
+      url: `https://api.airtable.com/v0/${encodeURIComponent(baseId)}/${encodeURIComponent(tableName)}`,
+      apiKey,
+      body: JSON.stringify({ records: [{ fields }] }),
+    });
 
     requestDispatched = true;
-    const response = await fetch(url, {
+    const response = await fetch(preparedRequest.url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: serializedBody,
+      headers: preparedRequest.headers,
+      body: preparedRequest.body,
       signal,
     });
     responseStatus = response.status;
@@ -260,7 +276,7 @@ export async function createLeadRecord(params: {
     });
     logger.error(
       "Failed to create lead record",
-      buildCreateLeadRecordLogContext(error),
+      buildCreateLeadRecordLogContext(error, classified),
     );
     throw new ChannelDeliveryError({
       channel: "airtable",

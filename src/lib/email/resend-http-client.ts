@@ -1,6 +1,7 @@
 import {
   classifyHttpFailureKind,
   isAbortOrTimeoutError,
+  prepareOutboundBearerJsonRequest,
   type DeliveryFailureKind,
 } from "@/lib/lead-pipeline/delivery-error";
 
@@ -23,7 +24,7 @@ interface ResendEmailSendError {
   message: string;
   kind?: Extract<
     DeliveryFailureKind,
-    "http_4xx" | "provider_5xx" | "timeout" | "invalid_response"
+    "http_4xx" | "provider_5xx" | "timeout" | "invalid_response" | "local_error"
   >;
   statusCode?: number;
 }
@@ -67,7 +68,30 @@ async function parseJsonResponse(response: Response): Promise<unknown> {
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    return { message: text };
+    return {};
+  }
+}
+
+function buildResendRequest(
+  apiKey: string,
+  payload: ResendEmailPayload,
+): ReturnType<typeof prepareOutboundBearerJsonRequest> | null {
+  try {
+    return prepareOutboundBearerJsonRequest({
+      url: RESEND_EMAILS_ENDPOINT,
+      apiKey,
+      body: JSON.stringify({
+        from: payload.from,
+        to: payload.to,
+        reply_to: payload.replyTo,
+        subject: payload.subject,
+        html: payload.html,
+        text: payload.text,
+        tags: payload.tags,
+      }),
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -87,6 +111,17 @@ export class ResendHttpEmailClient {
   }
 
   async send(payload: ResendEmailPayload): Promise<ResendEmailSendResult> {
+    const preparedRequest = buildResendRequest(this.apiKey, payload);
+    if (!preparedRequest) {
+      return {
+        data: null,
+        error: {
+          message: "Resend request could not be constructed",
+          kind: "local_error",
+        },
+      };
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
@@ -95,21 +130,10 @@ export class ResendHttpEmailClient {
 
     let response: Response;
     try {
-      response = await this.fetchFn(RESEND_EMAILS_ENDPOINT, {
+      response = await this.fetchFn(preparedRequest.url, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: payload.from,
-          to: payload.to,
-          reply_to: payload.replyTo,
-          subject: payload.subject,
-          html: payload.html,
-          text: payload.text,
-          tags: payload.tags,
-        }),
+        headers: preparedRequest.headers,
+        body: preparedRequest.body,
         signal: controller.signal,
       });
 

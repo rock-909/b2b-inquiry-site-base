@@ -241,8 +241,7 @@ async function handleInquiryPost(request: NextRequest, clientIP: string) {
       : createInquiryFailureResponse(result, clientIP, startTime);
   } catch (error) {
     logger.error("Inquiry submission failed unexpectedly", {
-      error: error instanceof Error ? error.message : "Unknown error",
-      stack: error instanceof Error ? error.stack : undefined,
+      errorType: error instanceof Error ? error.name : "UnknownError",
       ip: sanitizeIP(clientIP),
       processingTime: Date.now() - startTime,
     });
@@ -313,7 +312,7 @@ async function rejectIfRateLimited(
   } catch (error) {
     logger.error("Rate limit unavailable; allowing inquiry to proceed", {
       reason: "key_failure",
-      error: error instanceof Error ? error.message : "Unknown error",
+      errorType: error instanceof Error ? error.name : "UnknownError",
     });
     return null;
   }

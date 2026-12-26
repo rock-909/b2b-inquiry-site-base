@@ -91,3 +91,48 @@ export function isUncertainDeliveryFailureKind(
     kind === "invalid_response"
   );
 }
+
+// 显式拒绝 ASCII 控制字符（含 CR/LF/NUL/TAB/DEL），避免非法配置在 fetch 内部才失败。
+// eslint-disable-next-line no-control-regex -- HTTP 请求头值不允许包含 ASCII 控制字符
+const INVALID_HEADER_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+/**
+ * 在调用 fetch 之前先在本地校验 URL、Bearer JSON 请求头与请求体构造，
+ * 确保非法配置（如控制字符或非 ByteString）归类为 local_error 且不触发出站请求。
+ */
+export function prepareOutboundBearerJsonRequest(params: {
+  readonly url: string;
+  readonly apiKey: string;
+  readonly body: string;
+}): {
+  readonly url: string;
+  readonly headers: {
+    readonly Authorization: string;
+    readonly "Content-Type": string;
+  };
+  readonly body: string;
+} {
+  if (INVALID_HEADER_CONTROL_CHAR_RE.test(params.apiKey)) {
+    throw new TypeError("Invalid Authorization header value");
+  }
+
+  const normalizedUrl = new URL(params.url).toString();
+  const headers = {
+    Authorization: `Bearer ${params.apiKey}`,
+    "Content-Type": "application/json",
+  };
+
+  // 用 Web 标准 Headers 与 Request 做本地构造校验（不发起任何网络请求）。
+  const validatedHeaders = new Headers(headers);
+  const validatedRequest = new Request(normalizedUrl, {
+    method: "POST",
+    headers: validatedHeaders,
+    body: params.body,
+  });
+
+  return {
+    url: validatedRequest.url,
+    headers,
+    body: params.body,
+  };
+}

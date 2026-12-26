@@ -336,11 +336,21 @@ describe("inquiry delivery uncertainty classification (in-process integration)",
       "Failed to create lead record",
       "Inquiry Airtable backup failed",
     );
+    let turnstileCalls = 0;
+    let resendCalls = 0;
+    let airtableCalls = 0;
     fetchMock.mockImplementation(async (input) => {
       const url = String(input);
-      if (url === TURNSTILE_URL) return turnstileOkResponse();
-      if (url === RESEND_URL) return jsonResponse({ error: "down" }, 503);
+      if (url === TURNSTILE_URL) {
+        turnstileCalls += 1;
+        return turnstileOkResponse();
+      }
+      if (url === RESEND_URL) {
+        resendCalls += 1;
+        return jsonResponse({ error: "down" }, 503);
+      }
       if (url === AIRTABLE_URL) {
+        airtableCalls += 1;
         return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
       }
       throw new Error(`Unexpected URL ${url}`);
@@ -352,6 +362,10 @@ describe("inquiry delivery uncertainty classification (in-process integration)",
       success: false,
       errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
     });
+    expect(turnstileCalls).toBe(1);
+    expect(resendCalls).toBe(1);
+    expect(airtableCalls).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(errors).toHaveBeenCalled();
   });
 
@@ -548,4 +562,274 @@ describe("inquiry delivery uncertainty classification (in-process integration)",
     });
     expect(errors).toHaveBeenCalled();
   });
+
+  it("classifies pre-dispatch invalid RESEND_API_KEY as local_error (500 with Airtable 422), skips Resend fetch, reaches Airtable, and leaks zero markers", async () => {
+    const resendMarker = ["SYNTHETIC", "INT", "RESEND", "HEADER"].join("_");
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const infos = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubEnv("RESEND_API_KEY", `${resendMarker}\r\nX-Bad: 1`);
+
+    let resendCalls = 0;
+    let airtableCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) {
+        resendCalls += 1;
+        return jsonResponse({ id: "should-not-run" });
+      }
+      if (url === AIRTABLE_URL) {
+        airtableCalls += 1;
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR,
+    });
+    expect(resendCalls).toBe(0);
+    expect(airtableCalls).toBe(1);
+    expect(errors).toHaveBeenCalled();
+
+    const captured = JSON.stringify([
+      ...errors.mock.calls,
+      ...warns.mock.calls,
+      ...infos.mock.calls,
+    ]);
+    expect(captured.includes(resendMarker)).toBe(false);
+    expect(captured.includes("buyer@example.com")).toBe(false);
+  });
+
+  it("classifies pre-dispatch invalid AIRTABLE_API_KEY as local_error (500 with Resend 422), skips Airtable fetch, reaches Resend, and leaks zero markers", async () => {
+    const airtableMarker = ["SYNTHETIC", "INT", "AIRTABLE", "HEADER"].join("_");
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const infos = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubEnv("AIRTABLE_API_KEY", `${airtableMarker}\u2028bad`);
+
+    let resendCalls = 0;
+    let airtableCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) {
+        resendCalls += 1;
+        return jsonResponse({ error: "invalid" }, 422);
+      }
+      if (url === AIRTABLE_URL) {
+        airtableCalls += 1;
+        return jsonResponse({ records: [{ id: "should-not-run" }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR,
+    });
+    expect(resendCalls).toBe(1);
+    expect(airtableCalls).toBe(0);
+    expect(errors).toHaveBeenCalled();
+
+    const captured = JSON.stringify([
+      ...errors.mock.calls,
+      ...warns.mock.calls,
+      ...infos.mock.calls,
+    ]);
+    expect(captured.includes(airtableMarker)).toBe(false);
+    expect(captured.includes("buyer@example.com")).toBe(false);
+  });
+
+  it("keeps the other channel active and returns 200 without partialSuccess when one channel fails pre-dispatch", async () => {
+    const resendMarker = ["SYNTHETIC", "INT", "KEEPACTIVE", "GUARD"].join("_");
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+    );
+    const infos = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubEnv("RESEND_API_KEY", `${resendMarker}\u0001ctrl`);
+
+    let resendCalls = 0;
+    let airtableCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) {
+        resendCalls += 1;
+        return jsonResponse({ id: "should-not-run" });
+      }
+      if (url === AIRTABLE_URL) {
+        airtableCalls += 1;
+        return jsonResponse({ records: [{ id: "rec_active_backup" }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      success: true,
+      data: { referenceId: expect.stringMatching(/^INQ-/) },
+    });
+    expect(body).not.toHaveProperty("partialSuccess");
+    expect(resendCalls).toBe(0);
+    expect(airtableCalls).toBe(1);
+
+    const captured = JSON.stringify([
+      ...errors.mock.calls,
+      ...infos.mock.calls,
+    ]);
+    expect(captured.includes(resendMarker)).toBe(false);
+  });
+
+  it("keeps Resend active and returns 200 without partialSuccess when Airtable fails pre-dispatch", async () => {
+    const airtableMarker = ["SYNTHETIC", "INT", "ATACTIVE", "GUARD"].join("_");
+    const errors = captureExpectedConsoleErrors(
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    const infos = vi.spyOn(console, "info").mockImplementation(() => {});
+    vi.stubEnv("AIRTABLE_API_KEY", `${airtableMarker}\r\nX-Bad: 1`);
+
+    let resendCalls = 0;
+    let airtableCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) {
+        resendCalls += 1;
+        return jsonResponse({ id: "email_active_primary" });
+      }
+      if (url === AIRTABLE_URL) {
+        airtableCalls += 1;
+        return jsonResponse({ records: [{ id: "should-not-run" }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      success: true,
+      data: { referenceId: expect.stringMatching(/^INQ-/) },
+    });
+    expect(body).not.toHaveProperty("partialSuccess");
+    expect(resendCalls).toBe(1);
+    expect(airtableCalls).toBe(0);
+
+    const captured = JSON.stringify([
+      ...errors.mock.calls,
+      ...infos.mock.calls,
+    ]);
+    expect(captured.includes(airtableMarker)).toBe(false);
+  });
+
+  it("leaks zero markers on post-dispatch transport failures across both adapters and reaches both stubs", async () => {
+    const resendMarker = ["SYNTHETIC", "POST", "RESEND", "ERR"].join("_");
+    const airtableMarker = ["SYNTHETIC", "POST", "AIRTABLE", "ERR"].join("_");
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const infos = vi.spyOn(console, "info").mockImplementation(() => {});
+
+    let resendCalls = 0;
+    let airtableCalls = 0;
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) {
+        resendCalls += 1;
+        throw new TypeError(`socket reset ${resendMarker}`);
+      }
+      if (url === AIRTABLE_URL) {
+        airtableCalls += 1;
+        throw new TypeError(`socket reset ${airtableMarker}`);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
+    expect(resendCalls).toBe(1);
+    expect(airtableCalls).toBe(1);
+    expect(errors).toHaveBeenCalled();
+
+    const captured = JSON.stringify([
+      ...errors.mock.calls,
+      ...warns.mock.calls,
+      ...infos.mock.calls,
+    ]);
+    expect(captured.includes(resendMarker)).toBe(false);
+    expect(captured.includes(airtableMarker)).toBe(false);
+    expect(captured.includes("buyer@example.com")).toBe(false);
+  });
+
+  it.each([
+    ["numeric-key records object", { records: { "0": { id: "rec_fake" } } }],
+    ["null JSON body", null],
+    ["blank record id", { records: [{ id: "   " }] }],
+  ])(
+    "returns 503 INQUIRY_DELIVERY_UNCERTAIN when Airtable returns malformed 200 shape (%s) and Resend rejects 422",
+    async (_label, malformedAirtableBody) => {
+      const errors = captureExpectedConsoleErrors(
+        "Failed to send inquiry email",
+        "Owner inquiry email failed",
+        "Failed to create lead record",
+        "Inquiry Airtable backup failed",
+      );
+
+      let resendCalls = 0;
+      let airtableCalls = 0;
+      fetchMock.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url === TURNSTILE_URL) return turnstileOkResponse();
+        if (url === RESEND_URL) {
+          resendCalls += 1;
+          return jsonResponse({ error: "invalid" }, 422);
+        }
+        if (url === AIRTABLE_URL) {
+          airtableCalls += 1;
+          return jsonResponse(malformedAirtableBody, 200);
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      });
+
+      const response = await postCheckedInquiry();
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        success: false,
+        errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+      });
+      expect(resendCalls).toBe(1);
+      expect(airtableCalls).toBe(1);
+      expect(errors).toHaveBeenCalled();
+    },
+  );
 });

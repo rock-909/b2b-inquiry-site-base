@@ -270,4 +270,42 @@ describe("resend - sendInquiryEmail", () => {
       failureKind: "network_error",
     });
   });
+
+  it("classifies pre-dispatch local_error and never logs raw error messages or markers", async () => {
+    const { logger } = await import("@/lib/logger");
+    vi.mocked(logger.error).mockClear();
+    vi.mocked(logger.warn).mockClear();
+    vi.mocked(logger.info).mockClear();
+
+    const syntheticMarker = ["SYNTHETIC", "RESEND", "LEAK", "MARKER"].join("_");
+    const configuredSend = await setupResendTest();
+
+    mockResendSend.mockResolvedValueOnce({
+      data: null,
+      error: {
+        message: `Resend request could not be constructed: ${syntheticMarker}`,
+        kind: "local_error",
+      },
+    });
+    await expect(configuredSend(validInquiryData)).rejects.toMatchObject({
+      channel: "resend",
+      failureKind: "local_error",
+    });
+
+    mockResendSend.mockRejectedValueOnce(
+      new TypeError(`transport exploded with ${syntheticMarker}`),
+    );
+    await expect(configuredSend(validInquiryData)).rejects.toMatchObject({
+      channel: "resend",
+      failureKind: "network_error",
+    });
+
+    const serializedLogs = JSON.stringify([
+      ...vi.mocked(logger.error).mock.calls,
+      ...vi.mocked(logger.warn).mock.calls,
+      ...vi.mocked(logger.info).mock.calls,
+    ]);
+    expect(serializedLogs.includes(syntheticMarker)).toBe(false);
+    expect(serializedLogs.includes(validInquiryData.email)).toBe(false);
+  });
 });

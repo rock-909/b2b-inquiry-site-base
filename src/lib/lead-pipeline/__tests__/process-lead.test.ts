@@ -193,4 +193,28 @@ describe("processValidatedInquiry", () => {
       recordCreated: true,
     });
   });
+
+  it("never leaks raw channel error messages into pipeline failure logs", async () => {
+    const emailMarker = ["SYNTHETIC", "PIPELINE", "EMAIL", "GUARD"].join("_");
+    const airtableMarker = ["SYNTHETIC", "PIPELINE", "AIRTABLE", "GUARD"].join(
+      "_",
+    );
+    mockSendProductInquiryEmail.mockRejectedValueOnce(
+      new Error(`raw resend error ${emailMarker}`),
+    );
+    mockCreateLead.mockRejectedValueOnce(
+      new ChannelDeliveryError({
+        channel: "airtable",
+        failureKind: "network_error",
+        message: `raw airtable error ${airtableMarker}`,
+      }),
+    );
+
+    await processValidatedInquiry(VALID_LEAD);
+
+    const serialized = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(serialized.includes(emailMarker)).toBe(false);
+    expect(serialized.includes(airtableMarker)).toBe(false);
+    expect(serialized.includes(VALID_LEAD.email)).toBe(false);
+  });
 });

@@ -37,10 +37,6 @@ type ChannelAttemptOutcome =
 
 const LEAD_DELIVERY_POLICY = "email-primary-airtable-backup" as const;
 
-function normalizeErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown error";
-}
-
 function classifyChannelError(error: unknown): {
   readonly status: "rejected" | "uncertain";
   readonly failureKind: DeliveryFailureKind;
@@ -85,7 +81,6 @@ async function sendOwnerEmail(
   } catch (error) {
     const classified = classifyChannelError(error);
     logger.error("Owner inquiry email failed", {
-      error: normalizeErrorMessage(error),
       failureKind: classified.failureKind,
       ...(classified.statusCode !== undefined && {
         statusCode: classified.statusCode,
@@ -106,7 +101,6 @@ async function createInquiryLeadRecord(
   } catch (error) {
     const classified = classifyChannelError(error);
     logger.error("Inquiry Airtable backup failed", {
-      error: normalizeErrorMessage(error),
       failureKind: classified.failureKind,
       ...(classified.statusCode !== undefined && {
         statusCode: classified.statusCode,

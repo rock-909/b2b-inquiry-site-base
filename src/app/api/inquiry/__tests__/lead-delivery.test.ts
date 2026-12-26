@@ -79,9 +79,14 @@ describe("/api/inquiry delivery orchestration", () => {
     expect(routeMocks.processValidatedInquiry).toHaveBeenCalledTimes(1);
   });
 
-  it("should handle unexpected errors", async () => {
+  it("should handle unexpected errors without leaking raw error details to logs", async () => {
+    const { logger } = await import("@/lib/logger");
+    vi.mocked(logger.error).mockClear();
+    const syntheticMarker = ["SYNTHETIC", "ROUTE", "UNEXPECTED", "GUARD"].join(
+      "_",
+    );
     routeMocks.processValidatedInquiry.mockRejectedValueOnce(
-      new Error("Unexpected error"),
+      new Error(`Unexpected error ${syntheticMarker}`),
     );
 
     const request = createInquiryRequest(JSON.stringify(validInquiryData));
@@ -92,6 +97,8 @@ describe("/api/inquiry delivery orchestration", () => {
     expect(response.status).toBe(500);
     expect(data.success).toBe(false);
     expect(data.errorCode).toBe(API_ERROR_CODES.INQUIRY_PROCESSING_ERROR);
+    const serializedLogs = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(serializedLogs.includes(syntheticMarker)).toBe(false);
   });
 
   it("returns 503 INQUIRY_DELIVERY_UNCERTAIN when delivery outcome is uncertain", async () => {

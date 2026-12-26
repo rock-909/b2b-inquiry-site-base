@@ -27,16 +27,22 @@ function getInquiryTags(referenceId: string) {
   ];
 }
 
-function buildEmailContentOrThrow(
-  data: ValidatedInquiry,
-): ReturnType<typeof buildInquiryEmailContent> {
+function buildEmailDraftOrThrow(data: ValidatedInquiry): {
+  readonly subject: string;
+  readonly html: string;
+  readonly text: string;
+} {
   try {
-    return buildInquiryEmailContent(data);
+    const content = buildInquiryEmailContent(data);
+    return {
+      subject: EMAIL_COPY.inquiry.subject(data),
+      html: content.html,
+      text: content.text,
+    };
   } catch (error) {
     logger.error("Failed to send inquiry email", {
       referenceId: data.referenceId,
       failureKind: "local_error",
-      error: error instanceof Error ? error.message : "Unknown error",
       email: sanitizeEmail(data.email),
     });
     throw new ChannelDeliveryError({
@@ -65,7 +71,6 @@ function createClassifiedResendFailure(
     referenceId: data.referenceId,
     failureKind,
     ...(statusCode !== undefined && { statusCode }),
-    error: error instanceof Error ? error.message : "Unknown error",
     email: sanitizeEmail(data.email),
   });
   return new ChannelDeliveryError({
@@ -100,16 +105,16 @@ export async function sendInquiryEmail(
   const recipient =
     getRuntimeEnvString("INQUIRY_RECIPIENT_EMAIL") ||
     SINGLE_SITE_CONFIG.contact.email;
-  const emailContent = buildEmailContentOrThrow(data);
+  const emailDraft = buildEmailDraftOrThrow(data);
 
   try {
     const result = await new ResendHttpEmailClient(apiKey).send({
       from,
       to: [recipient],
       replyTo: data.email,
-      subject: EMAIL_COPY.inquiry.subject(data),
-      html: emailContent.html,
-      text: emailContent.text,
+      subject: emailDraft.subject,
+      html: emailDraft.html,
+      text: emailDraft.text,
       tags: getInquiryTags(data.referenceId),
     });
 
@@ -117,7 +122,7 @@ export async function sendInquiryEmail(
       throw new ChannelDeliveryError({
         channel: "resend",
         failureKind: result.error?.kind ?? "invalid_response",
-        message: `Resend API error: ${result.error?.message ?? "missing message id"}`,
+        message: "Failed to send inquiry email",
         statusCode: result.error?.statusCode,
       });
     }
