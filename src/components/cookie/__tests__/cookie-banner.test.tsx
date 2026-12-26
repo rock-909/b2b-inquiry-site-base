@@ -248,7 +248,7 @@ describe("CookieBanner", () => {
     }
   });
 
-  it("toggles data-cookie-banner-flow dynamically when header and banner exceed viewport height and cleans up on unmount", () => {
+  it("toggles data-cookie-banner-flow dynamically when remaining usable content height is insufficient and cleans up on unmount", () => {
     const header = document.createElement("header");
     document.body.prepend(header);
 
@@ -264,6 +264,15 @@ describe("CookieBanner", () => {
       .spyOn(window, "getComputedStyle")
       .mockImplementation((element, pseudo) => {
         const style = originalGetComputedStyle(element, pseudo);
+        if (element === document.documentElement) {
+          return new Proxy(style, {
+            get(target, prop) {
+              if (prop === "fontSize") return "24px";
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
         if (element.hasAttribute("data-cookie-banner")) {
           return new Proxy(style, {
             get(target, prop) {
@@ -282,7 +291,7 @@ describe("CookieBanner", () => {
         return style;
       });
 
-    let bannerHeight = 566;
+    const bannerHeight = 566;
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(function mockRect(this: HTMLElement) {
@@ -310,7 +319,7 @@ describe("CookieBanner", () => {
         <CookieBanner onAccept={vi.fn()} onReject={vi.fn()} onSave={vi.fn()} />,
       );
 
-      // 97 + 566 > 568：可用高度不足，自动切入文档流并清零粘性高度变量。
+      // 97 + 566 > 568：高度溢出，自动切入文档流并清零粘性高度变量。
       expect(
         document.documentElement.hasAttribute("data-cookie-banner-flow"),
       ).toBe(true);
@@ -320,8 +329,23 @@ describe("CookieBanner", () => {
         ),
       ).toBe("0px");
 
-      // 视口拉高至 760 后可共存，自动恢复粘性布局与高度变量。
-      viewportHeight = 760;
+      // 刚好等于两块高度和（663px，剩余 0px）或仅留细缝（760px，剩余 97px < 24px * 12 = 288px）：
+      // 均应保持普通文档流，不能把正文与询盘表单夹成细缝。
+      for (const tightHeight of [663, 760]) {
+        viewportHeight = tightHeight;
+        fireEvent(window, new Event("resize"));
+        expect(
+          document.documentElement.hasAttribute("data-cookie-banner-flow"),
+        ).toBe(true);
+        expect(
+          document.documentElement.style.getPropertyValue(
+            "--cookie-banner-height",
+          ),
+        ).toBe("0px");
+      }
+
+      // 视口拉高至 960（剩余 297px >= 288px）后留出足够正文/焦点空间，自动恢复粘性布局与高度变量。
+      viewportHeight = 960;
       fireEvent(window, new Event("resize"));
       expect(
         document.documentElement.hasAttribute("data-cookie-banner-flow"),
@@ -332,9 +356,8 @@ describe("CookieBanner", () => {
         ),
       ).toBe("566px");
 
-      // 再次缩回 568 进入文档流，随后卸载卡片应清理状态标记。
-      viewportHeight = 568;
-      bannerHeight = 566;
+      // 再次缩回边界高度进入文档流，随后卸载卡片应清理状态标记。
+      viewportHeight = 663;
       fireEvent(window, new Event("resize"));
       expect(
         document.documentElement.hasAttribute("data-cookie-banner-flow"),

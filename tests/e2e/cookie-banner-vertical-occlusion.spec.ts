@@ -212,7 +212,210 @@ async function assertBannerDescriptionAndControlsReadable(
   }
 }
 
+interface InquiryTabStopResult {
+  label: string;
+  tag: string;
+  inViewport: boolean;
+  hitSelf: boolean;
+  hitInHeader: boolean;
+  hitInBanner: boolean;
+}
+
+interface LayoutMeasurements {
+  headerHeight: number;
+  bannerHeight: number;
+  bottomOffset: number;
+  rootFontSize: number;
+}
+
+async function measureLayoutHeights(page: Page): Promise<LayoutMeasurements> {
+  return page.evaluate(() => {
+    const header = document.querySelector<HTMLElement>("body > header");
+    const banner = document.querySelector<HTMLElement>("[data-cookie-banner]");
+    if (!header || !banner) {
+      throw new Error("Header or cookie banner element not found");
+    }
+    return {
+      headerHeight: header.getBoundingClientRect().height,
+      bannerHeight: banner.getBoundingClientRect().height,
+      bottomOffset:
+        Number.parseFloat(getComputedStyle(banner).marginBottom) || 0,
+      rootFontSize:
+        Number.parseFloat(
+          getComputedStyle(document.documentElement).fontSize,
+        ) || 16,
+    };
+  });
+}
+
+// 从页面顶部开始真实按 Tab 依次进入询盘表单字段，验证在不关闭同意卡片时，
+// 每个获焦字段都落在视窗内且通过中心命中测试（未被页头或同意卡片遮挡）。
+async function assertInquiryFieldsReachableByTab(
+  page: Page,
+  contextLabel: string,
+) {
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    window.scrollTo(0, 0);
+  });
+
+  const stops: InquiryTabStopResult[] = [];
+  let enteredInquiry = false;
+
+  for (let press = 0; press < 80; press += 1) {
+    await page.keyboard.press("Tab");
+    const step = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (!(element instanceof HTMLElement)) {
+        return { inInquiry: false, isSubmit: false, result: null };
+      }
+      const inInquiry = element.closest("#inquiry") !== null;
+      if (!inInquiry) {
+        return { inInquiry: false, isSubmit: false, result: null };
+      }
+      const header = document.querySelector<HTMLElement>("body > header");
+      const banner = document.querySelector<HTMLElement>(
+        "[data-cookie-banner]",
+      );
+      const rect = element.getBoundingClientRect();
+      const left = Math.max(rect.left, 0);
+      const right = Math.min(rect.right, window.innerWidth);
+      const top = Math.max(rect.top, 0);
+      const bottom = Math.min(rect.bottom, window.innerHeight);
+      // 浏览器按 Tab 聚焦多行 textarea 时可能只将其上半部分滚入视口；
+      // 要求至少有一个完整可操作高度（>= min(自身高度, 24px)）落在视口内，且可见区域中心命中控件自身。
+      const inViewport =
+        right - left >= 1 && bottom - top >= Math.min(rect.height, 24) - 1;
+      const hit = inViewport
+        ? document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+        : null;
+      const hitSelf =
+        hit !== null &&
+        (element.contains(hit) ||
+          (element.closest("label")?.contains(hit) ?? false));
+      const hitInHeader =
+        hit !== null && header !== null && header.contains(hit);
+      const hitInBanner =
+        hit !== null && banner !== null && banner.contains(hit);
+
+      return {
+        inInquiry: true,
+        isSubmit:
+          element.tagName === "BUTTON" &&
+          element.getAttribute("type") === "submit",
+        result: {
+          label:
+            element.getAttribute("name") ||
+            element.id ||
+            element.textContent?.trim() ||
+            element.tagName,
+          tag: element.tagName,
+          inViewport,
+          hitSelf,
+          hitInHeader,
+          hitInBanner,
+        },
+      };
+    });
+
+    if (step.inInquiry && step.result) {
+      enteredInquiry = true;
+      stops.push(step.result);
+      if (step.isSubmit) break;
+    } else if (enteredInquiry) {
+      break;
+    }
+  }
+
+  expect(
+    stops.length,
+    `${contextLabel} 应能通过 Tab 访问询盘表单字段`,
+  ).toBeGreaterThanOrEqual(4);
+  expect(
+    stops.some((stop) => stop.tag === "INPUT"),
+    `${contextLabel} 应包含可聚焦输入框`,
+  ).toBe(true);
+  expect(
+    stops.some((stop) => stop.tag === "TEXTAREA"),
+    `${contextLabel} 应包含可聚焦文本域`,
+  ).toBe(true);
+  expect(
+    stops.some((stop) => stop.tag === "BUTTON"),
+    `${contextLabel} 应包含可聚焦提交按钮`,
+  ).toBe(true);
+
+  for (const stop of stops) {
+    const detail = `${contextLabel} -> inquiry field "${stop.label}" (${stop.tag})`;
+    expect(stop.inViewport, detail).toBe(true);
+    expect(stop.hitInHeader, detail).toBe(false);
+    expect(stop.hitInBanner, detail).toBe(false);
+    expect(stop.hitSelf, detail).toBe(true);
+  }
+}
+
 test.describe("cookie banner vertical occlusion when available height is insufficient", () => {
+  for (const locale of ACTIVE_LOCALES) {
+    test(`switches to flow layout and keeps inquiry fields Tab-reachable at exact sum and narrow-slit heights (${locale})`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 320, height: 900 });
+      const { cookie, theme } = getLocaleMessages(locale);
+      await page.goto(localizePath(locale, "/contact"));
+      const banner = page.getByRole("region", { name: cookie.title });
+      await expect(banner).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: theme.switchToSystem }),
+      ).toBeEnabled();
+
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "24px";
+      });
+
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      await expect(
+        banner.getByRole("checkbox", { name: cookie.analytics }),
+      ).toBeVisible();
+
+      const { headerHeight, bannerHeight, bottomOffset } =
+        await measureLayoutHeights(page);
+      const exactSumHeight = Math.ceil(
+        headerHeight + bannerHeight + bottomOffset,
+      );
+
+      // 分别在「刚好等于页头+展开卡片高度和」及「仅多出 48px 细缝」两处验证：
+      // 必须回落到普通流，且用户无需先关闭 Cookie 卡片即可真实 Tab 操作全部询盘字段。
+      for (const extraHeight of [0, 48] as const) {
+        const viewportHeight = exactSumHeight + extraHeight;
+        await page.setViewportSize({ width: 320, height: viewportHeight });
+
+        await expect
+          .poll(() =>
+            page.evaluate(() => ({
+              headerPos: getComputedStyle(
+                document.querySelector("body > header")!,
+              ).position,
+              bannerPos: getComputedStyle(
+                document.querySelector("[data-cookie-banner]")!,
+              ).position,
+              bannerHeightVar: getComputedStyle(document.documentElement)
+                .getPropertyValue("--cookie-banner-height")
+                .trim(),
+            })),
+          )
+          .toEqual({
+            headerPos: "relative",
+            bannerPos: "static",
+            bannerHeightVar: "0px",
+          });
+
+        const label = `${locale} /contact 320x${viewportHeight} (+${extraHeight}px) 24px expanded`;
+        await assertBannerDescriptionAndControlsReadable(page, label);
+        await assertInquiryFieldsReachableByTab(page, label);
+      }
+    });
+  }
   for (const locale of ACTIVE_LOCALES) {
     for (const route of ["/privacy", "/contact"] as const) {
       test(`keeps description text and all controls unoccluded at 320x568 24px (${locale} ${route}, first-visit expanded, save, and footer-reopen expanded)`, async ({
@@ -353,8 +556,8 @@ test.describe("cookie banner vertical occlusion when available height is insuffi
   }) => {
     const locale = SECOND_LOCALE ?? DEFAULT_LOCALE;
     const { cookie, theme } = getLocaleMessages(locale);
-    await page.setViewportSize({ width: 320, height: 760 });
-    await page.goto(localizePath(locale, "/privacy"));
+    await page.setViewportSize({ width: 320, height: 1200 });
+    await page.goto(localizePath(locale, "/contact"));
     const banner = page.getByRole("region", { name: cookie.title });
     await expect(banner).toBeVisible();
     await expect(
@@ -365,12 +568,38 @@ test.describe("cookie banner vertical occlusion when available height is insuffi
       document.documentElement.style.fontSize = "24px";
     });
 
-    // 760px 高度下折叠与展开都能与页头共存，保持粘性布局。
+    // 先按当前站点实际文案测量折叠与展开高度，动态选出对应窗口高度，避免合法长文案派生站误红。
+    const collapsedMetrics = await measureLayoutHeights(page);
+
     await banner.getByRole("button", { name: cookie.customize }).click();
     await expect(
       banner.getByRole("checkbox", { name: cookie.analytics }),
     ).toBeVisible();
+    const expandedMetrics = await measureLayoutHeights(page);
 
+    const minContentHeight = expandedMetrics.rootFontSize * 12;
+    const collapsedStickyThreshold = Math.ceil(
+      collapsedMetrics.headerHeight +
+        collapsedMetrics.bannerHeight +
+        collapsedMetrics.bottomOffset +
+        minContentHeight,
+    );
+    const expandedStickyThreshold = Math.ceil(
+      expandedMetrics.headerHeight +
+        expandedMetrics.bannerHeight +
+        expandedMetrics.bottomOffset +
+        minContentHeight,
+    );
+    expect(expandedStickyThreshold).toBeGreaterThan(
+      collapsedStickyThreshold + 16,
+    );
+
+    // 足够高时（超出展开阈值 64px）：展开态保持粘性布局，且卡片与询盘表单均可操作。
+    const comfortableExpandedHeight = expandedStickyThreshold + 64;
+    await page.setViewportSize({
+      width: 320,
+      height: comfortableExpandedHeight,
+    });
     await expect
       .poll(() =>
         page.evaluate(() => ({
@@ -383,8 +612,16 @@ test.describe("cookie banner vertical occlusion when available height is insuffi
       )
       .toEqual({ headerPos: "sticky", bannerPos: "sticky" });
 
-    // 缩小视口高度到 568px：页头与展开卡片放不下，动态回落到正常文档流，全文无遮挡。
-    await page.setViewportSize({ width: 320, height: 568 });
+    await assertInquiryFieldsReachableByTab(
+      page,
+      `${locale} sticky 320x${comfortableExpandedHeight} 24px expanded`,
+    );
+
+    // 处于「折叠够放、展开不够放」的中间高度：展开态动态回落到正常文档流，全文无遮挡。
+    const midHeight = Math.floor(
+      (collapsedStickyThreshold + expandedStickyThreshold) / 2,
+    );
+    await page.setViewportSize({ width: 320, height: midHeight });
     await expect
       .poll(() =>
         page.evaluate(() => ({
@@ -406,10 +643,10 @@ test.describe("cookie banner vertical occlusion when available height is insuffi
 
     await assertBannerDescriptionAndControlsReadable(
       page,
-      `${locale} resized 320x568 24px expanded`,
+      `${locale} resized 320x${midHeight} 24px expanded`,
     );
 
-    // 收起「自定义」面板后卡片变矮，能重新与页头共存，恢复粘性布局。
+    // 在同一中间高度收起「自定义」面板后卡片变矮，留出足够正文空间，自动恢复粘性布局。
     await banner.getByRole("button", { name: cookie.customize }).click();
     await expect(
       banner.getByRole("checkbox", { name: cookie.analytics }),
@@ -427,9 +664,113 @@ test.describe("cookie banner vertical occlusion when available height is insuffi
       )
       .toEqual({ headerPos: "sticky", bannerPos: "sticky" });
 
-    // 再次展开并拉高视口回到 760px：应切回粘性布局。
+    // 再次展开并拉高视口回到 comfortableExpandedHeight：应切回粘性布局。
     await banner.getByRole("button", { name: cookie.customize }).click();
-    await page.setViewportSize({ width: 320, height: 760 });
+    await page.setViewportSize({
+      width: 320,
+      height: comfortableExpandedHeight,
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          headerPos: getComputedStyle(document.querySelector("body > header")!)
+            .position,
+          bannerPos: getComputedStyle(
+            document.querySelector("[data-cookie-banner]")!,
+          ).position,
+        })),
+      )
+      .toEqual({ headerPos: "sticky", bannerPos: "sticky" });
+  });
+
+  test("switches between sticky and flow at the same viewport height for controlled short vs long derived copy", async ({
+    page,
+  }) => {
+    const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+    await page.setViewportSize({ width: 320, height: 1200 });
+    await page.goto(localizePath(DEFAULT_LOCALE, "/privacy"));
+    const banner = page.getByRole("region", { name: cookie.title });
+    await expect(banner).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: theme.switchToSystem }),
+    ).toBeEnabled();
+
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "24px";
+    });
+    await banner.getByRole("button", { name: cookie.customize }).click();
+    await expect(
+      banner.getByRole("checkbox", { name: cookie.analytics }),
+    ).toBeVisible();
+
+    const setBannerCopy = async (text: string) => {
+      await page.evaluate((copy) => {
+        const paragraph = document.querySelector<HTMLParagraphElement>(
+          "[data-cookie-banner] p",
+        );
+        if (paragraph?.firstChild) {
+          paragraph.firstChild.textContent = copy;
+        }
+      }, text);
+    };
+
+    const shortCopy = "We use cookies. ";
+    const longCopy =
+      "We use essential cookies to keep this site working, and optional analytics and advertising cookies to measure performance, diagnose delivery issues, and tailor B2B product guidance across regions. ".repeat(
+        3,
+      );
+
+    // 受控短文案：依据实测高度选定足够共存的窗口，验证保持 sticky。
+    await setBannerCopy(shortCopy);
+    const shortMetrics = await measureLayoutHeights(page);
+    const fixedHeight = Math.ceil(
+      shortMetrics.headerHeight +
+        shortMetrics.bannerHeight +
+        shortMetrics.bottomOffset +
+        shortMetrics.rootFontSize * 12 +
+        48,
+    );
+    await page.setViewportSize({ width: 320, height: fixedHeight });
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          headerPos: getComputedStyle(document.querySelector("body > header")!)
+            .position,
+          bannerPos: getComputedStyle(
+            document.querySelector("[data-cookie-banner]")!,
+          ).position,
+        })),
+      )
+      .toEqual({ headerPos: "sticky", bannerPos: "sticky" });
+
+    // 同一窗口高度下切换为受控长文案：空间不足，自动切入 flow 且说明与控件均无遮挡。
+    await setBannerCopy(longCopy);
+    await expect
+      .poll(() =>
+        page.evaluate(() => ({
+          headerPos: getComputedStyle(document.querySelector("body > header")!)
+            .position,
+          bannerPos: getComputedStyle(
+            document.querySelector("[data-cookie-banner]")!,
+          ).position,
+          bannerHeightVar: getComputedStyle(document.documentElement)
+            .getPropertyValue("--cookie-banner-height")
+            .trim(),
+        })),
+      )
+      .toEqual({
+        headerPos: "relative",
+        bannerPos: "static",
+        bannerHeightVar: "0px",
+      });
+
+    await assertBannerDescriptionAndControlsReadable(
+      page,
+      `controlled-long-copy 320x${fixedHeight} 24px expanded`,
+    );
+
+    // 同一窗口高度下恢复受控短文案：自动切回 sticky。
+    await setBannerCopy(shortCopy);
     await expect
       .poll(() =>
         page.evaluate(() => ({

@@ -17,6 +17,10 @@ const FLOW_LAYOUT_DATASET_KEY = "cookieBannerFlow";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
 const HEADER_SELECTOR = "body > header";
 const SHORT_VIEWPORT_MEDIA_QUERY = "(max-height: 480px)";
+const DEFAULT_ROOT_FONT_SIZE_PX = 16;
+// 粘性页头与同意卡片共存时，至少为正文与表单焦点留出 12rem 可用视口高度，
+// 避免两者在边界刚好占满视口或仅剩细缝，迫使用户先关闭同意卡片才能操作询盘表单。
+const MIN_USABLE_CONTENT_REM = 12;
 // 允许长文案或大字号下按钮在卡片宽度内自然换行，不裁切、不缩小字号；
 // 使用 ! 防止按钮基础类名中的 break-words（编译顺序在任意属性之后）覆写为 overflow-wrap: break-word。
 const WRAPPABLE_BUTTON_CLASS =
@@ -37,8 +41,8 @@ interface CookieBannerProps {
   onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
 }
 
-// 根据当前视口高度、页头实际高度与卡片实际内容高度动态决定是否回落到正常文档流，
-// 避免在任意语言、字号或展开状态下被粘性页头遮挡。
+// 根据当前视口高度、页头实际高度、卡片实际内容高度与根字号动态决定是否回落到正常文档流，
+// 确保正文与询盘表单在任意语言、字号或展开状态下仍保留足够可用与焦点空间。
 function syncBannerLayout(
   banner: HTMLDivElement,
   scrollOnFlowTransition: boolean,
@@ -49,9 +53,14 @@ function syncBannerLayout(
   const bannerHeight = banner.getBoundingClientRect().height;
   const bottomOffset =
     Number.parseFloat(getComputedStyle(banner).marginBottom) || 0;
+  const rootFontSize =
+    Number.parseFloat(getComputedStyle(root).fontSize) ||
+    DEFAULT_ROOT_FONT_SIZE_PX;
+  const availableContentHeight =
+    window.innerHeight - headerHeight - bannerHeight - bottomOffset;
   const needsFlowLayout =
     bannerHeight > 0 &&
-    headerHeight + bannerHeight + bottomOffset > window.innerHeight;
+    availableContentHeight < rootFontSize * MIN_USABLE_CONTENT_REM;
   const wasSticky = getComputedStyle(banner).position === "sticky";
 
   if (needsFlowLayout) {
