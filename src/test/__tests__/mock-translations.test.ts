@@ -5,6 +5,7 @@ import {
   createStrictTranslator,
   getFlatMessages,
   getRegisteredCreateTranslator,
+  lookupMessage,
 } from "@/test/i18n-messages";
 import { createMockTranslations } from "@/test/utils";
 
@@ -81,14 +82,33 @@ describe("createMockTranslations 的取值语义", () => {
     );
   });
 
-  it("支持真实 ICU plural 复数语法", () => {
+  it("支持真实 ICU plural 复数语法（英语固定 locale 夹具与当前站点默认 locale）", () => {
+    const createTranslator = getRegisteredCreateTranslator();
+    const enMessages: Record<string, string> = {
+      items: "{count, plural, =0 {No items} one {# item} other {# items}}",
+    };
+    const enTranslator = createTranslator({
+      locale: "en",
+      messages: enMessages,
+      onError(error) {
+        throw error;
+      },
+    });
+
+    expect(enTranslator("items", { count: 0 })).toBe("No items");
+    expect(enTranslator("items", { count: 1 })).toBe("1 item");
+    expect(enTranslator("items", { count: 3 })).toBe("3 items");
+    expect(() => enTranslator("items", {})).toThrow(/FORMATTING_ERROR/u);
+
+    // createMockTranslations 绑定站点默认 locale；使用与 CLDR plural category 无关的
+    // 精确匹配（=0/=1/other），确保日语等无 one 类别的默认语言站也能稳定通过。
     const t = createMockTranslations({
       "navigation.home":
-        "{count, plural, =0 {No items} one {# item} other {# items}}",
+        "{count, plural, =0 {No items} =1 {One item} other {# items}}",
     });
 
     expect(t("navigation.home", { count: 0 })).toBe("No items");
-    expect(t("navigation.home", { count: 1 })).toBe("1 item");
+    expect(t("navigation.home", { count: 1 })).toBe("One item");
     expect(t("navigation.home", { count: 3 })).toBe("3 items");
     expect(() => t("navigation.home")).toThrow(/FORMATTING_ERROR/u);
   });
@@ -104,5 +124,30 @@ describe("createMockTranslations 的取值语义", () => {
     expect(() =>
       createMockTranslations({ "navigation.notARealKey": "看着挺像" }),
     ).toThrow(/navigation.notARealKey/u);
+  });
+});
+
+describe("lookupMessage 的取值语义", () => {
+  const sampleMessages = new Map<string, string>([
+    ["social.twitter", ""],
+    ["accessibility.language", "Languages: {language} ({region})"],
+  ]);
+
+  it("key 存在且值为空字符串时原样返回空字符串", () => {
+    expect(lookupMessage(sampleMessages, "social.twitter")).toBe("");
+  });
+
+  it("key 不存在时抛 MISSING_MESSAGE", () => {
+    expect(() => lookupMessage(sampleMessages, "social.missing")).toThrow(
+      /MISSING_MESSAGE/u,
+    );
+  });
+
+  it("传入 values 时替换已知占位符并保留未知占位符", () => {
+    expect(
+      lookupMessage(sampleMessages, "accessibility.language", {
+        language: "English",
+      }),
+    ).toBe("Languages: English ({region})");
   });
 });

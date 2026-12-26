@@ -148,6 +148,9 @@ test("real resources retain their response bodies and MIME types", async ({
     },
   );
 
+  // 普通 E2E 零外部请求（无论是本地相对 OG 图还是跨源 CDN 地址）。
+  expect(externalRequests).toEqual([]);
+
   if (ogTarget.isSameOrigin && ogTarget.localFetchPath !== null) {
     const image = await request.get(ogTarget.localFetchPath, {
       maxRedirects: 0,
@@ -157,9 +160,6 @@ test("real resources retain their response bodies and MIME types", async ({
       image.headers()["content-type"],
       await image.body(),
     );
-  } else {
-    // 跨源 CDN 地址不发任何外部请求，也不跟随外部重定向。
-    expect(externalRequests).toEqual([]);
   }
   for (const [selector, attribute, mime] of [
     ['link[rel="stylesheet"]', "href", "text/css"],

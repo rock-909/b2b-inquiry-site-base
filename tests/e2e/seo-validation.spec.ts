@@ -1,10 +1,18 @@
 import { expect, test } from "@playwright/test";
+import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import { getStaticPage } from "@/lib/content/static-pages";
+import { resolveStaticPageSeoTitle } from "@/lib/seo-metadata";
+import {
+  assertRenderedOgMetadata,
+  assertValidOgImageResponse,
+  resolveOgImageTarget,
+} from "./helpers/og-image-contract";
 import {
   DEFAULT_LOCALE,
+  getLocaleMessages,
   localizePath,
-  SITE_PAGE_CASES,
 } from "./site-page-cases";
 
 function collectSchemaTypes(value: unknown): string[] {
@@ -15,22 +23,100 @@ function collectSchemaTypes(value: unknown): string[] {
   return [];
 }
 
+function formatDocumentTitle(rawTitle: string): string {
+  return SINGLE_SITE_CONFIG.seo.titleTemplate.replace("%s", rawTitle);
+}
+
+const SEO_PAGE_CASES = PUBLIC_STATIC_PAGE_DEFINITIONS.map(
+  ({ path, contentSlug }) => {
+    const expectedSeoTitle =
+      path === "/"
+        ? SINGLE_SITE_CONFIG.name
+        : contentSlug === null
+          ? undefined
+          : resolveStaticPageSeoTitle(
+              getStaticPage(contentSlug, DEFAULT_LOCALE).metadata,
+            );
+
+    return {
+      path: localizePath(DEFAULT_LOCALE, path),
+      expectedSeoTitle,
+      // Next.js [locale]/layout.tsx 的 title.template 只作用于子路由段，不作用于同级首页 page.tsx。
+      expectedDocumentTitle:
+        expectedSeoTitle === undefined
+          ? undefined
+          : path === "/"
+            ? expectedSeoTitle
+            : formatDocumentTitle(expectedSeoTitle),
+    };
+  },
+);
+
 test.describe("Rendered SEO contract", () => {
-  test("the homepage OG image is served as a real image", async ({
+  test("the homepage OG image matches config and serves local assets as real images", async ({
     page,
     request,
+    baseURL,
   }) => {
+    const serverBaseUrl = baseURL ?? "http://localhost:3000";
+    const serverOrigin = new URL(serverBaseUrl).origin;
+    const configuredOgImage = SINGLE_SITE_CONFIG.brandAssets.ogImage;
+    const ogTarget = resolveOgImageTarget(configuredOgImage, serverBaseUrl);
+
+    const externalRequests: string[] = [];
+    page.on("request", (req) => {
+      const reqUrl = new URL(req.url());
+      if (
+        (reqUrl.protocol === "http:" || reqUrl.protocol === "https:") &&
+        reqUrl.origin !== serverOrigin
+      ) {
+        externalRequests.push(req.url());
+      }
+    });
+
     await page.goto("/");
     const image = page.locator('meta[property="og:image"]');
     await expect(image).toHaveCount(1);
-    const imageUrl = new URL((await image.getAttribute("content"))!);
-    // 只验证本地构建服务的资源，不向 canonical 域名发请求。
-    const response = await request.get(imageUrl.pathname);
-    expect(response.status()).toBe(200);
-    expect(response.headers()["content-type"]).toMatch(/^image\//);
-    expect((await response.body()).length).toBeGreaterThan(0);
+
+    assertRenderedOgMetadata(
+      {
+        ogImage: await image.getAttribute("content"),
+        ogTitle: await page
+          .locator('meta[property="og:title"]')
+          .getAttribute("content"),
+        ogSiteName: await page
+          .locator('meta[property="og:site_name"]')
+          .getAttribute("content"),
+        pageTitle: await page.title(),
+      },
+      {
+        configuredOgImage,
+        serverBaseUrl,
+        siteName: SINGLE_SITE_CONFIG.name,
+        expectedPageTitle: getLocaleMessages(DEFAULT_LOCALE).home.title,
+      },
+    );
+
+    // 普通 E2E 零外部请求（无论是本地相对 OG 图还是外部 CDN OG 图）。
+    expect(externalRequests).toEqual([]);
+
+    if (ogTarget.isSameOrigin && ogTarget.localFetchPath !== null) {
+      // 只验证本地构建服务的资源，不向外部 CDN 域名发请求。
+      const response = await request.get(ogTarget.localFetchPath, {
+        maxRedirects: 0,
+      });
+      expect(response.status()).toBe(200);
+      assertValidOgImageResponse(
+        response.headers()["content-type"],
+        await response.body(),
+      );
+    }
   });
-  for (const [path, expectedPageTitle] of SITE_PAGE_CASES) {
+  for (const {
+    path,
+    expectedSeoTitle,
+    expectedDocumentTitle,
+  } of SEO_PAGE_CASES) {
     test(`${path} exposes canonical default-locale metadata and valid JSON-LD`, async ({
       page,
     }) => {
@@ -40,10 +126,9 @@ test.describe("Rendered SEO contract", () => {
       const title = await page.title();
       expect(title.trim().length).toBeGreaterThan(0);
       expect(title).not.toContain("{{");
-      const hasPageIdentity =
-        title.includes(SINGLE_SITE_CONFIG.name) ||
-        (expectedPageTitle !== undefined && title.includes(expectedPageTitle));
-      expect(hasPageIdentity).toBe(true);
+      if (expectedDocumentTitle !== undefined) {
+        expect(title).toBe(expectedDocumentTitle);
+      }
 
       const canonical = page.locator('link[rel="canonical"]');
       await expect(canonical).toHaveCount(1);
@@ -59,7 +144,7 @@ test.describe("Rendered SEO contract", () => {
 
       await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
         "content",
-        /.+/,
+        expectedSeoTitle ?? /.+/,
       );
       await expect(page.locator('meta[property="og:type"]')).toHaveAttribute(
         "content",
