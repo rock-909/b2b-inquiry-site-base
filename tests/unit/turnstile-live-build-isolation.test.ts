@@ -21,6 +21,18 @@ import {
 const REPO_ROOT = resolve(__dirname, "../..");
 const createdDirs: string[] = [];
 
+function hasPathEntry(filePath: string): boolean {
+  try {
+    lstatSync(filePath);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
 function createDisposableFixture(): string {
   const dir = mkdtempSync(join(tmpdir(), "b2b-turnstile-isolation-fixture-"));
   createdDirs.push(dir);
@@ -307,9 +319,12 @@ describe("turnstile live build concurrency isolation", () => {
         expect(
           lstatSync(join(buildRoot, "tsconfig.json")).isSymbolicLink(),
         ).toBe(false);
-        expect(
-          lstatSync(join(buildRoot, "next-env.d.ts")).isSymbolicLink(),
-        ).toBe(false);
+        // next-env.d.ts 位于 .gitignore，干净 CI 检出中尚未构建时可能不存在；仅在存在时校验其已复制为独立常规文件。
+        if (hasPathEntry(join(REPO_ROOT, "next-env.d.ts"))) {
+          expect(
+            lstatSync(join(buildRoot, "next-env.d.ts")).isSymbolicLink(),
+          ).toBe(false);
+        }
 
         const pnpmCheck = spawnSync("pnpm", ["exec", "next", "--version"], {
           cwd: buildRoot,

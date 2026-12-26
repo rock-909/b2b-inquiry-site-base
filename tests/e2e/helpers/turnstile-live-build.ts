@@ -18,7 +18,13 @@ const ISOLATED_BUILD_PREFIX = "b2b-turnstile-live-build-";
 const NEXT_CONFIG_FILE = "next.config.ts";
 const NEXT_CONFIG_BASE_FILE = "next.config.base.ts";
 const NODE_MODULES_DIR = "node_modules";
-const NEXT_CLI_RELATIVE_PATH = join("node_modules", "next", "dist", "bin", "next");
+const NEXT_CLI_RELATIVE_PATH = join(
+  "node_modules",
+  "next",
+  "dist",
+  "bin",
+  "next",
+);
 
 // 仅复制构建所需的非敏感项目配置文件、冻结锁文件与源码目录，严禁复制 .env*、.git 或无关目录。
 const ISOLATED_BUILD_FILES = [
