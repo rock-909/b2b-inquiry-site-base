@@ -62,9 +62,9 @@ test.describe("on a small phone", () => {
       await page.keyboard.press("Tab");
       const stop = await page.evaluate(() => {
         const element = document.activeElement;
-        // 焦点进入同意卡片，说明页面里的停点已经走完。
+        // 焦点进入同意卡片，说明页面里的停点已经走完（不能用泛化的 [role="region"]，以免被顶部语言建议条提前截断）。
         if (!(element instanceof HTMLElement)) return null;
-        if (element.closest('[role="region"]')) return null;
+        if (element.closest("[data-cookie-banner]")) return null;
         const rect = element.getBoundingClientRect();
         const hit = document.elementFromPoint(
           rect.left + rect.width / 2,
