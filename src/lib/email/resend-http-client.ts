@@ -55,6 +55,11 @@ function getSuccessData(payload: unknown): { id: string } | null {
   return id.length > 0 ? { id } : null;
 }
 
+function cancelResponseBody(response: Response): void {
+  if (!response.body) return;
+  response.body.cancel().catch(() => undefined);
+}
+
 async function parseJsonResponse(response: Response): Promise<unknown> {
   const text = await response.text();
   if (!text) return {};
@@ -108,9 +113,8 @@ export class ResendHttpEmailClient {
         signal: controller.signal,
       });
 
-      const responsePayload = await parseJsonResponse(response);
-
       if (!response.ok) {
+        cancelResponseBody(response);
         return {
           data: null,
           error: {
@@ -121,6 +125,7 @@ export class ResendHttpEmailClient {
         };
       }
 
+      const responsePayload = await parseJsonResponse(response);
       const data = getSuccessData(responsePayload);
       if (!data) {
         return {

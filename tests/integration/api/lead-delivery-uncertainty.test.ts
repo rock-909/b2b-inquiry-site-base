@@ -58,6 +58,41 @@ function hangUntilAbort(init?: RequestInit): Promise<Response> {
   });
 }
 
+function createBrokenBodyResponse(status: number): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.error(new TypeError("terminated"));
+    },
+  });
+  return new Response(body, {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function createAbortingBodyResponse(
+  status: number,
+  init?: RequestInit,
+): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      init?.signal?.addEventListener(
+        "abort",
+        () => {
+          controller.error(
+            new DOMException("The operation was aborted", "AbortError"),
+          );
+        },
+        { once: true },
+      );
+    },
+  });
+  return new Response(body, {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 function turnstileOkResponse(): Response {
   return jsonResponse({
     success: true,
@@ -316,6 +351,200 @@ describe("inquiry delivery uncertainty classification (in-process integration)",
     expect(await response.json()).toEqual({
       success: false,
       errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 500 INQUIRY_PROCESSING_ERROR when Resend returns 422 headers with interrupted error body and Airtable rejects", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) return createBrokenBodyResponse(422);
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR,
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 500 INQUIRY_PROCESSING_ERROR when Resend returns 422 headers with stalled error body and Airtable rejects", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    vi.useFakeTimers();
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) return createAbortingBodyResponse(422, init);
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR,
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 503 INQUIRY_DELIVERY_UNCERTAIN when Resend returns 503 headers with interrupted body and Airtable rejects", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) return createBrokenBodyResponse(503);
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 503 INQUIRY_DELIVERY_UNCERTAIN when Resend returns 200 headers with interrupted body and Airtable rejects", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) return createBrokenBodyResponse(200);
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 503 INQUIRY_DELIVERY_UNCERTAIN when Resend returns 200 headers with timed-out body and Airtable rejects", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+      "Failed to create lead record",
+      "Inquiry Airtable backup failed",
+    );
+    vi.useFakeTimers();
+
+    let markResendStarted!: () => void;
+    const resendStarted = new Promise<void>((resolve) => {
+      markResendStarted = resolve;
+    });
+
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) {
+        markResendStarted();
+        return createAbortingBodyResponse(200, init);
+      }
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const pending = postCheckedInquiry();
+    await resendStarted;
+    await vi.advanceTimersByTimeAsync(DEFAULT_RESEND_TIMEOUT_MS);
+
+    const response = await pending;
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 200 with referenceId when Resend returns 422 headers with interrupted body and Airtable accepts", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+    );
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) return createBrokenBodyResponse(422);
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ records: [{ id: "rec_backup_002" }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { referenceId: expect.stringMatching(/^INQ-/) },
+    });
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("returns 200 with referenceId when Resend returns 200 headers with interrupted body and Airtable accepts", async () => {
+    const errors = captureExpectedConsoleErrors(
+      "Failed to send inquiry email",
+      "Owner inquiry email failed",
+    );
+    fetchMock.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url === TURNSTILE_URL) return turnstileOkResponse();
+      if (url === RESEND_URL) return createBrokenBodyResponse(200);
+      if (url === AIRTABLE_URL) {
+        return jsonResponse({ records: [{ id: "rec_backup_003" }] });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const response = await postCheckedInquiry();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: true,
+      data: { referenceId: expect.stringMatching(/^INQ-/) },
     });
     expect(errors).toHaveBeenCalled();
   });
