@@ -7,7 +7,7 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import { isActivePath } from "@/lib/navigation";
+import { isActivePath, isPublicStaticAssetHref } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Link } from "@/i18n/routing";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -145,6 +145,15 @@ function MobileNavigationGroups({
                     >
                       {t(link.messageKey)}
                       <span aria-hidden="true">↗</span>
+                    </a>
+                  ) : isPublicStaticAssetHref(link.href) ? (
+                    // public/ 下的静态下载文件不带语言前缀，绕过 next-intl Link 避免非默认语种 404。
+                    <a
+                      href={link.href}
+                      className={SUB_LINK_CLASS}
+                      onClick={onNavigate}
+                    >
+                      {t(link.messageKey)}
                     </a>
                   ) : (
                     <Link

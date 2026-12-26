@@ -13,6 +13,7 @@ import { ChevronDown } from "lucide-react";
 import { HeaderNavLink } from "@/components/layout/header-nav-link";
 import { NavigationPending } from "@/components/navigation/navigation-pending";
 import { usePathname } from "@/i18n/routing";
+import { isPublicStaticAssetHref } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 export interface HeaderNavSubLink {
@@ -124,6 +125,20 @@ function SubLink({
       >
         {text}
         <span aria-hidden="true">↗</span>
+      </a>
+    );
+  }
+
+  // public/ 下的静态下载文件不带语言前缀，绕过 next-intl Link 避免在非默认语种下拼出 404 路径。
+  if (isPublicStaticAssetHref(link.href)) {
+    return (
+      <a
+        href={link.href}
+        className={SUB_LINK_CLASS}
+        onClick={handlers.onNavigate}
+        onKeyDown={handlers.onKeyDown}
+      >
+        {text}
       </a>
     );
   }
