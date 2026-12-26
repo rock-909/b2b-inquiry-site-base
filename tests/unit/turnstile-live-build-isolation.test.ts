@@ -321,8 +321,7 @@ describe("turnstile live build concurrency isolation", () => {
       join(tmpdir(), "b2b-turnstile-next-env-absent-"),
     );
     let handle:
-      | Awaited<ReturnType<typeof prepareTurnstileLiveBuild>>
-      | undefined;
+      Awaited<ReturnType<typeof prepareTurnstileLiveBuild>> | undefined;
     try {
       const originalPackageJson = '{"name": "turnstile-clean-fixture"}\n';
       const originalTsconfig = '{"include": ["src/**/*.ts"]}\n';
@@ -341,7 +340,7 @@ describe("turnstile live build concurrency isolation", () => {
         readFileSync(join(fixtureRoot, "next-env.d.ts"), "utf8"),
       ).toThrow(/ENOENT/u);
 
-      handle = await prepareTurnstileLiveBuild({
+      const preparedHandle = await prepareTurnstileLiveBuild({
         repoRoot: fixtureRoot,
         runBuild: ({ buildRoot }) => {
           const copiedPackageJsonPath = join(buildRoot, "package.json");
@@ -373,15 +372,16 @@ describe("turnstile live build concurrency isolation", () => {
           expect(hasPathEntry(join(buildRoot, ".git"))).toBe(false);
         },
       });
+      handle = preparedHandle;
 
       expect(readFileSync(join(fixtureRoot, "tsconfig.json"), "utf8")).toBe(
         originalTsconfig,
       );
-      handle.cleanup();
+      preparedHandle.cleanup();
       expect(() =>
-        readFileSync(join(handle.buildRoot, "tsconfig.json"), "utf8"),
+        readFileSync(join(preparedHandle.buildRoot, "tsconfig.json"), "utf8"),
       ).toThrow(/ENOENT/u);
-      expect(hasPathEntry(handle.buildRoot)).toBe(false);
+      expect(hasPathEntry(preparedHandle.buildRoot)).toBe(false);
     } finally {
       handle?.cleanup();
       rmSync(fixtureRoot, { recursive: true, force: true });
