@@ -1,9 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { DEFAULT_LOCALE, localizePath } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
 const GERMAN_COMPOUND = "Donaudampfschifffahrtsgesellschaftskapitän";
 const ENGLISH_COMPOUND = "Electroencephalographically";
 const CJK_HEADING = "超长中文工业精密制造与全球供应链合规声明标题测试";
+const HEADING_OVERFLOW_PATHS = LOCALES_CONFIG.locales.flatMap((locale) =>
+  (["/", "/privacy"] as const).map((path) => localizePath(locale, path)),
+);
+const DEFAULT_PRIVACY_PATH = localizePath(DEFAULT_LOCALE, "/privacy");
 
 async function openPage(page: Page, path: string, width: number, height = 844) {
   await page.setViewportSize({ width, height });
@@ -44,7 +50,7 @@ async function setHeadingAndSectionTexts(page: Page, text: string) {
 }
 
 test.describe("Heading and subheading horizontal overflow protection", () => {
-  for (const path of ["/", "/privacy", "/es", "/es/privacy"] as const) {
+  for (const path of HEADING_OVERFLOW_PATHS) {
     for (const width of [320, 390, 1440] as const) {
       test(`${path} at ${width}px wraps long compound words and CJK text without overflow`, async ({
         page,
@@ -111,7 +117,7 @@ test.describe("Heading and subheading horizontal overflow protection", () => {
         { width: 390, isDesktop: false },
         { width: 1440, isDesktop: true },
       ] as const) {
-        await openPage(page, "/privacy", viewport.width);
+        await openPage(page, DEFAULT_PRIVACY_PATH, viewport.width);
         await page.evaluate((size) => {
           document.documentElement.style.fontSize = `${size}px`;
         }, rootSize);
@@ -144,7 +150,7 @@ test.describe("Heading and subheading horizontal overflow protection", () => {
         ).toBeCloseTo((viewport.isDesktop ? 28 : 24) * scale, 1);
         expect(
           result.scrollWidth,
-          `/privacy at ${viewport.width}px with ${rootSize}px root should not overflow`,
+          `${DEFAULT_PRIVACY_PATH} at ${viewport.width}px with ${rootSize}px root should not overflow`,
         ).toBeLessThanOrEqual(result.innerWidth + 1);
       }
 
