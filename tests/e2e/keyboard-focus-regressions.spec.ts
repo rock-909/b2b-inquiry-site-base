@@ -261,9 +261,12 @@ test.describe("skip link keyboard focus continuation", () => {
 });
 
 test.describe("language suggestion bar keyboard dismissal", () => {
-  test.skip(SECOND_LOCALE === undefined, "单语种站点没有可建议的其他语言");
+  // 单语种站点没有可建议的其他语言，跳过注册避免两个方向退化为重复标题。
+  if (SECOND_LOCALE === undefined) {
+    return;
+  }
 
-  const secondLocale = SECOND_LOCALE ?? DEFAULT_LOCALE;
+  const secondLocale = SECOND_LOCALE;
   const suggestionCases: readonly {
     browserLocale: ConfiguredLocale;
     pageLocale: ConfiguredLocale;
