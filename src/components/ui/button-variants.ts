@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 const BASE_CLASSES =
-  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[var(--button-radius)] text-sm font-medium whitespace-nowrap transition-[background-color,color,border-color,box-shadow,scale] duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+  "inline-flex max-w-full items-center justify-center gap-1.5 rounded-[var(--button-radius)] text-center text-sm leading-snug font-medium whitespace-normal break-words transition-[background-color,color,border-color,box-shadow,scale] duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 const VARIANT_CLASSES = {
   default:
@@ -12,9 +12,9 @@ const VARIANT_CLASSES = {
 } as const;
 
 const SIZE_CLASSES = {
-  default: "h-[var(--button-height-default)] px-5 py-2.5 has-[>svg]:px-4",
-  sm: "h-[var(--button-height-sm)] gap-1.5 px-3 has-[>svg]:px-2.5",
-  icon: "size-10",
+  default: "min-h-[var(--button-height-default)] px-5 py-2.5 has-[>svg]:px-4",
+  sm: "min-h-[var(--button-height-sm)] gap-1.5 px-3 py-1.5 has-[>svg]:px-2.5",
+  icon: "size-10 shrink-0",
 } as const;
 
 export type ButtonVariant = keyof typeof VARIANT_CLASSES;

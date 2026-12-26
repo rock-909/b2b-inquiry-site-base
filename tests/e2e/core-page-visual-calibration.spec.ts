@@ -67,7 +67,7 @@ test.describe("Core page visual calibration", () => {
           await page.evaluate(() => window.scrollTo(0, 0));
           // 只有派生站配置了 ready logo 时页头才有品牌链接。
           const logoLink = page.locator("header .header-nav-left a");
-          if (viewport.width < 840 && (await logoLink.count()) > 0) {
+          if (viewport.width < 1024 && (await logoLink.count()) > 0) {
             const logo = await logoLink.boundingBox();
             const contact = await page
               .getByTestId("header-mobile-cta")
