@@ -94,7 +94,12 @@ describe("Airtable Service configuration", () => {
     const request = service(validLeadData);
     controller.abort(new DOMException("Timed out", "TimeoutError"));
 
-    await expect(request).rejects.toThrow("Failed to create lead record");
+    await expect(request).rejects.toMatchObject({
+      name: "ChannelDeliveryError",
+      channel: "airtable",
+      failureKind: "timeout",
+      message: "Failed to create lead record",
+    });
     expect(timeout).toHaveBeenCalledWith(AIRTABLE_REQUEST_TIMEOUT_MS);
     // 8 秒上限与 e2e 的 AIRTABLE_WRITE_CAP_MS 对齐。
     expect(AIRTABLE_REQUEST_TIMEOUT_MS).toBe(8000);
