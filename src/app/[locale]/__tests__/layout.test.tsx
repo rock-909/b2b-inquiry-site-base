@@ -7,9 +7,11 @@ import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getFlatMessages } from "@/test/i18n-messages";
 import LocaleLayout from "../layout";
 
+const INVALID_LOCALE = "invalid-locale";
+
 const { mockNotFound, mockRootLocale } = vi.hoisted(() => ({
   mockNotFound: vi.fn(),
-  mockRootLocale: vi.fn(async () => "en"),
+  mockRootLocale: vi.fn(async (): Promise<string> => ""),
 }));
 
 vi.mock("next-intl/server", () => ({
@@ -18,11 +20,6 @@ vi.mock("next-intl/server", () => ({
 
 vi.mock("next/navigation", () => ({ notFound: mockNotFound }));
 vi.mock("next/root-params", () => ({ locale: mockRootLocale }));
-vi.mock("@/i18n/locale-utils", () => ({
-  coerceLocale: (locale: string) => locale,
-  isLocale: (locale: string) =>
-    LOCALES_CONFIG.locales.some((configured) => configured === locale),
-}));
 
 function findBody(page: Awaited<ReturnType<typeof LocaleLayout>>) {
   return (page.props.children as ReactElement<{ children: any }>[]).find(
@@ -40,12 +37,12 @@ describe("LocaleLayout", () => {
   });
 
   it("rejects an invalid locale before rendering the shell", async () => {
-    mockRootLocale.mockResolvedValue("fr");
+    mockRootLocale.mockResolvedValue(INVALID_LOCALE);
 
     await expect(
       LocaleLayout({
         children: <div>Child</div>,
-        params: Promise.resolve({ locale: "fr" }),
+        params: Promise.resolve({ locale: INVALID_LOCALE }),
       }),
     ).rejects.toThrow("NEXT_NOT_FOUND");
 
