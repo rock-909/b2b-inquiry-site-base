@@ -2,7 +2,20 @@ import { expect, test } from "@playwright/test";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import { SINGLE_SITE_NAVIGATION } from "@/config/single-site-navigation";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
-import { DEFAULT_LOCALE, localizePath, SECOND_LOCALE } from "./site-page-cases";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+  SECOND_LOCALE,
+} from "./site-page-cases";
+
+// 从当前默认语言的真实词典与站点路由配置推导预期文案和路径，避免绑定英文默认模板。
+const defaultMessages = getLocaleMessages(DEFAULT_LOCALE);
+const homePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
+const contactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
+const homeLabel = defaultMessages.navigation.home;
+const contactSalesLabel = defaultMessages.navigation.contactSales;
+const mobileNavigationLabel = defaultMessages.accessibility.mobileNavigation;
 
 test("shows real pending feedback while a navigation response is delayed", async ({
   page,
@@ -12,22 +25,22 @@ test("shows real pending feedback while a navigation response is delayed", async
     release = resolve;
   });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/");
-  await page.route("**/contact?**", async (route) => {
+  await page.goto(homePath);
+  await page.route(`**${contactPath}?**`, async (route) => {
     await responseGate;
     await route.continue();
   });
   // 联系页只由头部 CTA 承担；CTA 与导航项共用同一个 pending 反馈。
   const contact = page
     .getByRole("banner")
-    .getByRole("link", { name: "Start an inquiry", exact: true });
+    .getByRole("link", { name: contactSalesLabel, exact: true });
   try {
     await contact.click();
     await expect(contact.getByTestId("navigation-pending")).toBeVisible();
   } finally {
     release();
   }
-  await expect(page).toHaveURL(/\/contact$/);
+  await expect(page).toHaveURL(contactPath);
   await expect(page.getByTestId("navigation-pending")).toHaveCount(0);
 });
 
@@ -35,10 +48,10 @@ test("marks the current page in the desktop nav with aria-current", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/");
+  await page.goto(homePath);
   await expect(
     page.getByTestId("header-desktop-nav").locator('[aria-current="page"]'),
-  ).toHaveText("Home");
+  ).toHaveText(homeLabel);
 });
 
 test.describe("Preserved navigation state", () => {
@@ -46,14 +59,17 @@ test.describe("Preserved navigation state", () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
     test.beforeEach(async ({ page }) => {
-      await page.goto("/", { waitUntil: "networkidle" });
+      await page.goto(homePath, { waitUntil: "networkidle" });
     });
 
     test("returns focus to the trigger after Escape", async ({ page }) => {
       const trigger = getHeaderMobileMenuButton(page);
       await trigger.click();
 
-      const dialog = page.getByRole("dialog", { name: /mobile navigation/i });
+      const dialog = page.getByRole("dialog", {
+        name: mobileNavigationLabel,
+        exact: true,
+      });
       await expect(dialog).toBeVisible();
 
       await page.keyboard.press("Escape");
@@ -64,11 +80,14 @@ test.describe("Preserved navigation state", () => {
     test("traps focus and locks keyboard page scrolling while open", async ({
       page,
     }) => {
-      await page.goto("/contact", { waitUntil: "networkidle" });
+      await page.goto(contactPath, { waitUntil: "networkidle" });
       const trigger = getHeaderMobileMenuButton(page);
       await trigger.click();
 
-      const dialog = page.getByRole("dialog", { name: /mobile navigation/i });
+      const dialog = page.getByRole("dialog", {
+        name: mobileNavigationLabel,
+        exact: true,
+      });
       await expect(dialog).toBeVisible();
       await expect
         .poll(() =>
@@ -112,7 +131,10 @@ test.describe("Preserved navigation state", () => {
       const trigger = getHeaderMobileMenuButton(page);
       await trigger.click();
 
-      const dialog = page.getByRole("dialog", { name: /mobile navigation/i });
+      const dialog = page.getByRole("dialog", {
+        name: mobileNavigationLabel,
+        exact: true,
+      });
       await expect(dialog).toBeVisible();
 
       // 使用项目的真实输入能力，不给桌面 Firefox 强行开启触屏。
@@ -127,26 +149,31 @@ test.describe("Preserved navigation state", () => {
       const trigger = getHeaderMobileMenuButton(page);
       await trigger.click();
 
-      const dialog = page.getByRole("dialog", { name: /mobile navigation/i });
+      const dialog = page.getByRole("dialog", {
+        name: mobileNavigationLabel,
+        exact: true,
+      });
       await dialog
-        .getByRole("link", { exact: true, name: "Start an inquiry" })
+        .getByRole("link", { exact: true, name: contactSalesLabel })
         .first()
         .click();
-      await page.waitForURL(/\/contact$/, { waitUntil: "domcontentloaded" });
+      await page.waitForURL((url) => url.pathname === contactPath, {
+        waitUntil: "domcontentloaded",
+      });
       await expect(getHeaderMobileMenuButton(page)).toHaveAttribute(
         "aria-expanded",
         "false",
       );
 
       await page.goBack({ waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(/\/$/);
+      await expect(page).toHaveURL(homePath);
       await expect(getHeaderMobileMenuButton(page)).toHaveAttribute(
         "aria-expanded",
         "false",
       );
 
       await page.goForward({ waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(/\/contact$/);
+      await expect(page).toHaveURL(contactPath);
       await expect(getHeaderMobileMenuButton(page)).toHaveAttribute(
         "aria-expanded",
         "false",
@@ -157,14 +184,14 @@ test.describe("Preserved navigation state", () => {
       await expect(dialog).toBeVisible();
 
       await page.goBack({ waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(/\/$/);
+      await expect(page).toHaveURL(homePath);
       await expect(getHeaderMobileMenuButton(page)).toHaveAttribute(
         "aria-expanded",
         "false",
       );
 
       await page.goForward({ waitUntil: "domcontentloaded" });
-      await expect(page).toHaveURL(/\/contact$/);
+      await expect(page).toHaveURL(contactPath);
       await expect(getHeaderMobileMenuButton(page)).toHaveAttribute(
         "aria-expanded",
         "false",
