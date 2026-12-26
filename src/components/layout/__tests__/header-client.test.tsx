@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageToggleIsland, MobileNavigationIsland } from "../header-client";
+import { DEFAULT_LOCALE } from "@/test/two-locales";
 
 vi.hoisted(() => vi.resetModules());
 vi.mock("@/config/paths/locales-config", () => import("@/test/two-locales"));
@@ -199,7 +200,10 @@ describe("MobileNavigationIsland", () => {
 describe("LanguageToggleIsland", () => {
   it("server-renders native language choices before hydration", () => {
     const html = renderToStaticMarkup(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel="Languages: English"
+        locale={DEFAULT_LOCALE}
+      />,
     );
     const container = document.createElement("div");
     container.innerHTML = html;
@@ -212,7 +216,12 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("renders the localized fallback trigger before loading the menu", () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel="Languages: English"
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     const trigger = screen.getByRole("button", {
       name: "Languages: English",
@@ -229,13 +238,19 @@ describe("LanguageToggleIsland", () => {
 
   it("loads the menu after user intent without claiming it opened on another route", async () => {
     const { rerender } = render(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel="Languages: English"
+        locale={DEFAULT_LOCALE}
+      />,
     );
 
     fireEvent.click(screen.getByTestId("language-toggle-button"));
     mockPathname.current = "/about";
     rerender(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel="Languages: English"
+        locale={DEFAULT_LOCALE}
+      />,
     );
 
     await act(async () => {
@@ -249,7 +264,12 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("activates the lazy menu when the command area is hovered", async () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel="Languages: English"
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     fireEvent.pointerEnter(screen.getByTestId("language-toggle-button"));
 

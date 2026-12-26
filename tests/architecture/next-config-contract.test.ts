@@ -10,6 +10,7 @@
 import { execSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 
 function hasNoindexDirective(key: string, value: string): boolean {
   if (key.toLowerCase() !== "x-robots-tag") return false;
@@ -28,13 +29,18 @@ describe("next.config contract", () => {
     expect(nextConfigModule.default.partialPrefetching).not.toBe(true);
   });
 
-  // 站内和 hreflang 从不输出默认语言前缀；外站误链的 /en/* 用永久跳转合并权重。
+  // 站内和 hreflang 从不输出默认语言前缀；外站误链的默认语言前缀路径用永久跳转合并权重。
   it("permanently redirects the default-locale prefix to unprefixed URLs", async () => {
     const nextConfigModule = await import("../../next.config");
+    const defaultPrefix = `/${LOCALES_CONFIG.defaultLocale}`;
 
     expect(await nextConfigModule.default.redirects?.()).toEqual([
-      { source: "/en", destination: "/", permanent: true },
-      { source: "/en/:path*", destination: "/:path*", permanent: true },
+      { source: defaultPrefix, destination: "/", permanent: true },
+      {
+        source: `${defaultPrefix}/:path*`,
+        destination: "/:path*",
+        permanent: true,
+      },
     ]);
   });
 
@@ -224,8 +230,8 @@ describe("next.config contract", () => {
     // 光 src 顶层就四百多个，缩水了数字照样过线。
     for (const required of [
       "src/components/forms/inquiry-form.tsx",
-      "src/content/pages/en/contact.ts",
-      "messages/base/en/messages.json",
+      `src/content/pages/${LOCALES_CONFIG.defaultLocale}/contact.ts`,
+      `messages/base/${LOCALES_CONFIG.defaultLocale}/messages.json`,
     ]) {
       expect(trackedFiles, required).toContain(required);
     }

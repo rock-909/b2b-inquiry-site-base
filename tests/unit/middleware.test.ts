@@ -7,6 +7,11 @@ import { getLocalePath } from "@/config/paths/utils";
 import { routing } from "@/i18n/routing-config";
 
 const LOCALE_APP_DIR = path.join(process.cwd(), "src/app/[locale]");
+const { defaultLocale, locales } = routing;
+const unsupportedLocale =
+  ["xx", "zz", "qaa"].find(
+    (code) => !(locales as readonly string[]).includes(code),
+  ) ?? "qzz";
 
 // Public URL of every page.tsx under src/app/[locale], read from the file
 // system so the expectation does not come from the allowlist under test.
@@ -56,7 +61,9 @@ describe("middleware next-intl boundary", () => {
 
   it("creates one next-intl middleware and delegates the request", async () => {
     const { middleware } = await import("@/middleware");
-    const request = new NextRequest("http://localhost:3000/en/privacy");
+    const request = new NextRequest(
+      `http://localhost:3000/${defaultLocale}/privacy`,
+    );
     const intlResponse = NextResponse.next();
     intlMiddlewareMock.mockReturnValue(intlResponse);
 
@@ -71,11 +78,14 @@ describe("middleware next-intl boundary", () => {
 
   it("does not manually set NEXT_LOCALE for localized requests", async () => {
     const { middleware } = await import("@/middleware");
-    const request = new NextRequest("http://localhost:3000/en/privacy", {
-      headers: {
-        cookie: "NEXT_LOCALE=en",
+    const request = new NextRequest(
+      `http://localhost:3000/${defaultLocale}/privacy`,
+      {
+        headers: {
+          cookie: `NEXT_LOCALE=${defaultLocale}`,
+        },
       },
-    });
+    );
 
     const response = middleware(request);
 
@@ -83,7 +93,7 @@ describe("middleware next-intl boundary", () => {
     expect(intlMiddlewareMock).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["/unsupported-locale/contact", "/fr/products/eu"])(
+  it.each(["/unsupported-locale/contact", `/${unsupportedLocale}/contact`])(
     "returns the pre-rendered 404 for unsupported locale-like path %s",
     async (pathname) => {
       const { middleware } = await import("@/middleware");
@@ -157,7 +167,7 @@ describe("middleware next-intl boundary", () => {
     intlMiddlewareMock.mockReturnValue(intlResponse);
 
     const response = middleware(
-      new NextRequest("http://localhost:3000/en/privacy"),
+      new NextRequest(`http://localhost:3000/${defaultLocale}/privacy`),
     );
 
     expect(response.headers.get("x-middleware-set-cookie")).toBe(
@@ -167,11 +177,14 @@ describe("middleware next-intl boundary", () => {
 
   it("does not own request overrides, nonce, CSP, health, or security headers", async () => {
     const { middleware } = await import("@/middleware");
-    const request = new NextRequest("http://localhost:3000/en/contact", {
-      headers: {
-        "cf-connecting-ip": "198.51.100.77",
+    const request = new NextRequest(
+      `http://localhost:3000/${defaultLocale}/contact`,
+      {
+        headers: {
+          "cf-connecting-ip": "198.51.100.77",
+        },
       },
-    });
+    );
 
     const response = middleware(request);
 
@@ -207,8 +220,7 @@ describe("middleware next-intl boundary", () => {
     const { config } = await import("@/middleware");
     for (const url of [
       "/random.txt",
-      "/en/random.txt",
-      "/es/random.txt",
+      ...locales.map((locale) => `/${locale}/random.txt`),
       "/images/retired-asset.jpg",
       "/apiary.txt",
     ]) {
