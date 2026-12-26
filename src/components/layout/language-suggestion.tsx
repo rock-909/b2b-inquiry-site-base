@@ -30,6 +30,50 @@ interface LanguageSuggestionProps {
 }
 
 const BAR_ID_PREFIX = "language-suggestion-";
+const HEADER_SELECTOR = "body > header";
+const MAIN_CONTENT_ID = "main-content";
+const FOCUSABLE_HEADER_CONTROL_SELECTOR =
+  'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function isVisibleControl(
+  element: HTMLElement,
+  boundary: HTMLElement,
+): boolean {
+  if (element.closest("[hidden], [inert]") !== null) {
+    return false;
+  }
+  let current: HTMLElement | null = element;
+  while (current) {
+    const style = getComputedStyle(current);
+    if (style.display === "none" || style.visibility === "hidden") {
+      return false;
+    }
+    if (current === boundary) {
+      break;
+    }
+    current = current.parentElement;
+  }
+  return true;
+}
+
+function focusAfterSuggestionDismiss(): void {
+  const header = document.querySelector<HTMLElement>(HEADER_SELECTOR);
+  if (header) {
+    const controls = header.querySelectorAll<HTMLElement>(
+      FOCUSABLE_HEADER_CONTROL_SELECTOR,
+    );
+    for (const control of controls) {
+      if (isVisibleControl(control, header)) {
+        control.focus();
+        return;
+      }
+    }
+  }
+  const main = document.getElementById(MAIN_CONTENT_ID);
+  if (main instanceof HTMLElement) {
+    main.focus();
+  }
+}
 
 function decide(locale: ConfiguredLocale): ConfiguredLocale | null {
   return findSuggestedLocale(
@@ -107,9 +151,16 @@ export function LanguageSuggestion({ locale, copy }: LanguageSuggestionProps) {
               <button
                 type="button"
                 aria-label={text.dismiss}
-                onClick={() => {
+                onClick={(event) => {
+                  const region =
+                    event.currentTarget.closest<HTMLElement>("[role='region']");
+                  const shouldMoveFocus =
+                    region !== null && region.contains(document.activeElement);
                   rememberPreferredLocale(locale);
                   setSuggested(null);
+                  if (shouldMoveFocus) {
+                    focusAfterSuggestionDismiss();
+                  }
                 }}
                 className={cn(
                   buttonVariants({ variant: "ghost", size: "icon" }),

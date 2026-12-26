@@ -31,6 +31,7 @@ const EQUAL_ACTION_BUTTON_CLASS = `${WRAPPABLE_BUTTON_CLASS} flex-[1_0_auto]`;
 
 export interface CookieBannerHandle {
   reveal: () => void;
+  contains: (node: Node | null) => boolean;
 }
 
 interface CookieBannerProps {
@@ -207,6 +208,8 @@ export function CookieBanner({
         banner.scrollIntoView?.({ block: "nearest", inline: "nearest" });
         firstActionRef.current?.focus();
       },
+      contains: (node: Node | null) =>
+        Boolean(node && bannerRef.current?.contains(node)),
     }),
     [],
   );
@@ -237,18 +240,6 @@ export function CookieBanner({
             {t("learnMore")}
           </Link>
         </p>
-        {customizing ? (
-          <CookieCategoryPanel
-            analytics={analytics}
-            advertising={advertising}
-            analyticsLabel={t("analytics")}
-            advertisingLabel={t("advertising")}
-            saveChoicesLabel={t("saveChoices")}
-            onAnalyticsChange={setAnalytics}
-            onAdvertisingChange={setAdvertising}
-            onSave={save}
-          />
-        ) : null}
         {/* 拒绝与允许同级同样式（GDPR 要求拒绝和同意一样容易）；分类选择收进「自定义」。 */}
         {/* 手机上「自定义」是行首的文字链接，与两个按钮同一行，卡片少占一行；sm 起恢复描边按钮。 */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-between">
@@ -288,6 +279,19 @@ export function CookieBanner({
             </Button>
           </div>
         </div>
+        {/* 分类面板放在操作按钮行之后，确保键盘展开「自定义」后前向 Tab 依次进入复选框与保存按钮。 */}
+        {customizing ? (
+          <CookieCategoryPanel
+            analytics={analytics}
+            advertising={advertising}
+            analyticsLabel={t("analytics")}
+            advertisingLabel={t("advertising")}
+            saveChoicesLabel={t("saveChoices")}
+            onAnalyticsChange={setAnalytics}
+            onAdvertisingChange={setAdvertising}
+            onSave={save}
+          />
+        ) : null}
       </div>
     </div>
   );
