@@ -7,7 +7,7 @@ import {
   isStaticContentPage,
 } from "@/lib/content/page-dates";
 
-const { locales } = LOCALES_CONFIG;
+const { defaultLocale, locales } = LOCALES_CONFIG;
 const toSitemapPath = (path: string) => (path === "/" ? "" : path);
 const contentPages = PUBLIC_STATIC_PAGE_DEFINITIONS.flatMap((page) =>
   page.contentSlug === null
@@ -63,8 +63,8 @@ describe("page-dates", () => {
   });
 
   it("rejects paths that are not mapped from a static route id", () => {
-    expect(() => getStaticContentPageLastModified("/unknown", "en")).toThrow(
-      "No static content slug mapping for path: /unknown",
-    );
+    expect(() =>
+      getStaticContentPageLastModified("/unknown", defaultLocale),
+    ).toThrow("No static content slug mapping for path: /unknown");
   });
 });

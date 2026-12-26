@@ -4,8 +4,6 @@ import {
   type ConfiguredLocale,
 } from "@/config/paths/locales-config";
 
-const EN_LOCALE = "en" satisfies ConfiguredLocale;
-
 interface RequestConfigResult {
   locale: ConfiguredLocale;
   timeZone: string;
@@ -39,7 +37,7 @@ describe("i18n Request Configuration", () => {
     mockLoadCompleteMessages.mockResolvedValue({
       common: { loading: "Loading..." },
     });
-    mockRootLocale.mockResolvedValue(EN_LOCALE);
+    mockRootLocale.mockResolvedValue(LOCALES_CONFIG.defaultLocale);
   });
 
   async function runConfig(

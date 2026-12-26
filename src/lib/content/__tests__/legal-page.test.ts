@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 
 const mockGetStaticPage = vi.hoisted(() => vi.fn());
 
@@ -15,7 +16,7 @@ describe("loadLegalPage headings", () => {
       content,
       slug: "privacy",
     });
-    return loadLegalPage("privacy", "en").headings;
+    return loadLegalPage("privacy", LOCALES_CONFIG.defaultLocale).headings;
   }
 
   it("extracts H2 and H3 headings with slugified IDs", () => {
