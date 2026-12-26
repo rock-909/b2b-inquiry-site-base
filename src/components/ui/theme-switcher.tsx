@@ -60,7 +60,7 @@ export const ThemeSwitcher = ({ className, ...rest }: ThemeSwitcherProps) => {
     <div
       aria-label={tAccessibility("themeSelector")}
       className={cn(
-        "flex items-center rounded-full ring-1 ring-border",
+        "flex items-center rounded-full ring-1 ring-border forced-colors:outline-1 forced-colors:outline-[ButtonBorder]",
         className,
       )}
       role="group"
@@ -77,7 +77,7 @@ export const ThemeSwitcher = ({ className, ...rest }: ThemeSwitcherProps) => {
               "flex size-6 cursor-pointer items-center justify-center rounded-full hover:text-foreground focus-visible:text-foreground disabled:cursor-default",
               canTransition && "transition-colors duration-150 ease-out",
               isHydrated && isActive
-                ? "bg-popover text-foreground shadow-xs ring-1 ring-border"
+                ? "bg-popover text-foreground shadow-xs ring-1 ring-border forced-colors:border-2 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:[forced-color-adjust:none] forced-colors:hover:bg-[Highlight] forced-colors:hover:text-[HighlightText] forced-colors:focus-visible:bg-[Highlight] forced-colors:focus-visible:text-[HighlightText]"
                 : "text-[var(--theme-switch-icon)]",
             )}
             disabled={!isHydrated}

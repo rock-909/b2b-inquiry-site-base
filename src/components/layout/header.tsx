@@ -127,7 +127,10 @@ function HeaderUtilityControls({
         href={contactHref}
         prefetch={false}
         data-testid="header-cta"
-        className={cn(HEADER_CTA_CLASS, "header-cta-desktop-only")}
+        className={cn(
+          HEADER_CTA_CLASS,
+          "header-cta-desktop-only shrink-0 whitespace-nowrap",
+        )}
       >
         <span data-testid="header-contact-sales-label" translate="no">
           {contactSalesLabel}
@@ -135,7 +138,7 @@ function HeaderUtilityControls({
         <NavigationPending />
       </Link>
       <div
-        className="header-mobile-only"
+        className="header-mobile-only min-w-0"
         data-testid="header-mobile-cta-wrapper"
       >
         <Link
@@ -155,7 +158,7 @@ function HeaderUtilityControls({
           <LanguageToggleIsland ariaLabel={languageAriaLabel} locale={locale} />
         </div>
       ) : null}
-      <div className="header-mobile-only h-10 w-10">
+      <div className="header-mobile-only h-10 w-10 shrink-0">
         <MobileNavigationIsland
           languageSwitcher={mobileLanguageSwitcher}
           openMenuLabel={openMenuLabel}

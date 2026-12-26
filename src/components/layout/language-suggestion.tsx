@@ -66,9 +66,14 @@ export function LanguageSuggestion({ locale, copy }: LanguageSuggestionProps) {
     queueMicrotask(() => setSuggested(decide(locale)));
   }, [locale, pathname]);
 
-  const candidates = LOCALES_CONFIG.locales.filter(
-    (candidate) => candidate !== locale,
+  const candidates: ConfiguredLocale[] = LOCALES_CONFIG.locales.filter(
+    (candidate): boolean => candidate !== locale,
   );
+
+  // 单语言配置没有可切换的候选语言，不输出提示条与内联脚本。
+  if (candidates.length === 0) {
+    return null;
+  }
 
   return (
     <>

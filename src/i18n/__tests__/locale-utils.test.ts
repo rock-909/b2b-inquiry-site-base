@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { notFound } from "next/navigation";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { resolveLocaleParam } from "@/i18n/locale-utils";
 
 vi.mock("next/navigation", () => ({
@@ -8,16 +9,26 @@ vi.mock("next/navigation", () => ({
   }),
 }));
 
+const unsupportedLocales = ["xx", "nope"].filter(
+  (locale) => !(LOCALES_CONFIG.locales as readonly string[]).includes(locale),
+);
+
 describe("resolveLocaleParam", () => {
-  it("returns the locale when the route param is a configured locale", () => {
-    expect(resolveLocaleParam({ locale: "en" })).toBe("en");
+  beforeEach(() => {
+    vi.clearAllMocks();
   });
 
-  it.each(["zh", "nope"])(
+  it("returns the locale when the route param is a configured locale", () => {
+    for (const locale of LOCALES_CONFIG.locales) {
+      expect(resolveLocaleParam({ locale })).toBe(locale);
+    }
+  });
+
+  it.each(unsupportedLocales)(
     "calls notFound for unsupported locale %s",
     (locale) => {
       expect(() => resolveLocaleParam({ locale })).toThrow("NEXT_NOT_FOUND");
-      expect(notFound).toHaveBeenCalled();
+      expect(notFound).toHaveBeenCalledTimes(1);
     },
   );
 });

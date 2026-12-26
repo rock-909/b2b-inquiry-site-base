@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createInquiryPayload } from "@/components/forms/inquiry-payload";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { clearConsent, saveConsent } from "@/lib/cookie-consent/storage";
 import { inquiryLeadSchema } from "@/lib/lead-pipeline/lead-schema";
 import * as utm from "@/lib/marketing/utm";
@@ -18,7 +19,7 @@ function buyerPayload() {
   const formData = new FormData();
   formData.set("fullName", "Ana López");
   formData.set("email", "ana@example.com");
-  return createInquiryPayload(formData, "token", "es");
+  return createInquiryPayload(formData, "token", LOCALES_CONFIG.defaultLocale);
 }
 
 // 询盘照常可提交：真实 lead schema 接受这份 payload。

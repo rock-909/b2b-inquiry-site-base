@@ -4,8 +4,14 @@
  */
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
+import {
+  DEFAULT_LOCALE,
+  LOCALES_CONFIG as TWO_LOCALES_CONFIG,
+} from "@/test/two-locales";
 import { LanguageToggleIsland, MobileNavigationIsland } from "../header-client";
 
 vi.hoisted(() => vi.resetModules());
@@ -196,10 +202,21 @@ describe("MobileNavigationIsland", () => {
   });
 });
 
+const DEFAULT_LOCALE_DISPLAY_NAME =
+  TWO_LOCALES_CONFIG.displayNames[TWO_LOCALES_CONFIG.defaultLocale];
+const LANGUAGE_TOGGLE_ARIA_LABEL = lookupMessage(
+  getFlatMessages(DEFAULT_LOCALE),
+  "accessibility.language",
+  { language: DEFAULT_LOCALE_DISPLAY_NAME },
+);
+
 describe("LanguageToggleIsland", () => {
   it("server-renders native language choices before hydration", () => {
     const html = renderToStaticMarkup(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
     );
     const container = document.createElement("div");
     container.innerHTML = html;
@@ -212,15 +229,20 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("renders the localized fallback trigger before loading the menu", () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     const trigger = screen.getByRole("button", {
-      name: "Languages: English",
+      name: LANGUAGE_TOGGLE_ARIA_LABEL,
     });
     expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("language-current-label")).toHaveTextContent(
-      "English",
+      DEFAULT_LOCALE_DISPLAY_NAME,
     );
     expect(
       screen.queryByTestId("header-language-menu"),
@@ -229,13 +251,19 @@ describe("LanguageToggleIsland", () => {
 
   it("loads the menu after user intent without claiming it opened on another route", async () => {
     const { rerender } = render(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
     );
 
     fireEvent.click(screen.getByTestId("language-toggle-button"));
     mockPathname.current = "/about";
     rerender(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
     );
 
     await act(async () => {
@@ -249,7 +277,12 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("activates the lazy menu when the command area is hovered", async () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     fireEvent.pointerEnter(screen.getByTestId("language-toggle-button"));
 
@@ -261,6 +294,222 @@ describe("LanguageToggleIsland", () => {
       "data-initial-open",
       "true",
     );
+  });
+
+  it.each(["Enter", " "] as const)(
+    "opens the lazy menu on first %s key activation",
+    async (key) => {
+      const user = userEvent.setup();
+      render(
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />,
+      );
+
+      const trigger = screen.getByTestId("language-toggle-button");
+      act(() => trigger.focus());
+      expect(document.activeElement).toBe(trigger);
+
+      await user.keyboard(key === " " ? "[Space]" : "{Enter}");
+
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+
+      expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+        "data-initial-open",
+        "true",
+      );
+    },
+  );
+
+  it.each(["ArrowDown", "ArrowUp"] as const)(
+    "opens the lazy menu on first %s key press and prevents default scrolling",
+    async (key) => {
+      render(
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />,
+      );
+
+      const trigger = screen.getByTestId("language-toggle-button");
+      act(() => trigger.focus());
+      expect(document.activeElement).toBe(trigger);
+
+      const keyDownEvent = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key,
+      });
+      fireEvent(trigger, keyDownEvent);
+
+      expect(keyDownEvent.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(trigger);
+      expect(trigger).toHaveAttribute("aria-busy", "true");
+
+      await act(async () => {
+        await vi.dynamicImportSettled();
+      });
+
+      expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+        "data-initial-open",
+        "true",
+      );
+    },
+  );
+
+  it("keeps focus on the same trigger button while the lazy menu chunk is loading", async () => {
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
+
+    const trigger = screen.getByTestId("language-toggle-button");
+    act(() => trigger.focus());
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+
+    expect(screen.getByTestId("language-toggle-button")).toBe(trigger);
+    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+      "data-initial-open",
+      "true",
+    );
+  });
+
+  it("does not auto-open or steal focus when focus moves away during lazy loading", async () => {
+    render(
+      <>
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />
+        <button type="button" data-testid="other-focusable">
+          Other control
+        </button>
+      </>,
+    );
+
+    const trigger = screen.getByTestId("language-toggle-button");
+    const other = screen.getByTestId("other-focusable");
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(trigger);
+
+    act(() => other.focus());
+    expect(document.activeElement).toBe(other);
+
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+      "data-initial-open",
+      "false",
+    );
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("cancels pending auto-open on Escape while loading, keeps trigger focused after chunk resolves, and opens on next ArrowDown", async () => {
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
+
+    const trigger = screen.getByTestId("language-toggle-button");
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(trigger).toHaveAttribute("aria-busy", "true");
+
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger).toHaveAttribute("aria-busy", "false");
+
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    // 分块就绪后原触发按钮仍保持挂载和持焦，菜单保持关闭。
+    expect(
+      screen.queryByTestId("header-language-menu"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("language-toggle-button")).toBe(trigger);
+    expect(document.activeElement).toBe(trigger);
+
+    // 再次按 ArrowDown 时，已就绪的菜单立即展开。
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+      "data-initial-open",
+      "true",
+    );
+  });
+
+  it("swaps to closed menu without stealing focus when user blurs after Escape cancellation", async () => {
+    render(
+      <>
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />
+        <button type="button" data-testid="other-focusable">
+          Other control
+        </button>
+      </>,
+    );
+
+    const trigger = screen.getByTestId("language-toggle-button");
+    const other = screen.getByTestId("other-focusable");
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "Escape" });
+
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(document.activeElement).toBe(trigger);
+    expect(
+      screen.queryByTestId("header-language-menu"),
+    ).not.toBeInTheDocument();
+
+    act(() => other.focus());
+
+    expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+      "data-initial-open",
+      "false",
+    );
+    expect(document.activeElement).toBe(other);
+  });
+
+  it("preserves on-demand lazy loading before user interaction", async () => {
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
+
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(
+      screen.queryByTestId("header-language-menu"),
+    ).not.toBeInTheDocument();
   });
 });
 

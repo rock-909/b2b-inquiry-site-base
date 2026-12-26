@@ -4,6 +4,7 @@ import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { useLocale } from "next-intl";
 import { resolveTurnstileWidgetMode } from "@/components/security/turnstile-mode";
+import { buttonVariants } from "@/components/ui/button-variants";
 import {
   INQUIRY_TURNSTILE_ACTION,
   TURNSTILE_DUMMY_TEST_TOKEN,
@@ -29,12 +30,23 @@ type TurnstileDegradedKind = "unavailable" | "failed";
 const TURNSTILE_BYPASS_TOKEN = "TURNSTILE_BYPASS_TOKEN";
 
 /**
- * 脚本注入后等多久还没有渲染出控件，就认定买家被拦截并给出邮件入口。
+ * 脚本注入后等多久还没有渲染出控件，就认定买家被拦截并给出页内重试与备用联系提示。
  *
  * 库只在传了 `scriptOptions.onError` 时才监听脚本加载失败，且没有加载超时；
  * 被代理或拦截插件挂起（既不成功也不报错）的请求只能靠这个超时兜底。
  */
 const WIDGET_LOAD_TIMEOUT_MS = 10_000;
+
+/**
+ * 控件已挂载（`onWidgetLoad`）但迟迟未产生任何验证回调时的有限等待时长。
+ *
+ * 超时后不销毁或隐藏已挂载控件，慢验证或迟到回调在手动重试前仍可恢复解锁。
+ */
+const CHALLENGE_HANG_TIMEOUT_MS = 15_000;
+
+/** 与 `@marsidev/react-turnstile` 脚本注入检测一致的选择器，用于手动重试时清理挂起脚本。 */
+const TURNSTILE_SCRIPT_SELECTOR =
+  'script#cf-turnstile-script, script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"], script[src^="https://challenges.cloudflare-cn.com/turnstile/v0/api.js"]';
 
 /** Turnstile flexible 尺寸的官方最小宽度。 */
 const FLEXIBLE_MIN_WIDTH_PX = 300;
@@ -42,10 +54,12 @@ const FLEXIBLE_MIN_WIDTH_PX = 300;
 interface TurnstileLabels {
   unavailable: string;
   loadFailed: string;
+  retry: string;
   devBypass: string;
   testMode: string;
   rescueBeforeEmail: string;
   rescueAfterEmail: string;
+  rescueFallback: string;
   rescueEmail: string | undefined;
   rescueSubject: string;
 }
@@ -66,6 +80,34 @@ interface TurnstileProps {
 interface TurnstileStatusProps {
   className: string | undefined;
   label: string;
+}
+
+function getRetryScriptCallbackOption(attempt: number) {
+  // 重试时改变 onload 查询参数，避免浏览器把新脚本请求合并到尚未返回的挂起请求上。
+  return attempt > 1
+    ? { onLoadCallbackName: `onloadTurnstileCallback_${attempt}` }
+    : {};
+}
+
+function removeStuckTurnstileScripts() {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return;
+  }
+
+  // 脚本已成功就绪时保留脚本标签，仅重挂控件实例；尚未就绪才移除挂起或报错的旧脚本。
+  if ("turnstile" in window && window.turnstile) {
+    return;
+  }
+
+  for (const node of document.querySelectorAll(TURNSTILE_SCRIPT_SELECTOR)) {
+    node.remove();
+  }
+}
+
+function focusTurnstileContainer(container: HTMLDivElement | null) {
+  if (!container) return;
+  container.hidden = false;
+  container.focus();
 }
 
 function TurnstileBypassStatus({ className, label }: TurnstileStatusProps) {
@@ -96,73 +138,191 @@ function TurnstileMockStatus({ className, label }: TurnstileStatusProps) {
 function TurnstileRescueStatus({
   kind,
   labels,
+  onRetry,
 }: {
   kind: TurnstileDegradedKind;
   labels: TurnstileLabels;
+  onRetry?: () => void;
 }) {
   return (
-    // output 默认是行内元素，拿不到表单的 space-y 间距，会贴住下面的提交按钮。
-    <output className="turnstile-rescue block" aria-live="polite">
-      <div className="text-sm text-[var(--error-foreground)]">
-        {kind === "unavailable" ? labels.unavailable : labels.loadFailed}
+    <div className="turnstile-rescue space-y-3">
+      <div role="status" aria-live="polite">
+        <div className="text-sm text-[var(--error-foreground)]">
+          {kind === "unavailable" ? labels.unavailable : labels.loadFailed}
+        </div>
+        {labels.rescueEmail ? (
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            {labels.rescueBeforeEmail}{" "}
+            <a
+              className="text-link"
+              href={`mailto:${labels.rescueEmail}?subject=${encodeURIComponent(labels.rescueSubject)}`}
+            >
+              {labels.rescueEmail}
+            </a>
+            . {labels.rescueAfterEmail}
+          </p>
+        ) : (
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">
+            {labels.rescueFallback}
+          </p>
+        )}
       </div>
-      {labels.rescueEmail ? (
-        <p className="mt-1 text-sm leading-6 text-muted-foreground">
-          {labels.rescueBeforeEmail}{" "}
-          <a
-            className="text-link"
-            href={`mailto:${labels.rescueEmail}?subject=${encodeURIComponent(labels.rescueSubject)}`}
-          >
-            {labels.rescueEmail}
-          </a>
-          . {labels.rescueAfterEmail}
-        </p>
+      {kind === "failed" && onRetry ? (
+        <button
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+          onClick={onRetry}
+          type="button"
+        >
+          {labels.retry}
+        </button>
       ) : null}
-    </output>
+    </div>
   );
 }
 
+interface WidgetLoadFallbackParams {
+  rendersWidget: boolean;
+  onSuccess: (_token: string) => void;
+  onError: (_error: string) => void;
+  onExpire: () => void;
+  resetLiveStateRef: { current: () => void };
+}
+
 /**
- * 真实控件的降级状态：控件报错、脚本加载失败、或迟迟没渲染出来都算降级。
- *
- * 超时不阻塞控件，之后拿到令牌仍会清除降级提示。
+ * 真实控件的降级与手动重试生命周期：
+ * - 覆盖脚本加载挂起与挂载后挑战挂起两种有限等待超时；
+ * - 超时不销毁正常控件，手动重试前迟到的有效回调仍可恢复并清除降级提示；
+ * - 手动重试递增 attempt 并同步更新 ref，隔离被替代尝试的过期回调。
  */
-function useWidgetLoadFallback(rendersWidget: boolean) {
-  const widgetRenderedRef = useRef(false);
+function useWidgetLoadFallback({
+  rendersWidget,
+  onSuccess,
+  onError,
+  onExpire,
+  resetLiveStateRef,
+}: WidgetLoadFallbackParams) {
+  const [attempt, setAttempt] = useState(1);
+  const [resetCycle, setResetCycle] = useState(0);
   const [widgetRendered, setWidgetRendered] = useState(false);
+  const [verified, setVerified] = useState(false);
   const [degradedKind, setDegradedKind] =
     useState<TurnstileDegradedKind | null>(null);
 
-  useEffect(() => {
-    if (!rendersWidget) return undefined;
+  const activeAttemptRef = useRef(1);
+  const widgetRenderedRef = useRef(false);
+  const verifiedRef = useRef(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
-    // 控件已渲染说明脚本可用，交互式挑战可能正在进行，不能在此时误报。
+  useEffect(() => {
+    if (!rendersWidget || verified || degradedKind !== null) {
+      return undefined;
+    }
+
+    const currentAttempt = attempt;
+    const timeoutMs = widgetRendered
+      ? CHALLENGE_HANG_TIMEOUT_MS
+      : WIDGET_LOAD_TIMEOUT_MS;
+
     const timeoutId = window.setTimeout(() => {
-      if (widgetRenderedRef.current) return;
-      logger.warn("Turnstile widget did not render before timeout");
+      if (activeAttemptRef.current !== currentAttempt || verifiedRef.current) {
+        return;
+      }
+      logger.warn(
+        widgetRenderedRef.current
+          ? "Turnstile verification did not complete before timeout"
+          : "Turnstile widget did not render before timeout",
+      );
       setDegradedKind("failed");
-    }, WIDGET_LOAD_TIMEOUT_MS);
+    }, timeoutMs);
 
     return () => window.clearTimeout(timeoutId);
-  }, [rendersWidget]);
+  }, [
+    attempt,
+    degradedKind,
+    rendersWidget,
+    resetCycle,
+    verified,
+    widgetRendered,
+  ]);
+
+  const currentAttempt = attempt;
+  const isActiveAttempt = () => activeAttemptRef.current === currentAttempt;
+
+  const handleManualRetry = () => {
+    const nextAttempt = activeAttemptRef.current + 1;
+    activeAttemptRef.current = nextAttempt;
+    widgetRenderedRef.current = false;
+    verifiedRef.current = false;
+    removeStuckTurnstileScripts();
+    setWidgetRendered(false);
+    setVerified(false);
+    setDegradedKind(null);
+    setAttempt(nextAttempt);
+    focusTurnstileContainer(containerRef.current);
+  };
 
   const scriptHandlers = {
     onWidgetLoad: () => {
+      if (!isActiveAttempt()) return;
       widgetRenderedRef.current = true;
       setWidgetRendered(true);
     },
     scriptOptions: {
+      ...getRetryScriptCallbackOption(currentAttempt),
       onError: () => {
+        if (!isActiveAttempt()) return;
         logger.error("Turnstile script failed to load");
         setDegradedKind("failed");
       },
     },
   };
 
-  // 控件没渲染出来时容器只是一块 65px 空白，降级时收起；控件之后渲染出来会自动展开。
+  const widgetHandlers = {
+    onSuccess: (token: string) => {
+      if (!isActiveAttempt()) return;
+      verifiedRef.current = true;
+      setVerified(true);
+      setDegradedKind(null);
+      onSuccess(token);
+    },
+    onError: (error: string) => {
+      if (!isActiveAttempt()) return;
+      verifiedRef.current = false;
+      setVerified(false);
+      setDegradedKind("failed");
+      logger.error("Turnstile error:", error);
+      onError(error);
+    },
+    onExpire: () => {
+      if (!isActiveAttempt()) return;
+      verifiedRef.current = false;
+      setVerified(false);
+      logger.warn("Turnstile token expired");
+      onExpire();
+    },
+  };
+
+  useEffect(() => {
+    resetLiveStateRef.current = () => {
+      verifiedRef.current = false;
+      setVerified(false);
+      setDegradedKind(null);
+      setResetCycle((cycle) => cycle + 1);
+    };
+  }, [resetLiveStateRef]);
+
+  // 控件没渲染出来时容器只是一块 65px 空白，降级时收起；控件已渲染或之后渲染出来保持展开。
   const collapsed = degradedKind !== null && !widgetRendered;
 
-  return { degradedKind, setDegradedKind, scriptHandlers, collapsed };
+  return {
+    attempt: currentAttempt,
+    containerRef,
+    degradedKind,
+    collapsed,
+    scriptHandlers,
+    widgetHandlers,
+    handleManualRetry,
+  };
 }
 
 /**
@@ -170,12 +330,16 @@ function useWidgetLoadFallback(rendersWidget: boolean) {
  * 容器放得下官方 flexible 的 300px 最小宽度时通栏显示，否则用 compact。
  */
 function LiveTurnstile({
+  attempt,
   className,
   collapsed,
+  containerRef,
   ...props
 }: ComponentProps<typeof Turnstile> & {
+  attempt: number;
   className: string | undefined;
   collapsed: boolean;
+  containerRef: { current: HTMLDivElement | null };
 }) {
   const locale = useLocale();
   const [fitsFlexible, setFitsFlexible] = useState<boolean | null>(null);
@@ -183,15 +347,18 @@ function LiveTurnstile({
   return (
     <div
       ref={(element) => {
+        containerRef.current = element;
         if (element && fitsFlexible === null) {
           setFitsFlexible(element.clientWidth >= FLEXIBLE_MIN_WIDTH_PX);
         }
       }}
       className={`turnstile-container ${className || ""}`}
       hidden={collapsed}
+      tabIndex={-1}
     >
       {fitsFlexible === null ? null : (
         <Turnstile
+          key={attempt}
           {...props}
           options={{
             theme: "auto",
@@ -229,7 +396,14 @@ export function TurnstileWidget({
   const isUnavailable = mode === "unavailable";
   const autoResolveTriggeredRef = useRef(false);
   const turnstileRef = useRef<TurnstileInstance | null>(null);
-  const fallback = useWidgetLoadFallback(mode === "live");
+  const resetLiveStateRef = useRef<() => void>(() => undefined);
+  const fallback = useWidgetLoadFallback({
+    rendersWidget: mode === "live",
+    onSuccess,
+    onError,
+    onExpire,
+    resetLiveStateRef,
+  });
 
   /**
    * reset 意味着上一个令牌已作废，控件要重新出题。
@@ -249,6 +423,7 @@ export function TurnstileWidget({
         onSuccess(TURNSTILE_DUMMY_TEST_TOKEN);
         return;
       }
+      resetLiveStateRef.current();
       turnstileRef.current?.reset();
     };
 
@@ -297,34 +472,24 @@ export function TurnstileWidget({
     ) : null;
   }
 
-  const widgetHandlers = {
-    onSuccess: (token: string) => {
-      fallback.setDegradedKind(null);
-      onSuccess(token);
-    },
-    onError: (error: string) => {
-      logger.error("Turnstile error:", error);
-      fallback.setDegradedKind("failed");
-      onError(error);
-    },
-    onExpire: () => {
-      logger.warn("Turnstile token expired");
-      onExpire();
-    },
-  };
-
   return (
     <>
       <LiveTurnstile
+        attempt={fallback.attempt}
+        containerRef={fallback.containerRef}
         ref={turnstileRef}
         siteKey={siteKey}
         className={className}
         collapsed={fallback.collapsed}
-        {...widgetHandlers}
+        {...fallback.widgetHandlers}
         {...fallback.scriptHandlers}
       />
       {fallback.degradedKind ? (
-        <TurnstileRescueStatus kind={fallback.degradedKind} labels={labels} />
+        <TurnstileRescueStatus
+          kind={fallback.degradedKind}
+          labels={labels}
+          onRetry={fallback.handleManualRetry}
+        />
       ) : null}
     </>
   );

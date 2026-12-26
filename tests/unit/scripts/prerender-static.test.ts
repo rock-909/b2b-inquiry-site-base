@@ -9,6 +9,7 @@ import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { collectPrerenderStaticFindings } from "../../../scripts/quality/checks/prerender-static.js";
 
 const FIXTURE_PREFIX = "prerender-static-";
+const DEFAULT_LOCALE: string = LOCALES_CONFIG.defaultLocale;
 const EXPECTED_OG_IMAGE_URL = "https://example.invalid/opengraph-image.png";
 
 function collectFindings(
@@ -36,28 +37,45 @@ function writeText(rootDir: string, relativePath: string, value: string) {
   fs.writeFileSync(filePath, value);
 }
 
+function renderHeadHtml(ogImage?: string) {
+  return renderToStaticMarkup(
+    createElement(
+      "html",
+      null,
+      createElement(
+        "head",
+        null,
+        ogImage
+          ? createElement("meta", {
+              property: "og:image",
+              content: ogImage,
+            })
+          : null,
+      ),
+    ),
+  );
+}
+
 function writeMetadataArtifacts({
   rootDir,
+  metadataLocale = DEFAULT_LOCALE,
   rootNotFoundOgImage,
   homeOgImage = EXPECTED_OG_IMAGE_URL,
 }: {
   rootDir: string;
+  metadataLocale?: string;
   rootNotFoundOgImage?: string;
   homeOgImage?: string;
 }) {
   writeText(
     rootDir,
     ".next/server/app/_not-found.html",
-    `<html><head>${
-      rootNotFoundOgImage
-        ? `<meta property="og:image" content="${rootNotFoundOgImage}"/>`
-        : ""
-    }</head></html>`,
+    renderHeadHtml(rootNotFoundOgImage),
   );
   writeText(
     rootDir,
-    ".next/server/app/en.html",
-    `<html><head><meta property="og:image" content="${homeOgImage}"/></head></html>`,
+    `.next/server/app/${metadataLocale}.html`,
+    renderHeadHtml(homeOgImage),
   );
 }
 
@@ -65,6 +83,7 @@ function createBuildFixture({
   aboutPostponed = false,
   contactPostponed = false,
   locales = [...LOCALES_CONFIG.locales] as string[],
+  metadataLocale = DEFAULT_LOCALE,
   secondaryAboutPrerendered = true,
   includeAboutRoute = true,
 } = {}) {
@@ -83,46 +102,50 @@ function createBuildFixture({
       ]),
     ),
   });
-  writeJson(rootDir, ".next/server/app/en/about.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-    ...(aboutPostponed ? { postponed: "dynamic content" } : {}),
-  });
-  writeJson(rootDir, ".next/server/app/en/contact.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-    ...(contactPostponed ? { postponed: "search params" } : {}),
-  });
-  for (const locale of locales.filter((value) => value !== "en")) {
+  for (const locale of locales) {
+    const isPrimary = locale === metadataLocale;
     writeJson(rootDir, `.next/server/app/${locale}/about.meta`, {
-      headers: secondaryAboutPrerendered ? { "x-nextjs-prerender": "1" } : {},
+      headers:
+        isPrimary || secondaryAboutPrerendered
+          ? { "x-nextjs-prerender": "1" }
+          : {},
+      ...(isPrimary && aboutPostponed ? { postponed: "dynamic content" } : {}),
     });
     writeJson(rootDir, `.next/server/app/${locale}/contact.meta`, {
       headers: { "x-nextjs-prerender": "1" },
       ...(contactPostponed ? { postponed: "search params" } : {}),
     });
   }
-  writeMetadataArtifacts({ rootDir });
+  writeMetadataArtifacts({ rootDir, metadataLocale });
   return rootDir;
 }
 
-function createStaticBuildWithoutTemplateShellsFixture() {
+function createStaticBuildWithoutTemplateShellsFixture({
+  locales = [...LOCALES_CONFIG.locales] as string[],
+  metadataLocale = DEFAULT_LOCALE,
+} = {}) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), FIXTURE_PREFIX));
   writeJson(rootDir, ".next/server/app-paths-manifest.json", {
     "/[locale]/about/page": "app/[locale]/about/page.js",
     "/[locale]/contact/page": "app/[locale]/contact/page.js",
   });
   writeJson(rootDir, ".next/prerender-manifest.json", {
-    routes: {
-      "/en/about": { srcRoute: "/[locale]/about" },
-      "/en/contact": { srcRoute: "/[locale]/contact" },
-    },
+    routes: Object.fromEntries(
+      locales.flatMap((locale) => [
+        [`/${locale}/about`, { srcRoute: "/[locale]/about" }],
+        [`/${locale}/contact`, { srcRoute: "/[locale]/contact" }],
+      ]),
+    ),
   });
-  writeJson(rootDir, ".next/server/app/en/about.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-  });
-  writeJson(rootDir, ".next/server/app/en/contact.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-  });
-  writeMetadataArtifacts({ rootDir });
+  for (const locale of locales) {
+    writeJson(rootDir, `.next/server/app/${locale}/about.meta`, {
+      headers: { "x-nextjs-prerender": "1" },
+    });
+    writeJson(rootDir, `.next/server/app/${locale}/contact.meta`, {
+      headers: { "x-nextjs-prerender": "1" },
+    });
+  }
+  writeMetadataArtifacts({ rootDir, metadataLocale });
   return rootDir;
 }
 
@@ -133,7 +156,7 @@ describe("prerender static behavior gate", () => {
       "https://cdn.example.invalid/share.png?width=1200&height=630";
     writeText(
       rootDir,
-      ".next/server/app/en.html",
+      `.next/server/app/${DEFAULT_LOCALE}.html`,
       renderToStaticMarkup(
         createElement("meta", {
           property: "og:image",
@@ -183,22 +206,32 @@ describe("prerender static behavior gate", () => {
   });
 
   // 脚本在 CLI 里不带 NODE_ENV 运行，但构建产物按 production 解析站点地址；
-  // 期望值必须跟构建一致，而不是脚本自己再推导一遍。
+  // 显式环境变量必须由独立预期直接断言，避免解析器忽略 SITE/BASE 时两边一同回退而误绿。
   it.each([
-    ["no site URL configured", {}, "https://example.invalid"],
     [
-      "a localhost site URL the build embeds as-is",
+      "an explicit localhost site URL",
       { NEXT_PUBLIC_SITE_URL: "http://localhost:3000" },
+      "http://localhost:3000",
+      "https://wrong.example",
+    ],
+    [
+      "an explicit localhost base URL",
+      { NEXT_PUBLIC_BASE_URL: "http://localhost:3000" },
+      "http://localhost:3000",
+      "https://wrong.example",
+    ],
+    [
+      "an explicit site URL overriding a localhost base URL",
+      {
+        NEXT_PUBLIC_SITE_URL: "https://site-override.example",
+        NEXT_PUBLIC_BASE_URL: "http://localhost:3000",
+      },
+      "https://site-override.example",
       "http://localhost:3000",
     ],
   ])(
-    "expects the og:image base URL the production build emits with %s",
-    (_label, siteEnv, emittedBaseUrl) => {
-      const rootDir = createBuildFixture();
-      writeMetadataArtifacts({
-        rootDir,
-        homeOgImage: `${emittedBaseUrl}/opengraph-image.png`,
-      });
+    "expects the independent og:image base URL for %s",
+    (_label, siteEnv, expectedBaseUrl, rejectedBaseUrl) => {
       const inheritedEnv = Object.fromEntries(
         Object.entries(process.env).filter(
           ([key]) =>
@@ -209,6 +242,32 @@ describe("prerender static behavior gate", () => {
             ].includes(key),
         ),
       ) as NodeJS.ProcessEnv;
+      const configuredOgImage = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `
+      require("tsx/cjs");
+      const { SINGLE_SITE_CONFIG } = require("./src/config/single-site");
+      console.log(SINGLE_SITE_CONFIG.brandAssets.ogImage);
+    `,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...inheritedEnv, NODE_ENV: "production" },
+          timeout: 10_000,
+        },
+      ).trim();
+
+      const expectedOgImage = new URL(
+        configuredOgImage,
+        expectedBaseUrl,
+      ).toString();
+      const rootDir = createBuildFixture();
+      writeMetadataArtifacts({
+        rootDir,
+        homeOgImage: expectedOgImage,
+      });
       const output = execFileSync(
         process.execPath,
         [
@@ -227,8 +286,136 @@ describe("prerender static behavior gate", () => {
       );
 
       expect(JSON.parse(output)).toEqual([]);
+
+      // 反向验证：若页面输出的是不匹配的域名，CLI 门禁必须报错。
+      const rejectedOgImage = configuredOgImage.startsWith("/")
+        ? new URL(configuredOgImage, rejectedBaseUrl).toString()
+        : `${rejectedBaseUrl}/opengraph-image.png`;
+      const mismatchedRootDir = createBuildFixture();
+      writeMetadataArtifacts({
+        rootDir: mismatchedRootDir,
+        homeOgImage: rejectedOgImage,
+      });
+      const mismatchedOutput = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `
+      const { collectPrerenderStaticFindings } = require("./scripts/quality/checks/prerender-static");
+      console.log(JSON.stringify(collectPrerenderStaticFindings({ rootDir: process.argv[1] })));
+    `,
+          mismatchedRootDir,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...inheritedEnv, ...siteEnv },
+          timeout: 10_000,
+        },
+      );
+
+      expect(JSON.parse(mismatchedOutput)).toContainEqual({
+        file: `server/app/${DEFAULT_LOCALE}.html`,
+        error: `localized home metadata is missing configured Open Graph image "${expectedOgImage}"`,
+      });
     },
   );
+
+  it("ignores the development default localhost base URL when no site or base URL env is set", () => {
+    const inheritedEnv = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) =>
+          ![
+            "NODE_ENV",
+            "NEXT_PUBLIC_SITE_URL",
+            "NEXT_PUBLIC_BASE_URL",
+          ].includes(key),
+      ),
+    ) as NodeJS.ProcessEnv;
+    const { buildEmittedOgImage, configuredOgImage } = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `
+      require("tsx/cjs");
+      const { SINGLE_SITE_CONFIG } = require("./src/config/single-site");
+      console.log(JSON.stringify({
+        configuredOgImage: SINGLE_SITE_CONFIG.brandAssets.ogImage,
+        buildEmittedOgImage: new URL(
+          SINGLE_SITE_CONFIG.brandAssets.ogImage,
+          SINGLE_SITE_CONFIG.baseUrl,
+        ).toString(),
+      }));
+    `,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...inheritedEnv, NODE_ENV: "production" },
+          timeout: 10_000,
+        },
+      ).trim(),
+    ) as { buildEmittedOgImage: string; configuredOgImage: string };
+
+    // 生产构建在未显式配置 URL 时不得回退到开发默认 localhost。
+    expect(new URL(buildEmittedOgImage).origin).not.toBe(
+      "http://localhost:3000",
+    );
+
+    const rootDir = createBuildFixture();
+    writeMetadataArtifacts({
+      rootDir,
+      homeOgImage: buildEmittedOgImage,
+    });
+    const output = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `
+      const { collectPrerenderStaticFindings } = require("./scripts/quality/checks/prerender-static");
+      console.log(JSON.stringify(collectPrerenderStaticFindings({ rootDir: process.argv[1] })));
+    `,
+        rootDir,
+      ],
+      {
+        encoding: "utf8",
+        env: inheritedEnv,
+        timeout: 10_000,
+      },
+    );
+
+    expect(JSON.parse(output)).toEqual([]);
+
+    // CLI 未传 NODE_ENV 时同样必须拒绝开发默认 localhost 产物。
+    const localhostOgImage = configuredOgImage.startsWith("/")
+      ? new URL(configuredOgImage, "http://localhost:3000").toString()
+      : "http://localhost:3000/opengraph-image.png";
+    const localhostRootDir = createBuildFixture();
+    writeMetadataArtifacts({
+      rootDir: localhostRootDir,
+      homeOgImage: localhostOgImage,
+    });
+    const localhostOutput = execFileSync(
+      process.execPath,
+      [
+        "-e",
+        `
+      const { collectPrerenderStaticFindings } = require("./scripts/quality/checks/prerender-static");
+      console.log(JSON.stringify(collectPrerenderStaticFindings({ rootDir: process.argv[1] })));
+    `,
+        localhostRootDir,
+      ],
+      {
+        encoding: "utf8",
+        env: inheritedEnv,
+        timeout: 10_000,
+      },
+    );
+
+    expect(JSON.parse(localhostOutput)).toContainEqual({
+      file: `server/app/${DEFAULT_LOCALE}.html`,
+      error: `localized home metadata is missing configured Open Graph image "${buildEmittedOgImage}"`,
+    });
+  });
 
   it("accepts fully prerendered locale routes", () => {
     expect(
@@ -244,8 +431,22 @@ describe("prerender static behavior gate", () => {
     });
     expect(findings).toContainEqual({
       file: "prerender-manifest.json",
+      error: `localized route template has no prerender output for locale "${DEFAULT_LOCALE}" "/[locale]/about"`,
+    });
+
+    const syntheticLocaleFindings = collectFindings({
+      rootDir: createBuildFixture({
+        locales: [DEFAULT_LOCALE, "fr"],
+        metadataLocale: DEFAULT_LOCALE,
+        includeAboutRoute: false,
+      }),
+      configuredLocales: [DEFAULT_LOCALE, "fr"],
+      metadataLocale: DEFAULT_LOCALE,
+    });
+    expect(syntheticLocaleFindings).toContainEqual({
+      file: "prerender-manifest.json",
       error:
-        'localized route template has no prerender output for locale "en" "/[locale]/about"',
+        'localized route template has no prerender output for locale "fr" "/[locale]/about"',
     });
   });
 
@@ -254,9 +455,8 @@ describe("prerender static behavior gate", () => {
       rootDir: createBuildFixture({ aboutPostponed: true }),
     });
     expect(findings).toContainEqual({
-      file: "server/app/en/about.meta",
-      error:
-        'localized route unexpectedly keeps postponed rendering "/en/about"',
+      file: `server/app/${DEFAULT_LOCALE}/about.meta`,
+      error: `localized route unexpectedly keeps postponed rendering "/${DEFAULT_LOCALE}/about"`,
     });
   });
 
@@ -264,9 +464,11 @@ describe("prerender static behavior gate", () => {
     const findings = collectFindings({
       rootDir: createBuildFixture({
         locales: ["en", "fr"],
+        metadataLocale: "en",
         secondaryAboutPrerendered: false,
       }),
       configuredLocales: ["en", "fr"],
+      metadataLocale: "en",
     });
 
     expect(findings).toContainEqual({
@@ -305,7 +507,7 @@ describe("prerender static behavior gate", () => {
         rootDir,
       }),
     ).toContainEqual({
-      file: "server/app/en.html",
+      file: `server/app/${DEFAULT_LOCALE}.html`,
       error: `localized home metadata is missing configured Open Graph image "${EXPECTED_OG_IMAGE_URL}"`,
     });
   });

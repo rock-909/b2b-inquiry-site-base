@@ -74,6 +74,8 @@
   h3,
   h4 {
     letter-spacing: var(--tracking-normal);
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
 
   /* Reduced motion：保留不超过 200ms 的淡入淡出，去掉位移、缩放和旋转。
@@ -223,12 +225,16 @@
 
 @layer utilities {
   .text-heading {
-    @apply text-[32px] leading-tight font-semibold md:text-[36px];
+    @apply text-[2rem] leading-tight font-semibold md:text-[2.25rem];
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
 
-  /* Section-level H2: one step below .text-heading site-wide (32/36 → 24/28). */
+  /* Section-level H2: one step below .text-heading site-wide (2rem/2.25rem → 1.5rem/1.75rem). */
   .text-section {
-    @apply text-2xl leading-tight font-semibold tracking-tight md:text-[28px];
+    @apply text-2xl leading-tight font-semibold tracking-tight md:text-[1.75rem];
+    overflow-wrap: break-word;
+    hyphens: auto;
   }
 
   .text-body {
@@ -246,34 +252,37 @@
 @layer utilities {
   .header-mobile-only {
     @apply block;
-    @media (min-width: 840px) {
+    @media (min-width: 1024px) {
       @apply hidden;
     }
   }
 
   .header-desktop-only {
     @apply hidden;
-    @media (min-width: 840px) {
+    @media (min-width: 1024px) {
       @apply flex;
     }
   }
 
   .header-cta-desktop-only {
     @apply hidden;
-    @media (min-width: 840px) {
+    @media (min-width: 1024px) {
       @apply inline-flex;
     }
   }
 
   .header-nav-layout {
-    @apply grid h-16 grid-cols-[minmax(0,1fr)_auto_auto] items-center;
-    @media (min-width: 840px) {
-      @apply grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] gap-x-4;
+    @apply flex min-h-16 items-center justify-between gap-2 py-2;
+    @media (min-width: 1024px) {
+      @apply grid grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] gap-x-4;
     }
   }
 
   .header-nav-left {
-    @apply col-start-1 -ml-1 flex min-w-0 items-center gap-4 overflow-x-clip pr-3 pl-1;
+    @apply -ml-1 flex min-w-0 items-center gap-4 pl-1;
+    @media (min-width: 1024px) {
+      @apply col-start-1 pr-3;
+    }
   }
 
   .header-nav-links-compact {
@@ -287,10 +296,56 @@
   }
 
   .header-nav-center {
-    @apply col-start-2 flex min-w-0 items-center justify-center;
+    @apply hidden;
+    @media (min-width: 1024px) {
+      @apply col-start-2 flex min-w-0 items-center justify-center;
+    }
   }
 
   .header-nav-right {
-    @apply col-start-3 flex min-w-0 items-center justify-end gap-2;
+    @apply flex min-w-0 items-center justify-end gap-2;
+    @media (min-width: 1024px) {
+      @apply col-start-3;
+    }
   }
+}
+
+/* 低高度视口（横屏手机、200%/400% 缩放等），或页头与同意卡片占用后剩余可用正文高度不足时：
+   页头与同意卡片回落到正常文档流，避免顶部和底部粘性区域相互重叠或夹住正文与表单，
+   并清除对应的滚动留白（WCAG 2.4.11）。
+   页头保持 position: relative 以维持桌面二级菜单面板（top-full）的定位包含块。 */
+@media (max-height: 480px) {
+  html {
+    scroll-padding-top: 0;
+    scroll-padding-bottom: 0;
+  }
+
+  body > header {
+    position: relative;
+    top: auto;
+  }
+
+  [data-cookie-banner] {
+    position: static;
+    margin-top: 0;
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
+html[data-cookie-banner-flow] {
+  scroll-padding-top: 0;
+  scroll-padding-bottom: 0;
+}
+
+html[data-cookie-banner-flow] body > header {
+  position: relative;
+  top: auto;
+}
+
+html[data-cookie-banner-flow] [data-cookie-banner] {
+  position: static;
+  margin-top: 0;
+  max-height: none;
+  overflow-y: visible;
 }

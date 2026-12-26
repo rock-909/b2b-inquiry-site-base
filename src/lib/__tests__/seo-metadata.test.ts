@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildShellPageSchema } from "@/components/content/legal-page-shell";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import {
   buildCanonicalForPath,
   createStaticPageMetadataConfig,
   generateMetadataForPath,
+  resolveStaticPageSeoTitle,
 } from "../seo-metadata";
 
 vi.mock("@/config/single-site", () => ({
@@ -20,6 +22,13 @@ vi.mock("@/config/single-site", () => ({
       name: "Test Company",
       established: 2021,
     },
+    contact: {
+      email: "",
+    },
+    social: {
+      twitter: "",
+      linkedin: "",
+    },
     brandAssets: {
       ogImage: "/images/facts-og.png",
     },
@@ -30,6 +39,10 @@ const { defaultLocale, locales } = LOCALES_CONFIG;
 const localeUrl = (locale: string, path: string) =>
   `https://example.com${locale === defaultLocale ? "" : `/${locale}`}${path}`;
 const otherLocale = locales.find((locale) => locale !== defaultLocale);
+const expectedOpenGraphLocale = (locale: string) => {
+  const { language, region } = new Intl.Locale(locale).maximize();
+  return region ? `${language}_${region}` : language;
+};
 
 describe("SEO Metadata", () => {
   beforeEach(() => {
@@ -79,7 +92,7 @@ describe("SEO Metadata", () => {
   describe("generateMetadataForPath", () => {
     it("uses SITE_CONFIG fallbacks when page config is absent", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "home",
         path: "/",
       });
@@ -87,7 +100,9 @@ describe("SEO Metadata", () => {
       expect(metadata.title).toBe("Default Title");
       expect(metadata.description).toBe("Default Description");
       expect(metadata.openGraph?.siteName).toBe("Test Site");
-      expect(metadata.openGraph?.locale).toBe("en_US");
+      expect(metadata.openGraph?.locale).toBe(
+        expectedOpenGraphLocale(defaultLocale),
+      );
       expect(metadata.verification).toEqual({
         google: "google-verification-code",
         other: { "msvalidate.01": "bing-verification-code" },
@@ -97,7 +112,7 @@ describe("SEO Metadata", () => {
     it("emits no Bing verification tag when BING_SITE_VERIFICATION is unset", () => {
       delete process.env.BING_SITE_VERIFICATION;
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "home",
         path: "/",
       });
@@ -109,7 +124,7 @@ describe("SEO Metadata", () => {
 
     it("renders canonical, hreflang and openGraph.url from the actual route path", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: {
@@ -155,7 +170,7 @@ describe("SEO Metadata", () => {
       process.env.APP_ENV = "preview";
 
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "contact",
         path: "/contact",
       });
@@ -174,7 +189,7 @@ describe("SEO Metadata", () => {
       process.env.APP_ENV = "production";
 
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "contact",
         path: "/contact",
       });
@@ -212,7 +227,7 @@ describe("SEO Metadata", () => {
     it("noindexes a core page type on a non-canonical path", () => {
       process.env.APP_ENV = "production";
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "contact",
         path: "/products",
       });
@@ -225,7 +240,7 @@ describe("SEO Metadata", () => {
 
     it("renders default OG and Twitter images from page defaults", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: {
@@ -282,7 +297,7 @@ describe("SEO Metadata", () => {
 
     it("falls back to the site default description when seo.description is empty", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: createStaticPageMetadataConfig({
@@ -293,6 +308,84 @@ describe("SEO Metadata", () => {
       });
 
       expect(metadata.description).toBe("Default Description");
+    });
+
+    it.each([
+      { label: "seo omitted", seo: undefined },
+      { label: "seo.title omitted", seo: {} },
+      { label: "seo.title empty string", seo: { title: "" } },
+      { label: "seo.title whitespace-only", seo: { title: "   \t\n " } },
+    ])(
+      "prefers localized metadata.title over site default title when $label",
+      ({ seo }) => {
+        const locale = otherLocale ?? defaultLocale;
+        const localizedTitle = `Contact (${locale})`;
+        const pageConfig = createStaticPageMetadataConfig({
+          title: localizedTitle,
+          description: "Localized description",
+          ...(seo ? { seo } : {}),
+        });
+        const metadata = generateMetadataForPath({
+          locale,
+          pageType: "contact",
+          path: "/contact",
+          config: pageConfig,
+        });
+        const schema = buildShellPageSchema({
+          metadata: {
+            title: localizedTitle,
+            slug: "contact",
+            publishedAt: "2026-08-06",
+            ...(seo ? { seo } : {}),
+          },
+          locale,
+          pageUrl: localeUrl(locale, "/contact"),
+        });
+
+        expect(
+          resolveStaticPageSeoTitle({
+            title: localizedTitle,
+            ...(seo ? { seo } : {}),
+          }),
+        ).toBe(localizedTitle);
+        expect(pageConfig.title).toBe(localizedTitle);
+        expect(metadata.title).toBe(localizedTitle);
+        expect(metadata.title).not.toBe("Default Title");
+        expect(metadata.title).not.toContain("Test Site");
+        expect(metadata.openGraph?.title).toBe(localizedTitle);
+        expect(metadata.twitter?.title).toBe(localizedTitle);
+        expect(schema.name).toBe(localizedTitle);
+      },
+    );
+
+    it("preserves an explicit non-empty seo.title for both metadata and page schema", () => {
+      const locale = otherLocale ?? defaultLocale;
+      const localizedTitle = `Contact (${locale})`;
+      const explicitSeoTitle = `Contact — Technical Inquiry (${locale})`;
+      const pageConfig = createStaticPageMetadataConfig({
+        title: localizedTitle,
+        seo: { title: explicitSeoTitle },
+      });
+      const metadata = generateMetadataForPath({
+        locale,
+        pageType: "contact",
+        path: "/contact",
+        config: pageConfig,
+      });
+      const schema = buildShellPageSchema({
+        metadata: {
+          title: localizedTitle,
+          slug: "contact",
+          publishedAt: "2026-08-06",
+          seo: { title: explicitSeoTitle },
+        },
+        locale,
+        pageUrl: localeUrl(locale, "/contact"),
+      });
+
+      expect(pageConfig.title).toBe(explicitSeoTitle);
+      expect(metadata.title).toBe(explicitSeoTitle);
+      expect(schema.name).toBe(explicitSeoTitle);
     });
   });
 });

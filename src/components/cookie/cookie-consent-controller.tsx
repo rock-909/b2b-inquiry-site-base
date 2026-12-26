@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
-import { CookieBanner } from "@/components/cookie/cookie-banner";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  CookieBanner,
+  type CookieBannerHandle,
+} from "@/components/cookie/cookie-banner";
 import { EnterpriseAnalyticsIsland } from "@/components/monitoring/enterprise-analytics-island";
 import {
   clearConsent,
@@ -22,10 +25,13 @@ export function CookieConsentController() {
   const [consent, setConsent] = useState<CookieConsent | null | undefined>(
     undefined,
   );
+  const bannerHandleRef = useRef<CookieBannerHandle | null>(null);
+  const pendingRevealRef = useRef(false);
 
   useEffect(() => {
     // 读取、撤回和跨标签页变更后，归因里的点击 ID 都按最新的广告同意同步。
     const hydrateConsent = () => {
+      pendingRevealRef.current = false;
       setConsent(loadConsent()?.consent ?? null);
       syncClickIdConsent();
     };
@@ -34,6 +40,12 @@ export function CookieConsentController() {
       clearConsent();
       setConsent(null);
       syncClickIdConsent();
+      if (bannerHandleRef.current) {
+        bannerHandleRef.current.reveal();
+      } else {
+        // 卡片此前已隐藏卸载时，等本轮挂载完成后在 ref 回调中显露并移焦。
+        pendingRevealRef.current = true;
+      }
     };
     // 其他标签页改动或撤回选择时，本标签页重新读取，保证撤回立即生效
     const syncFromOtherTab = (event: StorageEvent) => {
@@ -56,7 +68,16 @@ export function CookieConsentController() {
     }
   }, [consent]);
 
+  const attachBannerHandle = (handle: CookieBannerHandle | null) => {
+    bannerHandleRef.current = handle;
+    if (handle && pendingRevealRef.current) {
+      pendingRevealRef.current = false;
+      handle.reveal();
+    }
+  };
+
   const choose = (nextConsent: CookieConsent) => {
+    pendingRevealRef.current = false;
     saveConsent(nextConsent);
     setConsent(nextConsent);
     syncClickIdConsent();
@@ -67,6 +88,7 @@ export function CookieConsentController() {
     <>
       {consent === undefined || consent === null ? (
         <CookieBanner
+          ref={attachBannerHandle}
           hidden={consent === undefined}
           onAccept={() => choose(createAcceptAllConsent())}
           onReject={() => choose(createRejectAllConsent())}

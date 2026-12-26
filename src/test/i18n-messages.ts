@@ -8,6 +8,7 @@
  * 证明的是虚构文案，改动真实文案不会让任何测试变红。
  */
 
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
 import type { Locale } from "@/types/content.types";
 
@@ -36,7 +37,9 @@ function flatten(
 }
 
 /** 真实消息包合成后的全部叶子，扁平成点号 key。 */
-export function getFlatMessages(locale: Locale = "en"): Map<string, string> {
+export function getFlatMessages(
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): Map<string, string> {
   return flatten(getSourceMessages(locale) as Record<string, unknown>);
 }
 

@@ -17,16 +17,19 @@ type InquiryFormMessageKey =
   | "errors.fieldSummary"
   | "errors.securitySummary"
   | "errors.serverSummary"
+  | "errors.unknownSummary"
   | "errors.rateLimitSummary"
   | "errors.rateLimitReady"
   | InquiryFieldErrorDetail
   | "turnstile.unavailable"
   | "turnstile.loadFailed"
+  | "turnstile.retry"
   | "turnstile.devBypass"
   | "turnstile.testMode"
   | "turnstile.expired"
   | "turnstile.rescueBeforeEmail"
   | "turnstile.rescueAfterEmail"
+  | "turnstile.rescueFallback"
   | "turnstile.rescueSubject";
 
 type InquiryTranslate = (key: InquiryFormMessageKey) => string;
@@ -66,11 +69,13 @@ export function createInquiryFormCopy(
     turnstile: {
       unavailable: t("turnstile.unavailable"),
       loadFailed: t("turnstile.loadFailed"),
+      retry: t("turnstile.retry"),
       devBypass: t("turnstile.devBypass"),
       testMode: t("turnstile.testMode"),
       expired: t("turnstile.expired"),
       rescueBeforeEmail: t("turnstile.rescueBeforeEmail"),
       rescueAfterEmail: t("turnstile.rescueAfterEmail"),
+      rescueFallback: t("turnstile.rescueFallback"),
       rescueEmail,
       rescueSubject: t("turnstile.rescueSubject"),
     },
@@ -78,6 +83,7 @@ export function createInquiryFormCopy(
       fieldSummary: t("errors.fieldSummary"),
       securitySummary: t("errors.securitySummary"),
       serverSummary: t("errors.serverSummary"),
+      unknownSummary: t("errors.unknownSummary"),
       rateLimitSummary: t("errors.rateLimitSummary"),
       rateLimitReady: t("errors.rateLimitReady"),
       fields: fieldErrors,

@@ -5,15 +5,13 @@ import {
 } from "@/config/site-config-schema";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 
-const TEMPLATE_BASE_URL = "https://example.invalid";
-
 describe("single-site", () => {
   afterEach(() => {
     vi.doUnmock("@/lib/env");
     vi.resetModules();
   });
 
-  it("uses the Cloudflare preview fallback when no public site URL is explicitly configured", async () => {
+  it("ignores the localhost dev default in production and falls back to a valid HTTPS origin", async () => {
     vi.resetModules();
     vi.doMock("@/lib/env", () => ({
       env: {
@@ -28,9 +26,33 @@ describe("single-site", () => {
       isRuntimeProduction: () => true,
     }));
 
-    const { SINGLE_SITE_CONFIG } = await import("@/config/single-site");
+    const { SINGLE_SITE_CONFIG: prodConfig } =
+      await import("@/config/single-site");
 
-    expect(SINGLE_SITE_CONFIG.baseUrl).toBe(TEMPLATE_BASE_URL);
+    expect(prodConfig.baseUrl).not.toBe("http://localhost:3000");
+    expect(prodConfig.baseUrl).toMatch(/^https:\/\/[^/]+$/u);
+    expect(new URL(prodConfig.baseUrl).hostname).not.toBe("localhost");
+  });
+
+  it("keeps localhost when not running in production", async () => {
+    vi.resetModules();
+    vi.doMock("@/lib/env", () => ({
+      env: {
+        NEXT_PUBLIC_BASE_URL: "http://localhost:3000/",
+        NEXT_PUBLIC_SITE_URL: undefined,
+      },
+      runtimeEnv: {
+        NEXT_PUBLIC_BASE_URL: undefined,
+        NEXT_PUBLIC_SITE_URL: undefined,
+      },
+      getRuntimeEnvString: () => undefined,
+      isRuntimeProduction: () => false,
+    }));
+
+    const { SINGLE_SITE_CONFIG: devConfig } =
+      await import("@/config/single-site");
+
+    expect(devConfig.baseUrl).toBe("http://localhost:3000");
   });
 
   it("drops a trailing slash from the configured site URL", async () => {

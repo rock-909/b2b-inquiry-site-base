@@ -35,10 +35,9 @@ const isCloudflare = process.env.DEPLOYMENT_PLATFORM === "cloudflare";
 const nextConfig: NextConfig = {
   // Everything writes `.next` by default. `next start` reads this same config,
   // so setting NEXT_DIST_DIR on both build and start gives a command its own
-  // output tree. Only `website:lighthouse` does that today: a measurement that
-  // takes 20+ minutes must not race a build, an E2E sweep, or another agent
-  // session rebuilding underneath it — see
-  // docs/技术栈.md.
+  // output tree: `website:lighthouse` uses `.next-lighthouse`, and live-mode
+  // Turnstile recovery E2E uses `.next-e2e-turnstile` so neither races a build,
+  // an E2E sweep, or each other — see docs/技术栈.md.
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
 
   // Expose only the non-secret deployment label so Client Components can

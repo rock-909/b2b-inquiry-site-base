@@ -125,18 +125,21 @@
       "contactAriaLabel": "Contact inquiry",
       "turnstile": {
         "unavailable": "Security verification is temporarily unavailable.",
-        "loadFailed": "Security check didn't load. Reload the page or try again later.",
+        "loadFailed": "Security verification did not finish. You can retry it here without losing your message.",
+        "retry": "Retry verification",
         "devBypass": "Dev mode: Turnstile verification bypassed",
         "testMode": "Bot protection disabled in test mode",
         "expired": "Security verification expired. Please complete it again.",
         "rescueBeforeEmail": "Email us instead —",
         "rescueAfterEmail": "Include your requirement and contact details.",
+        "rescueFallback": "If verification still cannot load, please try again shortly or reach us through another available contact channel.",
         "rescueSubject": "Inquiry"
       },
       "errors": {
         "fieldSummary": "Please review the highlighted fields and try again.",
         "securitySummary": "Security verification did not complete. Please try again.",
         "serverSummary": "We could not send your inquiry right now. Please try again shortly.",
+        "unknownSummary": "We couldn't confirm whether your inquiry went through. Your entries remain in the form. Sending again may create a duplicate inquiry.",
         "fullName": {
           "required": "Full name is required",
           "invalid": "Full name contains invalid characters",
