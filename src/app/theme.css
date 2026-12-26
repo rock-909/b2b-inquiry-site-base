@@ -126,58 +126,61 @@
   --theme-switch-icon: oklch(0.66 0.006 248);
 }
 
-.dark {
-  color-scheme: dark;
+/* 深色主题仅用于非打印媒体，打印时直接复用上方 :root 浅色色阶与语义，不复制到 globals.css。 */
+@media not print {
+  .dark {
+    color-scheme: dark;
 
-  --brand-1: oklch(0.15 0.015 245);
-  --brand-2: oklch(0.17 0.025 244);
-  --brand-3: oklch(0.1928 0.0331 242.5459);
-  --brand-4: oklch(0.24 0.05 245);
-  --brand-5: oklch(0.29 0.065 245);
-  --brand-6: oklch(0.34 0.075 245);
-  --brand-7: oklch(0.4 0.08 245);
-  --brand-8: oklch(0.5 0.12 245);
-  --brand-9: oklch(0.6692 0.1607 245.011);
-  --brand-10: oklch(0.72 0.14 245);
-  --brand-11: oklch(0.78 0.08 245);
-  --brand-12: oklch(0.9 0.04 245);
+    --brand-1: oklch(0.15 0.015 245);
+    --brand-2: oklch(0.17 0.025 244);
+    --brand-3: oklch(0.1928 0.0331 242.5459);
+    --brand-4: oklch(0.24 0.05 245);
+    --brand-5: oklch(0.29 0.065 245);
+    --brand-6: oklch(0.34 0.075 245);
+    --brand-7: oklch(0.4 0.08 245);
+    --brand-8: oklch(0.5 0.12 245);
+    --brand-9: oklch(0.6692 0.1607 245.011);
+    --brand-10: oklch(0.72 0.14 245);
+    --brand-11: oklch(0.78 0.08 245);
+    --brand-12: oklch(0.9 0.04 245);
 
-  --neutral-1: oklch(0.17 0.004 250);
-  --neutral-2: oklch(0.2097 0.008 274.5332);
-  --neutral-3: oklch(0.225 0.006 260);
-  --neutral-4: oklch(0.24 0.005 255);
-  --neutral-5: oklch(0.255 0.005 250);
-  --neutral-6: oklch(0.2674 0.0047 248.0045);
-  --neutral-7: oklch(0.33 0.006 248);
-  --neutral-8: oklch(0.45 0.007 248);
-  --neutral-9: oklch(0.5637 0.0078 247.9662);
-  --neutral-10: oklch(0.6 0.008 248);
-  --neutral-11: oklch(0.64 0.008 248);
-  --neutral-12: oklch(0.9328 0.0025 228.7857);
+    --neutral-1: oklch(0.17 0.004 250);
+    --neutral-2: oklch(0.2097 0.008 274.5332);
+    --neutral-3: oklch(0.225 0.006 260);
+    --neutral-4: oklch(0.24 0.005 255);
+    --neutral-5: oklch(0.255 0.005 250);
+    --neutral-6: oklch(0.2674 0.0047 248.0045);
+    --neutral-7: oklch(0.33 0.006 248);
+    --neutral-8: oklch(0.45 0.007 248);
+    --neutral-9: oklch(0.5637 0.0078 247.9662);
+    --neutral-10: oklch(0.6 0.008 248);
+    --neutral-11: oklch(0.64 0.008 248);
+    --neutral-12: oklch(0.9328 0.0025 228.7857);
 
-  /* 深色输入框边框：近黑底 3.47、卡片 3.22。 */
-  --input: oklch(0.52 0.007 248);
+    /* 深色输入框边框：近黑底 3.47、卡片 3.22。 */
+    --input: oklch(0.52 0.007 248);
 
-  /* 菜单、Cookie 横幅等浮层抬高一级，避免与近黑页面融为一体。 */
-  --popover: var(--neutral-2);
-  /* 近黑背景上 step 7 几乎看不见，二级菜单下划线提高一级（Vercel 深色实测约 rgb(69,69,69)）。 */
-  --nav-link-underline: var(--neutral-8);
-  /* 深色比页脚链接（step 11）暗一档，同 Vercel 深色图标比链接暗一档；近黑底 4.86:1。 */
-  --theme-switch-icon: var(--neutral-10);
+    /* 菜单、Cookie 横幅等浮层抬高一级，避免与近黑页面融为一体。 */
+    --popover: var(--neutral-2);
+    /* 近黑背景上 step 7 几乎看不见，二级菜单下划线提高一级（Vercel 深色实测约 rgb(69,69,69)）。 */
+    --nav-link-underline: var(--neutral-8);
+    /* 深色比页脚链接（step 11）暗一档，同 Vercel 深色图标比链接暗一档；近黑底 4.86:1。 */
+    --theme-switch-icon: var(--neutral-10);
 
-  /* 深色主按钮取亮的 step 9 配近黑字（--primary-foreground 即 --neutral-1）。 */
-  --button-primary-bg: var(--brand-9);
-  --button-primary-hover-bg: var(--brand-10);
+    /* 深色主按钮取亮的 step 9 配近黑字（--primary-foreground 即 --neutral-1）。 */
+    --button-primary-bg: var(--brand-9);
+    --button-primary-hover-bg: var(--brand-10);
 
-  --success-muted: oklch(0.22 0.03 155);
-  --success-border: oklch(0.34 0.05 155);
-  --success-foreground: oklch(0.82 0.08 155);
-  --warning-muted: oklch(0.24 0.035 72);
-  --warning-border: oklch(0.36 0.06 72);
-  --warning-foreground: oklch(0.84 0.08 72);
-  --error-muted: oklch(0.22 0.04 27);
-  --error-border: oklch(0.36 0.08 27);
-  --error-foreground: oklch(0.84 0.1 27);
+    --success-muted: oklch(0.22 0.03 155);
+    --success-border: oklch(0.34 0.05 155);
+    --success-foreground: oklch(0.82 0.08 155);
+    --warning-muted: oklch(0.24 0.035 72);
+    --warning-border: oklch(0.36 0.06 72);
+    --warning-foreground: oklch(0.84 0.08 72);
+    --error-muted: oklch(0.22 0.04 27);
+    --error-border: oklch(0.36 0.08 27);
+    --error-foreground: oklch(0.84 0.1 27);
+  }
 }
 
 @media (prefers-contrast: more) {
