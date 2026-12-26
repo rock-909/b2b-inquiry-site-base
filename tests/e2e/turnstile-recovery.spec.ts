@@ -13,6 +13,7 @@ import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { checkA11y } from "./helpers/axe";
 import {
   prepareTurnstileLiveBuild,
+  resolveInstalledNextCli,
   type TurnstileLiveBuildHandle,
 } from "./helpers/turnstile-live-build";
 import {
@@ -226,13 +227,15 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       SKIP_ENV_VALIDATION: "true",
     };
 
-    // 在 OS 临时目录的独立可写构建根内执行 next build / next start，绝不改写共享仓库根配置。
+    // 在 OS 临时目录的独立可写构建根内直接调用已安装的 Next 二进制执行 build / start，
+    // 绝不改写共享仓库根配置，也不触发 pnpm 重新配置或网络请求。
     buildHandle = await prepareTurnstileLiveBuild({
       repoRoot: REPO_ROOT,
       runBuild: ({ buildRoot, distDir }) => {
+        const nextCli = resolveInstalledNextCli(buildRoot);
         const build = spawnSync(
-          "pnpm",
-          ["exec", "next", "build", "--turbopack"],
+          process.execPath,
+          [nextCli, "build", "--turbopack"],
           {
             cwd: buildRoot,
             env: { ...baseEnv, NEXT_DIST_DIR: distDir },
@@ -248,9 +251,10 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       },
     });
 
+    const nextCli = resolveInstalledNextCli(buildHandle.buildRoot);
     serverProcess = spawn(
-      "pnpm",
-      ["exec", "next", "start", "-H", "localhost", "-p", String(port)],
+      process.execPath,
+      [nextCli, "start", "-H", "localhost", "-p", String(port)],
       {
         cwd: buildHandle.buildRoot,
         env: { ...baseEnv, NEXT_DIST_DIR: buildHandle.distDir },

@@ -1,9 +1,12 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- 仅读写本测试通过 mkdtempSync 创建的一次性临时夹具目录 */
+import { spawnSync } from "node:child_process";
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,9 +14,11 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   prepareTurnstileLiveBuild,
+  resolveInstalledNextCli,
   SHARED_LIVE_DIST_DIR,
 } from "../e2e/helpers/turnstile-live-build";
 
+const REPO_ROOT = resolve(__dirname, "../..");
 const createdDirs: string[] = [];
 
 function createDisposableFixture(): string {
@@ -200,5 +205,149 @@ describe("turnstile live build concurrency isolation", () => {
     expect(() =>
       readFileSync(join(failedBuildRoot, "tsconfig.json"), "utf8"),
     ).toThrow(/ENOENT/u);
+  });
+
+  // 复制 tsconfig.json 与 next-env.d.ts 时必须写入独立私有字节，绝不保留指向原文件的可写软链；
+  // 若源文件为失效软链导致复制失败，必须在调用 runBuild 前报错中止并清理临时目录。
+  it("copies tsconfig.json and next-env.d.ts as private bytes instead of symlinks and aborts before runBuild on broken symlinks", async () => {
+    const externalDir = mkdtempSync(join(tmpdir(), "b2b-turnstile-targets-"));
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "b2b-turnstile-symlinks-"));
+    createdDirs.push(externalDir, fixtureRoot);
+
+    const externalTsconfig = join(externalDir, "tsconfig.target.json");
+    const externalNextEnv = join(externalDir, "next-env.target.d.ts");
+    const originalTsconfigContent = '{"compilerOptions": {"strict": true}}\n';
+    const originalNextEnvContent = 'import "./.next/types/routes.d.ts";\n';
+    writeFileSync(externalTsconfig, originalTsconfigContent, "utf8");
+    writeFileSync(externalNextEnv, originalNextEnvContent, "utf8");
+
+    symlinkSync(externalTsconfig, join(fixtureRoot, "tsconfig.json"));
+    symlinkSync(externalNextEnv, join(fixtureRoot, "next-env.d.ts"));
+
+    const handle = await prepareTurnstileLiveBuild({
+      repoRoot: fixtureRoot,
+      runBuild: ({ buildRoot }) => {
+        const copiedTsconfigPath = join(buildRoot, "tsconfig.json");
+        const copiedNextEnvPath = join(buildRoot, "next-env.d.ts");
+
+        expect(lstatSync(copiedTsconfigPath).isSymbolicLink()).toBe(false);
+        expect(lstatSync(copiedTsconfigPath).isFile()).toBe(true);
+        expect(lstatSync(copiedNextEnvPath).isSymbolicLink()).toBe(false);
+        expect(lstatSync(copiedNextEnvPath).isFile()).toBe(true);
+
+        // 在隔离构建根内改写配置不得影响原软链目标文件。
+        writeFileSync(copiedTsconfigPath, '{"mutated": true}\n', "utf8");
+        writeFileSync(copiedNextEnvPath, "// mutated in temp root\n", "utf8");
+      },
+    });
+
+    expect(readFileSync(externalTsconfig, "utf8")).toBe(
+      originalTsconfigContent,
+    );
+    expect(readFileSync(externalNextEnv, "utf8")).toBe(originalNextEnvContent);
+    handle.cleanup();
+
+    // 失效软链必须在 runBuild 执行前报错中止。
+    const brokenFixtureRoot = mkdtempSync(
+      join(tmpdir(), "b2b-turnstile-broken-symlink-"),
+    );
+    createdDirs.push(brokenFixtureRoot);
+    symlinkSync(
+      join(externalDir, "does-not-exist.json"),
+      join(brokenFixtureRoot, "tsconfig.json"),
+    );
+
+    let runBuildCalled = false;
+    await expect(
+      prepareTurnstileLiveBuild({
+        repoRoot: brokenFixtureRoot,
+        runBuild: () => {
+          runBuildCalled = true;
+        },
+      }),
+    ).rejects.toThrow(/ENOENT/u);
+    expect(runBuildCalled).toBe(false);
+  });
+
+  // 隔离构建根包含冻结的 pnpm-lock.yaml 与 pnpm-workspace.yaml，排除 .git 与 .env*，
+  // 在离线/阻断网络配置下执行 pnpm exec next --version 与直调已安装 Next CLI 均快速成功，
+  // 且仓库根与隔离根的 pnpm-lock.yaml 内容保持完全不变。
+  it("runs offline without network requests or pnpm-lock.yaml changes in the isolated build root", async () => {
+    const initialLockfile = readFileSync(
+      join(REPO_ROOT, "pnpm-lock.yaml"),
+      "utf8",
+    );
+    const initialWorkspace = readFileSync(
+      join(REPO_ROOT, "pnpm-workspace.yaml"),
+      "utf8",
+    );
+    const offlineEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      npm_config_offline: "true",
+      npm_config_prefer_offline: "true",
+      npm_config_registry: "http://127.0.0.1:1",
+      HTTP_PROXY: "http://127.0.0.1:1",
+      HTTPS_PROXY: "http://127.0.0.1:1",
+      NO_PROXY: "",
+      COREPACK_ENABLE_NETWORK: "0",
+    };
+
+    const handle = await prepareTurnstileLiveBuild({
+      repoRoot: REPO_ROOT,
+      runBuild: ({ buildRoot }) => {
+        expect(readFileSync(join(buildRoot, "pnpm-lock.yaml"), "utf8")).toBe(
+          initialLockfile,
+        );
+        expect(
+          readFileSync(join(buildRoot, "pnpm-workspace.yaml"), "utf8"),
+        ).toBe(initialWorkspace);
+        expect(() =>
+          readFileSync(join(buildRoot, ".git", "HEAD"), "utf8"),
+        ).toThrow(/ENOENT/u);
+        expect(
+          lstatSync(join(buildRoot, "tsconfig.json")).isSymbolicLink(),
+        ).toBe(false);
+        expect(
+          lstatSync(join(buildRoot, "next-env.d.ts")).isSymbolicLink(),
+        ).toBe(false);
+
+        const pnpmCheck = spawnSync("pnpm", ["exec", "next", "--version"], {
+          cwd: buildRoot,
+          env: offlineEnv,
+          encoding: "utf8",
+          timeout: 15_000,
+        });
+        expect(pnpmCheck.error).toBeUndefined();
+        expect(pnpmCheck.status).toBe(0);
+        expect(pnpmCheck.stdout).toMatch(/Next\.js v\d+/u);
+
+        const nextCli = resolveInstalledNextCli(buildRoot);
+        const directCheck = spawnSync(
+          process.execPath,
+          [nextCli, "--version"],
+          {
+            cwd: buildRoot,
+            env: offlineEnv,
+            encoding: "utf8",
+            timeout: 15_000,
+          },
+        );
+        expect(directCheck.error).toBeUndefined();
+        expect(directCheck.status).toBe(0);
+        expect(directCheck.stdout).toMatch(/Next\.js v\d+/u);
+      },
+    });
+
+    const isolatedLockfilePath = join(handle.buildRoot, "pnpm-lock.yaml");
+    expect(readFileSync(isolatedLockfilePath, "utf8")).toBe(initialLockfile);
+    expect(readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8")).toBe(
+      initialLockfile,
+    );
+
+    handle.cleanup();
+    expect(() => readFileSync(isolatedLockfilePath, "utf8")).toThrow(/ENOENT/u);
+    expect(readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8")).toBe(
+      initialLockfile,
+    );
   });
 });

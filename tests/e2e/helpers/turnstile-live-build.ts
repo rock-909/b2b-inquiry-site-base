@@ -2,7 +2,9 @@
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,10 +18,13 @@ const ISOLATED_BUILD_PREFIX = "b2b-turnstile-live-build-";
 const NEXT_CONFIG_FILE = "next.config.ts";
 const NEXT_CONFIG_BASE_FILE = "next.config.base.ts";
 const NODE_MODULES_DIR = "node_modules";
+const NEXT_CLI_RELATIVE_PATH = join("node_modules", "next", "dist", "bin", "next");
 
-// 仅复制构建所需的非敏感项目配置文件与源码目录，不复制 .env*、.git 或无关目录。
+// 仅复制构建所需的非敏感项目配置文件、冻结锁文件与源码目录，严禁复制 .env*、.git 或无关目录。
 const ISOLATED_BUILD_FILES = [
   "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
   "postcss.config.mjs",
   "tsconfig.json",
   "next-env.d.ts",
@@ -62,14 +67,38 @@ function resolveCommonAncestor(pathA: string, pathB: string): string {
   return shared.length > 0 ? join(rootA, ...shared) : rootA;
 }
 
+function hasPathEntry(filePath: string): boolean {
+  try {
+    lstatSync(filePath);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return false;
+    }
+    throw error;
+  }
+}
+
+function copyPrivateFileBytes(sourcePath: string, targetPath: string): void {
+  // 始终读取目标文件的真实字节并写入独立常规文件，严禁保留指向原文件的可写软链。
+  const bytes = readFileSync(sourcePath);
+  writeFileSync(targetPath, bytes);
+  const targetStat = lstatSync(targetPath);
+  if (targetStat.isSymbolicLink() || !targetStat.isFile()) {
+    throw new Error(
+      `Isolated build file must be a private regular file, not a symlink: ${targetPath}`,
+    );
+  }
+}
+
 function writeIsolatedNextConfigWrapper(
   repoRoot: string,
   buildRoot: string,
 ): void {
   const sourceConfig = join(repoRoot, NEXT_CONFIG_FILE);
-  if (!existsSync(sourceConfig)) return;
+  if (!hasPathEntry(sourceConfig)) return;
 
-  cpSync(sourceConfig, join(buildRoot, NEXT_CONFIG_BASE_FILE));
+  copyPrivateFileBytes(sourceConfig, join(buildRoot, NEXT_CONFIG_BASE_FILE));
   const turbopackRoot = resolveCommonAncestor(repoRoot, buildRoot);
   const wrapperSource = `import baseConfig from "./next.config.base";
 
@@ -100,8 +129,8 @@ export default typeof baseConfig === "function"
 function populateIsolatedBuildRoot(repoRoot: string, buildRoot: string): void {
   for (const fileName of ISOLATED_BUILD_FILES) {
     const sourcePath = join(repoRoot, fileName);
-    if (existsSync(sourcePath)) {
-      cpSync(sourcePath, join(buildRoot, fileName));
+    if (hasPathEntry(sourcePath)) {
+      copyPrivateFileBytes(sourcePath, join(buildRoot, fileName));
     }
   }
   for (const dirName of ISOLATED_BUILD_DIRS) {
@@ -116,6 +145,17 @@ function populateIsolatedBuildRoot(repoRoot: string, buildRoot: string): void {
   if (existsSync(sourceNodeModules)) {
     symlinkSync(sourceNodeModules, join(buildRoot, NODE_MODULES_DIR), "dir");
   }
+}
+
+// 解析隔离构建根内已安装的 Next CLI 入口，直接由当前 Node 运行，不触发 pnpm 重新配置或网络访问。
+export function resolveInstalledNextCli(buildRoot: string): string {
+  const nextCliPath = join(buildRoot, NEXT_CLI_RELATIVE_PATH);
+  if (!existsSync(nextCliPath)) {
+    throw new Error(
+      `Installed Next CLI binary not found in isolated build root: ${nextCliPath}`,
+    );
+  }
+  return nextCliPath;
 }
 
 function cleanupIsolatedBuildRoot(buildRoot: string): void {

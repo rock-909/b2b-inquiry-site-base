@@ -1,8 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { READY_PUBLIC_LAUNCH_FIXTURE } from "./production-config-fixtures";
 import {
   isSentinelBlocker,
@@ -10,6 +16,18 @@ import {
 } from "../../../scripts/quality/checks/production-config.js";
 
 const FIXTURE_PREFIX = "b2b-inquiry-launch-registry-";
+const createdTempDirs: string[] = [];
+
+function cleanupFixtureDir(dir: string): void {
+  const resolvedDir = path.resolve(dir);
+  if (
+    path.dirname(resolvedDir) === path.resolve(os.tmpdir()) &&
+    path.basename(resolvedDir).startsWith(FIXTURE_PREFIX)
+  ) {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 仅清理本测试在 OS 临时目录创建的带专属前缀夹具目录
+    rmSync(resolvedDir, { recursive: true, force: true });
+  }
+}
 
 function createValidProductionEnv(): NodeJS.ProcessEnv {
   return {
@@ -36,6 +54,7 @@ function createIsolatedSiteInput(
   },
 ) {
   const rootDir = mkdtempSync(path.join(os.tmpdir(), FIXTURE_PREFIX));
+  createdTempDirs.push(rootDir);
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- 写入本测试刚创建的临时目录
   writeFileSync(
     path.join(rootDir, "wrangler.jsonc"),
@@ -81,6 +100,15 @@ function createIsolatedSiteInput(
 }
 
 describe("static page registry logical keys and order-independent validation", () => {
+  afterEach(() => {
+    while (createdTempDirs.length > 0) {
+      const dir = createdTempDirs.pop();
+      if (dir) {
+        cleanupFixtureDir(dir);
+      }
+    }
+  });
+
   const strictEnv: NodeJS.ProcessEnv = {
     ...createValidProductionEnv(),
     APP_ENV: "production",
