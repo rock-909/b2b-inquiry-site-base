@@ -3,7 +3,8 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { InlineMarkdown } from "@/lib/content/inline-markdown";
 
-// Renders as a Spanish page: next-intl's Link prefixes every href with /es.
+// 独立且自洽的双语合成路由夹具（locales/pathnames/mock Link 保持一致，不依赖派生站实际语言配置），
+// 确保单语派生站（如 en-only）下仍能完整验证语言前缀、注册 dotted 路由、静态文件与页内锚点分支。
 vi.mock("@/i18n/routing", () => ({
   Link: ({
     href,
@@ -17,20 +18,19 @@ vi.mock("@/i18n/routing", () => ({
   ),
 }));
 
-vi.mock("@/i18n/routing-config", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/i18n/routing-config")>();
-  return {
-    ...actual,
-    routing: {
-      ...actual.routing,
-      pathnames: {
-        ...actual.routing.pathnames,
-        "/products/sample.v2": "/products/sample.v2",
-      },
+vi.mock("@/i18n/routing-config", () => ({
+  routing: {
+    locales: ["en", "es"] as const,
+    defaultLocale: "en" as const,
+    localePrefix: "as-needed" as const,
+    pathnames: {
+      "/": "/",
+      "/about": "/about",
+      "/contact": "/contact",
+      "/products/sample.v2": "/products/sample.v2",
     },
-  };
-});
+  },
+}));
 
 describe("InlineMarkdown links on a Spanish page", () => {
   it("keeps the locale prefix on page links", () => {
