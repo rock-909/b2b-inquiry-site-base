@@ -54,7 +54,7 @@ export function Header({
   mainNavItems = EMPTY_MAIN_NAV_ITEMS,
 }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md has-[[data-nav-panel]:not([hidden])]:bg-background">
+    <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md has-[[data-nav-panel]:not([hidden])]:bg-background print:static print:bg-transparent print:backdrop-blur-none">
       <div className="mx-auto max-w-site px-6">
         <div className="header-nav-layout">
           {/* Left section: Logo */}
@@ -92,7 +92,7 @@ function CenterNav({
 
   return (
     <nav
-      className="header-nav-center"
+      className="header-nav-center print:hidden"
       aria-label={mainNavigationLabel}
       data-testid="header-desktop-nav"
     >
@@ -122,7 +122,10 @@ function HeaderUtilityControls({
   ) : undefined;
 
   return (
-    <div className="header-nav-right" data-testid="header-utility-controls">
+    <div
+      className="header-nav-right print:hidden"
+      data-testid="header-utility-controls"
+    >
       <Link
         href={contactHref}
         prefetch={false}

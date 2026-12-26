@@ -126,7 +126,7 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
                   ))}
                   {column.key === "support" &&
                   getPublicRuntimeEnvString("NEXT_PUBLIC_GA_MEASUREMENT_ID") ? (
-                    <li>
+                    <li className="print:hidden">
                       <CookieSettingsButton label={t("cookie.settings")} />
                     </li>
                   ) : null}

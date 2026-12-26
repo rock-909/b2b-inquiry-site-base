@@ -44,7 +44,7 @@ function SheetOverlay({
       data-slot="sheet-overlay"
       data-instant={instant ? "" : undefined}
       className={cn(
-        "absolute inset-0 z-50 bg-[var(--overlay-scrim)] transition-opacity duration-150 ease-[ease] data-[ending-style]:opacity-0 data-[instant]:transition-none starting:opacity-0",
+        "absolute inset-0 z-50 bg-[var(--overlay-scrim)] transition-opacity duration-150 ease-[ease] data-[ending-style]:opacity-0 data-[instant]:transition-none starting:opacity-0 print:hidden",
         className,
       )}
       {...props}
@@ -59,7 +59,10 @@ function SheetViewport({
   return (
     <SheetPrimitive.Viewport
       data-slot="sheet-viewport"
-      className={cn("pointer-events-none fixed inset-0 z-50", className)}
+      className={cn(
+        "pointer-events-none fixed inset-0 z-50 print:hidden",
+        className,
+      )}
       {...props}
     />
   );
@@ -100,7 +103,7 @@ function SheetContent({
             // 减少动效：去掉滑动，改为与遮罩同长的淡入淡出，Base UI 才会等它结束再卸载遮罩。
             "motion-reduce:transition-opacity motion-reduce:duration-150 motion-reduce:ease-[ease] motion-reduce:data-[ending-style]:duration-150",
             "motion-reduce:data-[ending-style]:translate-x-0 motion-reduce:data-[ending-style]:opacity-0 motion-reduce:starting:translate-x-0 motion-reduce:starting:opacity-0",
-            "data-[instant]:transition-none motion-reduce:data-[instant]:transition-none",
+            "data-[instant]:transition-none motion-reduce:data-[instant]:transition-none print:hidden",
             className,
           )}
           initialFocus={initialFocus ?? closeButtonRef}

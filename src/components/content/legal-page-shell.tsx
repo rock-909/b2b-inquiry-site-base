@@ -104,7 +104,7 @@ export async function LegalPageShell({
       <div
         className={
           hasToc
-            ? "grid gap-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,1.2fr)]"
+            ? "grid gap-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,1.2fr)] print:block"
             : undefined
         }
       >
@@ -113,7 +113,7 @@ export async function LegalPageShell({
         </article>
 
         {hasToc && (
-          <aside className="order-first surface-card p-4 text-sm lg:order-none">
+          <aside className="order-first surface-card p-4 text-sm lg:order-none print:hidden">
             <h2 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               {t("tableOfContents")}
             </h2>
