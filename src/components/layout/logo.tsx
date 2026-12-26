@@ -24,7 +24,7 @@ export function Logo() {
         alt={`${SINGLE_SITE_CONFIG.name} Logo`}
         width={logo.width}
         height={logo.height}
-        className="h-auto max-h-8 w-auto max-w-full object-contain dark:invert"
+        className="h-auto max-h-8 w-auto max-w-full object-contain dark:invert print:invert-0"
         decoding="async"
         loading="eager"
         unoptimized

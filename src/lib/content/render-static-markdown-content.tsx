@@ -96,11 +96,11 @@ function renderTable(
       {/* Mobile cue that wide tables scroll instead of silently clipping. */}
       <div
         aria-hidden
-        className="from-background pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l to-transparent md:hidden"
+        className="from-background pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l to-transparent md:hidden print:hidden"
       />
       <div
         aria-label={block.headers.filter(Boolean).join(", ")}
-        className="overflow-x-auto [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="overflow-x-auto [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 print:overflow-visible"
         data-scrollable-table="true"
         role="region"
         tabIndex={0}
