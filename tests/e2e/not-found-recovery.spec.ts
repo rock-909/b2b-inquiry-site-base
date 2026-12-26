@@ -4,6 +4,8 @@ import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import {
   assertRenderedOgMetadata,
   assertValidOgImageResponse,
+  isExternalHttpUrl,
+  resolveConfiguredSiteOrigin,
   resolveOgImageTarget,
 } from "./helpers/og-image-contract";
 import {
@@ -109,27 +111,30 @@ test("real resources retain their response bodies and MIME types", async ({
     expect(await response.text()).toContain(marker);
   }
 
-  const serverBaseUrl = baseURL ?? "http://localhost:3000";
-  const serverOrigin = new URL(serverBaseUrl).origin;
+  const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
+    .origin;
   const configuredOgImage = SINGLE_SITE_CONFIG.brandAssets.ogImage;
-  const ogTarget = resolveOgImageTarget(configuredOgImage, serverBaseUrl);
 
-  const externalRequests: string[] = [];
-  page.on("request", (req) => {
-    const reqUrl = new URL(req.url());
-    if (
-      (reqUrl.protocol === "http:" || reqUrl.protocol === "https:") &&
-      reqUrl.origin !== serverOrigin
-    ) {
-      externalRequests.push(req.url());
+  const blockedExternalRequests: string[] = [];
+  await page.context().route("**/*", async (route) => {
+    const requestUrl = route.request().url();
+    if (isExternalHttpUrl(requestUrl, initialServerOrigin)) {
+      blockedExternalRequests.push(requestUrl);
+      await route.abort("blockedbyclient");
+      return;
     }
+    await route.continue();
   });
 
   await page.goto("/");
 
-  const canonicalHref =
-    (await page.locator('link[rel="canonical"]').getAttribute("href")) ??
-    serverBaseUrl;
+  const actualServerOrigin = new URL(page.url()).origin;
+  expect(actualServerOrigin).toBe(initialServerOrigin);
+
+  const siteOrigin = resolveConfiguredSiteOrigin(
+    SINGLE_SITE_CONFIG.baseUrl,
+    actualServerOrigin,
+  );
 
   assertRenderedOgMetadata(
     {
@@ -146,18 +151,20 @@ test("real resources retain their response bodies and MIME types", async ({
     },
     {
       configuredOgImage,
-      serverBaseUrl,
-      metadataBaseUrl: canonicalHref,
+      siteOrigin,
       siteName: SINGLE_SITE_CONFIG.name,
       expectedPageTitle: getLocaleMessages(DEFAULT_LOCALE).home.title,
     },
   );
 
-  // 普通 E2E 零外部请求（无论是本地相对 OG 图还是跨源 CDN 地址）。
-  expect(externalRequests).toEqual([]);
+  // 普通 E2E 拦截并禁止任何非本地跨源网络请求（无论是本地相对 OG 图还是跨源 CDN 地址）。
+  expect(blockedExternalRequests).toEqual([]);
 
-  if (ogTarget.isSameOrigin && ogTarget.localFetchPath !== null) {
-    const image = await request.get(ogTarget.localFetchPath, {
+  const ogTarget = resolveOgImageTarget(configuredOgImage, actualServerOrigin);
+  if (ogTarget.isSameOrigin && ogTarget.localFetchUrl !== null) {
+    const fetchUrl = new URL(ogTarget.localFetchUrl);
+    expect(fetchUrl.origin).toBe(actualServerOrigin);
+    const image = await request.get(fetchUrl.href, {
       maxRedirects: 0,
     });
     expect(image.status()).toBe(200);

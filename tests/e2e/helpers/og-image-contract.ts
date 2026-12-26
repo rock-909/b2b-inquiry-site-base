@@ -5,8 +5,11 @@ export interface OgImageTarget {
   readonly isSameOrigin: boolean;
   readonly isAbsoluteConfig: boolean;
   readonly resolvedUrl: URL;
-  /** Local path + query string (e.g. "/cards/share?v=1") when same-origin, null otherwise. */
-  readonly localFetchPath: string | null;
+  /**
+   * Absolute local-origin request URL (origin + pathname + search, e.g.
+   * "http://localhost:3000/cards/share?v=1") when same-origin, null otherwise.
+   */
+  readonly localFetchUrl: string | null;
 }
 
 export interface RenderedOgMetadata {
@@ -18,10 +21,105 @@ export interface RenderedOgMetadata {
 
 export interface ExpectedOgMetadata {
   readonly configuredOgImage: string;
-  readonly serverBaseUrl: string;
-  readonly metadataBaseUrl?: string;
+  readonly siteOrigin: string;
   readonly siteName: string;
   readonly expectedPageTitle?: string;
+}
+
+function isHttpProtocol(protocol: string): boolean {
+  return protocol === "http:" || protocol === "https:";
+}
+
+function parseConfiguredOgImage(
+  configuredOgImage: string,
+  baseOrigin: string,
+): { readonly isAbsoluteConfig: boolean; readonly resolvedUrl: URL } {
+  const trimmed = configuredOgImage.trim();
+  if (trimmed.length === 0) {
+    throw new Error("Configured ogImage must not be empty.");
+  }
+  if (trimmed.startsWith("//")) {
+    throw new Error(
+      `Protocol-relative ogImage URL "${configuredOgImage}" is not allowed.`,
+    );
+  }
+
+  const parsedBase = new URL(baseOrigin);
+  if (!isHttpProtocol(parsedBase.protocol)) {
+    throw new Error(
+      `Expected an http(s) base origin, received "${baseOrigin}".`,
+    );
+  }
+
+  const isAbsoluteConfig = /^[a-z][a-z0-9+.-]*:/iu.test(trimmed);
+  const resolvedUrl = isAbsoluteConfig
+    ? new URL(trimmed)
+    : new URL(trimmed, parsedBase.origin);
+
+  if (!isHttpProtocol(resolvedUrl.protocol)) {
+    throw new Error(
+      `Unsupported ogImage URL protocol "${resolvedUrl.protocol}" in "${configuredOgImage}".`,
+    );
+  }
+
+  return { isAbsoluteConfig, resolvedUrl };
+}
+
+function formatOriginPathSearch(url: URL): string {
+  return `${url.origin}${url.pathname}${url.search}`;
+}
+
+/**
+ * Resolve the expected site origin for relative metadata URLs without trusting
+ * rendered DOM elements (such as link[rel="canonical"]).
+ */
+export function resolveConfiguredSiteOrigin(
+  configuredBaseUrl: string,
+  actualServerOrigin: string,
+  hasExplicitEnvBaseUrl: boolean = Boolean(
+    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_BASE_URL?.trim(),
+  ),
+): string {
+  const parsedServer = new URL(actualServerOrigin);
+  if (!isHttpProtocol(parsedServer.protocol)) {
+    throw new Error(
+      `Expected an http(s) server origin, received "${actualServerOrigin}".`,
+    );
+  }
+
+  const parsedConfigured = new URL(configuredBaseUrl);
+  if (!isHttpProtocol(parsedConfigured.protocol)) {
+    throw new Error(
+      `Expected an http(s) configured base URL, received "${configuredBaseUrl}".`,
+    );
+  }
+
+  if (
+    !hasExplicitEnvBaseUrl &&
+    (parsedConfigured.origin === "http://localhost:3000" ||
+      parsedConfigured.origin === "https://example.invalid")
+  ) {
+    return parsedServer.origin;
+  }
+
+  return parsedConfigured.origin;
+}
+
+/**
+ * Returns true when candidateUrl is an HTTP(S) URL whose origin differs from
+ * allowedOrigin (used to block/abort non-local traffic in Playwright routes).
+ */
+export function isExternalHttpUrl(
+  candidateUrl: string,
+  allowedOrigin: string,
+): boolean {
+  const parsedAllowedOrigin = new URL(allowedOrigin).origin;
+  const parsedCandidate = new URL(candidateUrl);
+  return (
+    isHttpProtocol(parsedCandidate.protocol) &&
+    parsedCandidate.origin !== parsedAllowedOrigin
+  );
 }
 
 /**
@@ -89,26 +187,38 @@ export function assertValidOgImageResponse(
 }
 
 /**
- * Resolve the configured ogImage against the local test server base URL to
- * determine whether it is same-origin (safe to fetch locally) or cross-origin
- * (external CDN URL — must not be fetched over the network).
+ * Resolve the configured ogImage against the actual local test server origin to
+ * determine whether it is same-origin (safe to fetch locally via an explicit
+ * absolute URL) or cross-origin (external CDN URL — must not be fetched).
  */
 export function resolveOgImageTarget(
   configuredOgImage: string,
-  serverBaseUrl: string,
+  localServerOrigin: string,
 ): OgImageTarget {
-  const serverOrigin = new URL(serverBaseUrl).origin;
-  const isAbsoluteConfig = /^https?:\/\//iu.test(configuredOgImage);
-  const resolvedUrl = new URL(configuredOgImage, serverBaseUrl);
+  const serverOrigin = new URL(localServerOrigin).origin;
+  const { isAbsoluteConfig, resolvedUrl } = parseConfiguredOgImage(
+    configuredOgImage,
+    serverOrigin,
+  );
   const isSameOrigin = resolvedUrl.origin === serverOrigin;
+  const localFetchUrl = isSameOrigin
+    ? formatOriginPathSearch(resolvedUrl)
+    : null;
+
+  if (
+    localFetchUrl !== null &&
+    new URL(localFetchUrl).origin !== serverOrigin
+  ) {
+    throw new Error(
+      `Resolved local OG fetch URL "${localFetchUrl}" does not match local server origin "${serverOrigin}".`,
+    );
+  }
 
   return {
     isSameOrigin,
     isAbsoluteConfig,
     resolvedUrl,
-    localFetchPath: isSameOrigin
-      ? `${resolvedUrl.pathname}${resolvedUrl.search}`
-      : null,
+    localFetchUrl,
   };
 }
 
@@ -129,27 +239,40 @@ function hasExpectedIdentity(
 
 /**
  * Verify that rendered Open Graph and document identity metadata match the
- * active site configuration.
+ * active site configuration using exact origin + pathname + search comparison.
  */
 export function assertRenderedOgMetadata(
   rendered: RenderedOgMetadata,
   expected: ExpectedOgMetadata,
 ): void {
-  if (!rendered.ogImage || rendered.ogImage.trim().length === 0) {
+  const renderedOgImage = rendered.ogImage?.trim() ?? "";
+  if (renderedOgImage.length === 0) {
     throw new Error(
       "Expected rendered meta[property='og:image'] to be present.",
     );
   }
-
-  const expectedDeclaredUrl = new URL(
-    expected.configuredOgImage,
-    expected.metadataBaseUrl ?? expected.serverBaseUrl,
-  );
-  const renderedUrl = new URL(rendered.ogImage);
-
-  if (renderedUrl.href !== expectedDeclaredUrl.href) {
+  if (renderedOgImage.startsWith("//")) {
     throw new Error(
-      `Rendered og:image "${renderedUrl.href}" does not match configured ogImage "${expectedDeclaredUrl.href}".`,
+      `Rendered og:image "${renderedOgImage}" must be an absolute http(s) URL, not protocol-relative.`,
+    );
+  }
+
+  const { resolvedUrl: expectedDeclaredUrl } = parseConfiguredOgImage(
+    expected.configuredOgImage,
+    expected.siteOrigin,
+  );
+  const renderedUrl = new URL(renderedOgImage);
+  if (!isHttpProtocol(renderedUrl.protocol)) {
+    throw new Error(
+      `Rendered og:image "${renderedOgImage}" must use http: or https: protocol.`,
+    );
+  }
+
+  const expectedExact = formatOriginPathSearch(expectedDeclaredUrl);
+  const renderedExact = formatOriginPathSearch(renderedUrl);
+  if (renderedExact !== expectedExact) {
+    throw new Error(
+      `Rendered og:image "${renderedExact}" does not match configured ogImage "${expectedExact}".`,
     );
   }
 

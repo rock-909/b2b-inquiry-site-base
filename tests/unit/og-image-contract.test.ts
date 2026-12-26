@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   assertRenderedOgMetadata,
   assertValidOgImageResponse,
+  isExternalHttpUrl,
   normalizeMediaType,
+  resolveConfiguredSiteOrigin,
   resolveOgImageTarget,
 } from "../e2e/helpers/og-image-contract";
 
@@ -78,14 +80,16 @@ describe("og-image-contract helper", () => {
   });
 
   describe("resolveOgImageTarget", () => {
-    it("resolves extensionless and query-string local paths as same-origin", () => {
+    it("resolves extensionless and query-string local paths to strict absolute local-origin URLs", () => {
       const extensionless = resolveOgImageTarget(
         "/cards/share",
         "http://localhost:3000",
       );
       expect(extensionless.isSameOrigin).toBe(true);
       expect(extensionless.isAbsoluteConfig).toBe(false);
-      expect(extensionless.localFetchPath).toBe("/cards/share");
+      expect(extensionless.localFetchUrl).toBe(
+        "http://localhost:3000/cards/share",
+      );
 
       const withQuery = resolveOgImageTarget(
         "/cards/share?v=1",
@@ -93,7 +97,9 @@ describe("og-image-contract helper", () => {
       );
       expect(withQuery.isSameOrigin).toBe(true);
       expect(withQuery.isAbsoluteConfig).toBe(false);
-      expect(withQuery.localFetchPath).toBe("/cards/share?v=1");
+      expect(withQuery.localFetchUrl).toBe(
+        "http://localhost:3000/cards/share?v=1",
+      );
     });
 
     it("marks cross-origin CDN URLs as non-local so no external fetch is attempted", () => {
@@ -103,9 +109,101 @@ describe("og-image-contract helper", () => {
       );
       expect(cdn.isSameOrigin).toBe(false);
       expect(cdn.isAbsoluteConfig).toBe(true);
-      expect(cdn.localFetchPath).toBeNull();
+      expect(cdn.localFetchUrl).toBeNull();
       expect(cdn.resolvedUrl.href).toBe(
         "https://cdn.example.com/cards/share?v=2",
+      );
+    });
+
+    it("rejects protocol-relative and non-HTTP(S) OG image URLs", () => {
+      expect(() =>
+        resolveOgImageTarget("//evil.example/og.png", "http://localhost:3000"),
+      ).toThrow(/Protocol-relative/u);
+      expect(() =>
+        resolveOgImageTarget(
+          "//localhost:3000/og.png",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Protocol-relative/u);
+      expect(() =>
+        resolveOgImageTarget(
+          "///evil.example/og.png?v=1",
+          "http://127.0.0.1:4123",
+        ),
+      ).toThrow(/Protocol-relative/u);
+      expect(() =>
+        resolveOgImageTarget("javascript:alert(1)", "http://localhost:3000"),
+      ).toThrow(/Unsupported ogImage URL protocol/u);
+      expect(() =>
+        resolveOgImageTarget(
+          "data:image/png;base64,AA==",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Unsupported ogImage URL protocol/u);
+    });
+  });
+
+  describe("resolveConfiguredSiteOrigin", () => {
+    it("uses explicit configured site origin and falls back to actual local server origin only for unset default sentinels", () => {
+      expect(
+        resolveConfiguredSiteOrigin(
+          "https://acme.example",
+          "http://127.0.0.1:4123",
+          false,
+        ),
+      ).toBe("https://acme.example");
+      expect(
+        resolveConfiguredSiteOrigin(
+          "http://localhost:3000",
+          "http://127.0.0.1:4123",
+          true,
+        ),
+      ).toBe("http://localhost:3000");
+      expect(
+        resolveConfiguredSiteOrigin(
+          "http://localhost:3000",
+          "http://127.0.0.1:4123",
+          false,
+        ),
+      ).toBe("http://127.0.0.1:4123");
+      expect(
+        resolveConfiguredSiteOrigin(
+          "https://example.invalid",
+          "http://127.0.0.1:4123",
+          false,
+        ),
+      ).toBe("http://127.0.0.1:4123");
+    });
+  });
+
+  describe("isExternalHttpUrl", () => {
+    it("flags cross-origin HTTP(S) URLs and ignores same-origin or non-HTTP(S) URLs", () => {
+      expect(
+        isExternalHttpUrl(
+          "https://cdn.example.com/cards/share?v=1",
+          "http://localhost:3000",
+        ),
+      ).toBe(true);
+      expect(
+        isExternalHttpUrl(
+          "http://127.0.0.1:3000/cards/share",
+          "http://localhost:3000",
+        ),
+      ).toBe(true);
+      expect(
+        isExternalHttpUrl(
+          "http://localhost:3000/cards/share?v=1",
+          "http://localhost:3000",
+        ),
+      ).toBe(false);
+      expect(
+        isExternalHttpUrl(
+          "data:image/png;base64,AA==",
+          "http://localhost:3000",
+        ),
+      ).toBe(false);
+      expect(isExternalHttpUrl("about:blank", "http://localhost:3000")).toBe(
+        false,
       );
     });
   });
@@ -122,7 +220,7 @@ describe("og-image-contract helper", () => {
           },
           {
             configuredOgImage: "/cards/share?v=1",
-            serverBaseUrl: "http://localhost:3000",
+            siteOrigin: "http://localhost:3000",
             siteName: "Acme Industrial",
           },
         ),
@@ -131,21 +229,21 @@ describe("og-image-contract helper", () => {
       expect(() =>
         assertRenderedOgMetadata(
           {
-            ogImage: "https://cdn.example.com/cards/share",
+            ogImage: "https://cdn.example.com/cards/share?v=2",
             ogTitle: "Acme Industrial",
             ogSiteName: "Acme Industrial",
             pageTitle: "Acme Industrial",
           },
           {
-            configuredOgImage: "https://cdn.example.com/cards/share",
-            serverBaseUrl: "http://localhost:3000",
+            configuredOgImage: "https://cdn.example.com/cards/share?v=2",
+            siteOrigin: "http://localhost:3000",
             siteName: "Acme Industrial",
           },
         ),
       ).not.toThrow();
     });
 
-    it("fails when rendered og:image, site name, or page title mismatches active config", () => {
+    it("fails when rendered og:image origin, path, query, protocol, site name, or page title mismatches active config", () => {
       expect(() =>
         assertRenderedOgMetadata(
           {
@@ -156,7 +254,23 @@ describe("og-image-contract helper", () => {
           },
           {
             configuredOgImage: "https://cdn.example.com/cards/share",
-            serverBaseUrl: "http://localhost:3000",
+            siteOrigin: "http://localhost:3000",
+            siteName: "Acme Industrial",
+          },
+        ),
+      ).toThrow(/does not match configured ogImage/u);
+
+      expect(() =>
+        assertRenderedOgMetadata(
+          {
+            ogImage: "http://localhost:3000/cards/share",
+            ogTitle: "Acme Industrial",
+            ogSiteName: "Acme Industrial",
+            pageTitle: "Acme Industrial",
+          },
+          {
+            configuredOgImage: "/cards/share?v=1",
+            siteOrigin: "http://localhost:3000",
             siteName: "Acme Industrial",
           },
         ),
@@ -172,12 +286,27 @@ describe("og-image-contract helper", () => {
           },
           {
             configuredOgImage: "/cards/share?v=1",
-            serverBaseUrl: "http://localhost:3000",
-            metadataBaseUrl: "https://site.example",
+            siteOrigin: "https://site.example",
             siteName: "Acme Industrial",
           },
         ),
       ).toThrow(/does not match configured ogImage/u);
+
+      expect(() =>
+        assertRenderedOgMetadata(
+          {
+            ogImage: "//cdn.example.com/cards/share?v=1",
+            ogTitle: "Acme Industrial",
+            ogSiteName: "Acme Industrial",
+            pageTitle: "Acme Industrial",
+          },
+          {
+            configuredOgImage: "https://cdn.example.com/cards/share?v=1",
+            siteOrigin: "http://localhost:3000",
+            siteName: "Acme Industrial",
+          },
+        ),
+      ).toThrow(/protocol-relative/u);
 
       expect(() =>
         assertRenderedOgMetadata(
@@ -189,7 +318,7 @@ describe("og-image-contract helper", () => {
           },
           {
             configuredOgImage: "/cards/share",
-            serverBaseUrl: "http://localhost:3000",
+            siteOrigin: "http://localhost:3000",
             siteName: "Acme Industrial",
           },
         ),
@@ -205,7 +334,7 @@ describe("og-image-contract helper", () => {
           },
           {
             configuredOgImage: "/cards/share",
-            serverBaseUrl: "http://localhost:3000",
+            siteOrigin: "http://localhost:3000",
             siteName: "Acme Industrial",
             expectedPageTitle: "Home",
           },
