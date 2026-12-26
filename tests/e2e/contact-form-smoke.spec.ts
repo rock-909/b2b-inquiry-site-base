@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import {
   DEFAULT_LOCALE,
@@ -17,27 +18,64 @@ import {
  * 320–1280px 的可见与不抖归 `turnstile-layout.spec.ts`。真实提交链路由 post-deploy smoke 负责。
  */
 
-const formMessages = getLocaleMessages(DEFAULT_LOCALE).inquiry.form;
+function flattenRichChunks(value: unknown): string {
+  if (typeof value === "string" || typeof value === "number") {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map(flattenRichChunks).join("");
+  }
+  return "";
+}
+
+const formTranslator = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  namespace: "inquiry.form",
+  onError: (error) => {
+    throw error;
+  },
+});
+
+function formatPrivacyNotice(): {
+  plainText: string;
+  privacyLinkLabel: string;
+  termsLinkLabel: string;
+} {
+  const linkLabels: { privacy?: string; terms?: string } = {};
+  const plainText = flattenRichChunks(
+    formTranslator.rich("privacyNotice", {
+      privacy: (chunks) => {
+        linkLabels.privacy = flattenRichChunks(chunks);
+        return linkLabels.privacy;
+      },
+      terms: (chunks) => {
+        linkLabels.terms = flattenRichChunks(chunks);
+        return linkLabels.terms;
+      },
+    }),
+  );
+  if (!linkLabels.privacy || !linkLabels.terms) {
+    throw new Error(
+      "contact-form-smoke: inquiry.form.privacyNotice must contain <privacy> and <terms> tags",
+    );
+  }
+  return {
+    plainText,
+    privacyLinkLabel: linkLabels.privacy,
+    termsLinkLabel: linkLabels.terms,
+  };
+}
+
 const contactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
 const privacyPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.privacy);
 const termsPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.terms);
-const privacyLinkMatch = formMessages.privacyNotice.match(
-  /<privacy>([^<]+)<\/privacy>/u,
-);
-const termsLinkMatch = formMessages.privacyNotice.match(
-  /<terms>([^<]+)<\/terms>/u,
-);
-if (!privacyLinkMatch?.[1] || !termsLinkMatch?.[1]) {
-  throw new Error(
-    "contact-form-smoke: inquiry.form.privacyNotice must contain <privacy> and <terms> tags",
-  );
-}
-const privacyLinkLabel = privacyLinkMatch[1];
-const termsLinkLabel = termsLinkMatch[1];
-const plainPrivacyNotice = formMessages.privacyNotice.replace(
-  /<\/?(?:privacy|terms)>/gu,
-  "",
-);
+const {
+  plainText: plainPrivacyNotice,
+  privacyLinkLabel,
+  termsLinkLabel,
+} = formatPrivacyNotice();
+const submitButtonLabel = formTranslator("submit");
 
 // Contact 页面较重，在完整 E2E + 4 workers 下容易在高峰期超时，
 // 这里将本文件内用例串行执行，降低瞬时负载。
@@ -108,7 +146,7 @@ test.describe("Contact Form - Test-Mode Smoke", () => {
 
     await expect(page.getByTestId("inquiry-form")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: formMessages.submit, exact: true }),
+      page.getByRole("button", { name: submitButtonLabel, exact: true }),
     ).toBeVisible();
   });
 });
