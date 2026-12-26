@@ -7,7 +7,8 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, vi, describe, expect, it } from "vitest";
 import { MobileLanguageSwitcher } from "@/components/layout/mobile-language-switcher";
-import { DEFAULT_LOCALE } from "@/test/two-locales";
+import { DEFAULT_LOCALE, LOCALES_CONFIG } from "@/test/two-locales";
+import { createMockTranslations } from "@/test/utils";
 
 vi.hoisted(() => vi.resetModules());
 vi.mock("@/config/paths/locales-config", () => import("@/test/two-locales"));
@@ -27,12 +28,19 @@ describe("MobileLanguageSwitcher", () => {
 
   it("shows the current language and a real switch target for the other locale", async () => {
     const user = userEvent.setup();
+    const t = createMockTranslations();
+    const currentLanguageLabel =
+      LOCALES_CONFIG.displayNames[LOCALES_CONFIG.defaultLocale];
+    const expectedAccessibleName = t("accessibility.language", {
+      language: currentLanguageLabel,
+    });
+    const expectedLanguageLabel = t("navigation.language");
     render(<MobileLanguageSwitcher locale={DEFAULT_LOCALE} />);
 
     const trigger = screen.getByTestId("mobile-language-trigger");
-    expect(trigger).toHaveAccessibleName("Languages: English");
-    expect(trigger).toHaveTextContent("Languages");
-    expect(trigger).toHaveTextContent("English");
+    expect(trigger).toHaveAccessibleName(expectedAccessibleName);
+    expect(trigger).toHaveTextContent(expectedLanguageLabel);
+    expect(trigger).toHaveTextContent(currentLanguageLabel);
 
     await user.click(trigger);
 

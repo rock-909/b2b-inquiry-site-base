@@ -1,5 +1,4 @@
 import { NextIntlClientProvider } from "next-intl";
-import { getTranslations } from "next-intl/server";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageSuggestion } from "@/components/layout/language-suggestion";
@@ -12,10 +11,6 @@ const INVALID_LOCALE = "invalid-locale";
 const { mockNotFound, mockRootLocale } = vi.hoisted(() => ({
   mockNotFound: vi.fn(),
   mockRootLocale: vi.fn(async (): Promise<string> => ""),
-}));
-
-vi.mock("next-intl/server", () => ({
-  getTranslations: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ notFound: mockNotFound }));
@@ -65,9 +60,6 @@ describe("LocaleLayout", () => {
   });
 
   it("hands the client provider only the scoped client messages", async () => {
-    vi.mocked(getTranslations).mockResolvedValue(
-      ((key: string) => key) as never,
-    );
     const page = await LocaleLayout({
       children: <div>Child</div>,
       params: Promise.resolve({ locale: LOCALES_CONFIG.defaultLocale }),
@@ -84,9 +76,6 @@ describe("LocaleLayout", () => {
   });
 
   it("gives the language prompt each locale's copy from that locale's own messages", async () => {
-    vi.mocked(getTranslations).mockResolvedValue(
-      ((key: string) => key) as never,
-    );
     const page = await LocaleLayout({
       children: <div>Child</div>,
       params: Promise.resolve({ locale: LOCALES_CONFIG.defaultLocale }),

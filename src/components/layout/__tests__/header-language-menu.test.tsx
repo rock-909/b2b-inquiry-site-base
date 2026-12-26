@@ -7,7 +7,12 @@ import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, vi, describe, expect, it } from "vitest";
 import { HeaderLanguageMenu } from "@/components/layout/header-language-menu";
-import { DEFAULT_LOCALE, OTHER_LOCALE } from "@/test/two-locales";
+import {
+  DEFAULT_LOCALE,
+  LOCALES_CONFIG,
+  OTHER_LOCALE,
+} from "@/test/two-locales";
+import { createMockTranslations } from "@/test/utils";
 
 vi.hoisted(() => vi.resetModules());
 vi.mock("@/config/paths/locales-config", () => import("@/test/two-locales"));
@@ -20,6 +25,13 @@ vi.mock("@/i18n/routing", () => ({
 }));
 
 describe("HeaderLanguageMenu", () => {
+  const getExpectedLanguageButtonName = () => {
+    const t = createMockTranslations();
+    return t("accessibility.language", {
+      language: LOCALES_CONFIG.displayNames[LOCALES_CONFIG.defaultLocale],
+    });
+  };
+
   beforeEach(() => {
     mockPathname.current = "/contact";
     window.history.replaceState({}, "", "/contact");
@@ -30,7 +42,7 @@ describe("HeaderLanguageMenu", () => {
     render(<HeaderLanguageMenu locale={DEFAULT_LOCALE} />);
 
     const trigger = screen.getByRole("button", {
-      name: "Languages: English",
+      name: getExpectedLanguageButtonName(),
     });
     await user.hover(trigger);
 
@@ -44,7 +56,7 @@ describe("HeaderLanguageMenu", () => {
     render(<HeaderLanguageMenu initialOpen locale={DEFAULT_LOCALE} />);
 
     expect(
-      screen.getByRole("button", { name: "Languages: English" }),
+      screen.getByRole("button", { name: getExpectedLanguageButtonName() }),
     ).toHaveAttribute("aria-expanded", "true");
 
     const currentOption = await screen.findByTestId("language-option-en");
@@ -91,24 +103,25 @@ describe("HeaderLanguageMenu", () => {
   });
 
   it("stays closed after navigating away and returning to the activation route", async () => {
+    const expectedButtonName = getExpectedLanguageButtonName();
     const { rerender } = render(
       <HeaderLanguageMenu initialOpen locale={DEFAULT_LOCALE} />,
     );
 
     expect(
-      screen.getByRole("button", { name: "Languages: English" }),
+      screen.getByRole("button", { name: expectedButtonName }),
     ).toHaveAttribute("aria-expanded", "true");
 
     mockPathname.current = "/privacy";
     rerender(<HeaderLanguageMenu initialOpen locale={DEFAULT_LOCALE} />);
     expect(
-      screen.getByRole("button", { name: "Languages: English" }),
+      screen.getByRole("button", { name: expectedButtonName }),
     ).toHaveAttribute("aria-expanded", "false");
 
     mockPathname.current = "/contact";
     rerender(<HeaderLanguageMenu initialOpen locale={DEFAULT_LOCALE} />);
     expect(
-      screen.getByRole("button", { name: "Languages: English" }),
+      screen.getByRole("button", { name: expectedButtonName }),
     ).toHaveAttribute("aria-expanded", "false");
   });
 });

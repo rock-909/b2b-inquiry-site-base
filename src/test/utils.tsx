@@ -7,7 +7,29 @@
  */
 
 import { vi } from "vitest";
-import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import {
+  createStrictTranslator,
+  getFlatMessages,
+  getRegisteredCreateTranslator,
+  type TranslationValues,
+} from "@/test/i18n-messages";
+
+function assertValidTranslationOverrides(
+  translations?: Record<string, string>,
+): void {
+  if (!translations) return;
+  const messages = getFlatMessages();
+  // 覆写只能覆写真实存在的 key，避免测试自己发明生产中不存在的文案。
+  const unknownKeys = Object.keys(translations).filter(
+    (key) => !messages.has(key),
+  );
+  if (unknownKeys.length > 0) {
+    throw new Error(
+      `createMockTranslations: 这些 key 在真实消息包里不存在，覆写它们证明不了任何事：${unknownKeys.join(", ")}`,
+    );
+  }
+}
 
 /**
  * 创建 mock 翻译函数。默认消息＝真实合成消息包，不是手写清单。
@@ -24,35 +46,38 @@ import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 export const createMockTranslations = (
   translations?: Record<string, string>,
 ) => {
-  const messages = getFlatMessages();
-
-  // 覆写只能覆写真实存在的 key，避免测试自己发明生产中不存在的文案。
-  const unknownKeys = Object.keys(translations ?? {}).filter(
-    (key) => !messages.has(key),
+  assertValidTranslationOverrides(translations);
+  const translator = createStrictTranslator(
+    getRegisteredCreateTranslator(),
+    LOCALES_CONFIG.defaultLocale,
+    undefined,
+    translations,
   );
-  if (unknownKeys.length > 0) {
-    throw new Error(
-      `createMockTranslations: 这些 key 在真实消息包里不存在，覆写它们证明不了任何事：${unknownKeys.join(", ")}`,
-    );
-  }
 
-  for (const [key, value] of Object.entries(translations ?? {})) {
-    messages.set(key, value);
-  }
-
-  return vi.fn((key: string, values?: Record<string, string | number>) =>
-    lookupMessage(messages, key, values),
+  return Object.assign(
+    vi.fn((key: string, values?: TranslationValues) => translator(key, values)),
+    { rich: translator.rich },
   );
 };
 
 export const createMockUseTranslations = (
   translations?: Record<string, string>,
 ) => {
-  const translate = createMockTranslations(translations);
+  assertValidTranslationOverrides(translations);
+  const createTranslator = getRegisteredCreateTranslator();
 
-  return vi.fn((namespace?: string) =>
-    vi.fn((key: string, values?: Record<string, string | number>) =>
-      translate(namespace ? `${namespace}.${key}` : key, values),
-    ),
-  );
+  return vi.fn((namespace?: string) => {
+    const translator = createStrictTranslator(
+      createTranslator,
+      LOCALES_CONFIG.defaultLocale,
+      namespace,
+      translations,
+    );
+    return Object.assign(
+      vi.fn((key: string, values?: TranslationValues) =>
+        translator(key, values),
+      ),
+      { rich: translator.rich },
+    );
+  });
 };

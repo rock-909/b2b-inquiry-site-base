@@ -34,6 +34,8 @@ export interface BrandAssets {
     horizontal: string;
     width: number;
     height: number;
+    // 默认深色模式下反色以适配单色标志；彩色标志设为 false 保留原色。
+    invertInDark?: boolean;
   };
   ogImage: string;
   favicon: string;

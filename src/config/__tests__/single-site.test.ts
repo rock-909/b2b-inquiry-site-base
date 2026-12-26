@@ -137,6 +137,19 @@ describe("single-site", () => {
     });
     expect(() => assertValidSiteConfig(withLogo({}))).not.toThrow();
     expect(() =>
+      assertValidSiteConfig(withLogo({ invertInDark: false })),
+    ).not.toThrow();
+    expect(() =>
+      assertValidSiteConfig(withLogo({ invertInDark: true })),
+    ).not.toThrow();
+    // 非布尔值配置必须被 schema 拒绝，避免拼写或类型错误静默失效。
+    expect(() =>
+      assertValidSiteConfig(withLogo({ invertInDark: "false" })),
+    ).toThrow(/invertInDark/u);
+    expect(() => assertValidSiteConfig(withLogo({ invertInDark: 0 }))).toThrow(
+      /invertInDark/u,
+    );
+    expect(() =>
       assertValidSiteConfig(withLogo({ status: "pending" })),
     ).not.toThrow();
     expect(() =>

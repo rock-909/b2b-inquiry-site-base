@@ -1,4 +1,5 @@
 import {
+  boolean,
   discriminatedUnion,
   email,
   literal,
@@ -57,6 +58,7 @@ const readyLogo = object({
   horizontal: rootRelativePath,
   width: number().int().positive(),
   height: number().int().positive(),
+  invertInDark: boolean().optional(),
 });
 
 const siteIdentitySchema = object({

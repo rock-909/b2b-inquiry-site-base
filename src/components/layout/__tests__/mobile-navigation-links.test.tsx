@@ -20,8 +20,10 @@ import {
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
 import { MobileNavigationLinks } from "@/components/layout/mobile-navigation";
-import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
-import { createMockUseTranslations } from "@/test/utils";
+import {
+  createMockTranslations,
+  createMockUseTranslations,
+} from "@/test/utils";
 
 type MockLinkHref =
   string | { pathname: string; query?: Record<string, string> };
@@ -55,16 +57,16 @@ vi.mock("@/i18n/routing", () => ({
   ),
 }));
 
-const messages = getFlatMessages();
-const HOME_LABEL = lookupMessage(messages, "navigation.home");
-const CTA_LABEL = lookupMessage(messages, "navigation.contactSales");
+const t = createMockTranslations();
+const HOME_LABEL = t("navigation.home");
+const CTA_LABEL = t("navigation.contactSales");
 
 function getExpectedNavigationLinks(items: readonly SiteNavigationItem[]) {
   return items.flatMap((item) => {
     if (item.groups) {
       return item.groups.flatMap((group) =>
         group.links.map((link) => ({
-          label: `${lookupMessage(messages, `navigation.${link.messageKey}`)}${
+          label: `${t(`navigation.${link.messageKey}`)}${
             link.external ? "↗" : ""
           }`,
           href: link.href,
@@ -73,7 +75,7 @@ function getExpectedNavigationLinks(items: readonly SiteNavigationItem[]) {
     }
     return [
       {
-        label: lookupMessage(messages, `navigation.${item.messageKey}`),
+        label: t(`navigation.${item.messageKey}`),
         href: item.href,
       },
     ];
@@ -154,12 +156,9 @@ describe("MobileNavigationLinks", () => {
   });
 
   it("renders grouped submenu disclosures, internal and external sub-links, and active state", () => {
-    const homeLabel = lookupMessage(messages, "navigation.home");
-    const languageLabel = lookupMessage(messages, "navigation.language");
-    const siteDescriptionLabel = lookupMessage(
-      messages,
-      "navigation.siteDescription",
-    );
+    const homeLabel = t("navigation.home");
+    const languageLabel = t("navigation.language");
+    const siteDescriptionLabel = t("navigation.siteDescription");
     const groupedFixture: readonly SiteNavigationItem[] = [
       { key: "home", href: "/", messageKey: "home" },
       {
