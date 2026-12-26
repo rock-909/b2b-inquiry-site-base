@@ -44,13 +44,13 @@ vi.mock("@/components/forms/inquiry-form", () => ({
 }));
 
 describe("ContactPage static content", () => {
-  const templateContact = { ...SINGLE_SITE_CONFIG.contact };
-  const templateCompany = SINGLE_SITE_CONFIG.company;
+  const templateContact = structuredClone(SINGLE_SITE_CONFIG.contact);
+  const templateCompany = structuredClone(SINGLE_SITE_CONFIG.company);
 
   afterEach(() => {
-    SINGLE_SITE_CONFIG.contact = { ...templateContact };
+    SINGLE_SITE_CONFIG.contact = structuredClone(templateContact);
     if (templateCompany) {
-      SINGLE_SITE_CONFIG.company = templateCompany;
+      SINGLE_SITE_CONFIG.company = structuredClone(templateCompany);
     } else {
       delete SINGLE_SITE_CONFIG.company;
     }
@@ -60,6 +60,8 @@ describe("ContactPage static content", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    SINGLE_SITE_CONFIG.contact = { email: "" };
+    delete SINGLE_SITE_CONFIG.company;
   });
 
   it("renders hero and body from static content while keeping the form", async () => {
@@ -76,24 +78,34 @@ describe("ContactPage static content", () => {
     expect(screen.getByTestId("inquiry-form")).toBeInTheDocument();
   });
 
-  it("keeps the no-JS inquiry fallback inside the form column", async () => {
-    const page = await ContactPage({
-      params: Promise.resolve({ locale: "en" }),
-    });
+  it.each([
+    { email: "", expectedHref: null },
+    { email: "sales@acme.example", expectedHref: "mailto:sales@acme.example" },
+  ])(
+    "keeps the no-JS inquiry fallback inside the form column when public email is '$email'",
+    async ({ email, expectedHref }) => {
+      SINGLE_SITE_CONFIG.contact = { email };
+      const page = await ContactPage({
+        params: Promise.resolve({ locale: "en" }),
+      });
 
-    await renderAsyncPage(page as React.JSX.Element);
+      await renderAsyncPage(page as React.JSX.Element);
 
-    const formColumn = screen.getByTestId("contact-form-column");
-    const staticFallback = within(formColumn).getByTestId(
-      "inquiry-form-static-fallback",
-    );
+      const formColumn = screen.getByTestId("contact-form-column");
+      const staticFallback = within(formColumn).getByTestId(
+        "inquiry-form-static-fallback",
+      );
 
-    expect(staticFallback).toBeInTheDocument();
-    expect(staticFallback.tagName).not.toBe("FORM");
-    expect(staticFallback.querySelector("form")).toBeNull();
-    expect(within(staticFallback).queryByRole("link")).toBeNull();
-    expect(screen.getByTestId("inquiry-form")).toBeInTheDocument();
-  });
+      expect(staticFallback).toBeInTheDocument();
+      expect(staticFallback.tagName).not.toBe("FORM");
+      expect(staticFallback.querySelector("form")).toBeNull();
+      expect(
+        within(staticFallback).queryByRole("link")?.getAttribute("href") ??
+          null,
+      ).toBe(expectedHref);
+      expect(screen.getByTestId("inquiry-form")).toBeInTheDocument();
+    },
+  );
 
   // 留空即不展示：联系方式全空时整块不渲染；派生站填上邮箱后显示 mailto 链接。
   it.each([
@@ -106,7 +118,7 @@ describe("ContactPage static content", () => {
   ])(
     "renders contact methods when the public email is '$email'",
     async ({ email, expectedHref, showsSection }) => {
-      SINGLE_SITE_CONFIG.contact.email = email;
+      SINGLE_SITE_CONFIG.contact = { email };
       const { ContactMethodsCard } = await import("../contact-page-sections");
 
       await renderAsyncPage(<ContactMethodsCard locale="en" />);

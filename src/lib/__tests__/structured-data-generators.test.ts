@@ -1,5 +1,5 @@
 import { generateJSONLD } from "@/lib/structured-data";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SINGLE_SITE_CONFIG as SITE_CONFIG } from "@/config/single-site";
 import {
   buildWebPageSchema,
@@ -46,6 +46,14 @@ describe("structured-data generators", () => {
   });
 
   const originalConfig = structuredClone(SITE_CONFIG);
+
+  beforeEach(() => {
+    delete SITE_CONFIG.company;
+    SITE_CONFIG.contact = { email: "" };
+    SITE_CONFIG.social = { linkedin: "", twitter: "" };
+    delete SITE_CONFIG.brandAssets.logo;
+  });
+
   afterEach(() => {
     delete SITE_CONFIG.company;
     Object.assign(SITE_CONFIG, structuredClone(originalConfig));

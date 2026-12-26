@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
-import { SINGLE_SITE_NAVIGATION } from "@/config/single-site-navigation";
+import {
+  SINGLE_SITE_NAVIGATION,
+  type SiteNavigationItem,
+} from "@/config/single-site-navigation";
+import type { NavigationLabelKey } from "@/config/site-types";
 import { isActivePath } from "../navigation";
 
 // Use vi.hoisted to ensure proper mock setup
@@ -17,19 +21,98 @@ vi.mock("@/config/paths/locales-config", () => ({
   LOCALES_CONFIG: mockLocalesConfig,
 }));
 
+function assertNavigationContract(items: readonly SiteNavigationItem[]) {
+  expect(items[0]).toEqual({
+    key: "home",
+    href: "/",
+    messageKey: "home",
+  });
+
+  const flatItems = items.filter(
+    (item): item is Extract<SiteNavigationItem, { href: string }> =>
+      !item.groups,
+  );
+  const groupedItems = items.filter(
+    (
+      item,
+    ): item is Extract<SiteNavigationItem, { groups: readonly unknown[] }> =>
+      Array.isArray(item.groups),
+  );
+
+  expect(flatItems.map((item) => item.href)).not.toContain("/contact");
+  for (const item of groupedItems) {
+    expect(item.key.trim()).not.toBe("");
+    expect(item.groups.length).toBeGreaterThan(0);
+    for (const group of item.groups) {
+      expect(group.key.trim()).not.toBe("");
+      expect(group.links.length).toBeGreaterThan(0);
+      for (const link of group.links) {
+        expect(link.key.trim()).not.toBe("");
+        expect(link.href.trim()).not.toBe("");
+        expect(link.messageKey.trim()).not.toBe("");
+      }
+    }
+  }
+
+  return { flatItems, groupedItems };
+}
+
 describe("navigation", () => {
   describe("main navigation", () => {
-    it("lists pages with a navigationKey in registry order, home first, leaving contact to the header CTA", () => {
-      expect(SINGLE_SITE_NAVIGATION.map((item) => item.href)).toEqual(
+    it("lists flat registry pages in order, home first, leaving contact to the header CTA, and validates any grouped submenus", () => {
+      const { flatItems } = assertNavigationContract(SINGLE_SITE_NAVIGATION);
+
+      expect(flatItems.map((item) => item.href)).toEqual(
         PUBLIC_STATIC_PAGE_DEFINITIONS.filter(
           (page) => page.navigationKey !== null && page.path !== "/contact",
         ).map((page) => page.path),
       );
-      expect(SINGLE_SITE_NAVIGATION[0]).toEqual({
-        key: "home",
-        href: "/",
-        messageKey: "home",
-      });
+    });
+
+    it("supports mixed flat and grouped navigation items with valid sub-links", () => {
+      const mixedNavigation: readonly SiteNavigationItem[] = [
+        { key: "home", href: "/", messageKey: "home" },
+        {
+          key: "solutions",
+          messageKey: "solutions" as NavigationLabelKey,
+          groups: [
+            {
+              key: "industries",
+              messageKey: "industries" as NavigationLabelKey,
+              links: [
+                {
+                  key: "mining",
+                  href: "/solutions/mining",
+                  messageKey: "mining" as NavigationLabelKey,
+                },
+                {
+                  key: "catalog",
+                  href: "https://acme.example/catalog",
+                  messageKey: "catalog" as NavigationLabelKey,
+                  external: true,
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const { flatItems, groupedItems } =
+        assertNavigationContract(mixedNavigation);
+
+      expect(flatItems).toHaveLength(1);
+      expect(groupedItems).toHaveLength(1);
+      expect(
+        groupedItems[0]?.groups.flatMap((group) =>
+          group.links.map((link) => link.href),
+        ),
+      ).toEqual(["/solutions/mining", "https://acme.example/catalog"]);
+      expect(
+        isActivePath("/solutions/mining/valves", "/solutions/mining"),
+      ).toBe(true);
+      expect(isActivePath("/solutions/energy", "/solutions/mining")).toBe(
+        false,
+      );
     });
   });
 

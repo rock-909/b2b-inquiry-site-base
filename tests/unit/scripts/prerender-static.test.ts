@@ -185,20 +185,18 @@ describe("prerender static behavior gate", () => {
   // 脚本在 CLI 里不带 NODE_ENV 运行，但构建产物按 production 解析站点地址；
   // 期望值必须跟构建一致，而不是脚本自己再推导一遍。
   it.each([
-    ["no site URL configured", {}, "https://example.invalid"],
+    ["no site URL configured", {}],
+    [
+      "a localhost base URL ignored in production",
+      { NEXT_PUBLIC_BASE_URL: "http://localhost:3000" },
+    ],
     [
       "a localhost site URL the build embeds as-is",
       { NEXT_PUBLIC_SITE_URL: "http://localhost:3000" },
-      "http://localhost:3000",
     ],
   ])(
     "expects the og:image base URL the production build emits with %s",
-    (_label, siteEnv, emittedBaseUrl) => {
-      const rootDir = createBuildFixture();
-      writeMetadataArtifacts({
-        rootDir,
-        homeOgImage: `${emittedBaseUrl}/opengraph-image.png`,
-      });
+    (_label, siteEnv) => {
       const inheritedEnv = Object.fromEntries(
         Object.entries(process.env).filter(
           ([key]) =>
@@ -209,6 +207,29 @@ describe("prerender static behavior gate", () => {
             ].includes(key),
         ),
       ) as NodeJS.ProcessEnv;
+      // 用独立 production 子进程读取构建期站点配置，模拟 next build 产出的 og:image。
+      const buildEmittedOgImage = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `
+      require("tsx/cjs");
+      const { SINGLE_SITE_CONFIG } = require("./src/config/single-site");
+      console.log(new URL(SINGLE_SITE_CONFIG.brandAssets.ogImage, SINGLE_SITE_CONFIG.baseUrl).toString());
+    `,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...inheritedEnv, ...siteEnv, NODE_ENV: "production" },
+          timeout: 10_000,
+        },
+      ).trim();
+
+      const rootDir = createBuildFixture();
+      writeMetadataArtifacts({
+        rootDir,
+        homeOgImage: buildEmittedOgImage,
+      });
       const output = execFileSync(
         process.execPath,
         [
@@ -227,6 +248,34 @@ describe("prerender static behavior gate", () => {
       );
 
       expect(JSON.parse(output)).toEqual([]);
+
+      // 反向验证：页面若输出了不匹配的域名，CLI 门禁必须报错。
+      const mismatchedRootDir = createBuildFixture();
+      writeMetadataArtifacts({
+        rootDir: mismatchedRootDir,
+        homeOgImage: "https://wrong.example/opengraph-image.png",
+      });
+      const mismatchedOutput = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `
+      const { collectPrerenderStaticFindings } = require("./scripts/quality/checks/prerender-static");
+      console.log(JSON.stringify(collectPrerenderStaticFindings({ rootDir: process.argv[1] })));
+    `,
+          mismatchedRootDir,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...inheritedEnv, ...siteEnv },
+          timeout: 10_000,
+        },
+      );
+
+      expect(JSON.parse(mismatchedOutput)).toContainEqual({
+        file: "server/app/en.html",
+        error: `localized home metadata is missing configured Open Graph image "${buildEmittedOgImage}"`,
+      });
     },
   );
 

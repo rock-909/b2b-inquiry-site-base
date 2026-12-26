@@ -1,19 +1,28 @@
 import { render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import { Footer } from "../footer";
 
 describe("Footer", () => {
   const template = structuredClone(SINGLE_SITE_CONFIG);
+
+  beforeEach(() => {
+    delete SINGLE_SITE_CONFIG.company;
+    SINGLE_SITE_CONFIG.contact = { email: "" };
+    SINGLE_SITE_CONFIG.social = { linkedin: "", twitter: "" };
+  });
+
   afterEach(() => {
+    delete SINGLE_SITE_CONFIG.company;
     Object.assign(SINGLE_SITE_CONFIG, structuredClone(template));
   });
 
   it("shows only the site name and copyright when no company facts are configured", () => {
+    SINGLE_SITE_CONFIG.name = "Neutral Fixture Site";
     const { container } = render(<Footer />);
     expect(
-      screen.getByText(`© ${new Date().getFullYear()} ${template.name}`),
+      screen.getByText(`© ${new Date().getFullYear()} Neutral Fixture Site`),
     ).toBeInTheDocument();
     expect(container.querySelector("address")).toBeNull();
     expect(

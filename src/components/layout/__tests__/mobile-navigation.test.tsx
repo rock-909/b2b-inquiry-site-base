@@ -20,7 +20,12 @@ import { usePathname } from "next/navigation";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useTranslations } from "next-intl";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  SINGLE_SITE_NAVIGATION,
+  type SiteNavigationItem,
+} from "@/config/single-site-navigation";
+import type { NavigationLabelKey } from "@/config/site-types";
 import { MobileNavigationInteractive as MobileNavigation } from "@/components/layout/mobile-navigation-interactive";
 import { createMockUseTranslations } from "@/test/utils";
 
@@ -95,6 +100,7 @@ vi.mock("lucide-react", () => ({
   XIcon: () => <span data-testid="x-icon">✕</span>,
   Globe: () => <span data-testid="globe-icon">🌐</span>,
   Check: () => <span data-testid="check-icon">✓</span>,
+  ChevronDown: () => <span data-testid="chevron-down-icon">▾</span>,
 }));
 
 const MOBILE_NAV_LABELS = {
@@ -103,6 +109,7 @@ const MOBILE_NAV_LABELS = {
 } as const;
 
 describe("MobileNavigationInteractive", () => {
+  const originalNavigation = [...SINGLE_SITE_NAVIGATION];
   let user: ReturnType<typeof userEvent.setup>;
 
   beforeEach(() => {
@@ -113,6 +120,15 @@ describe("MobileNavigationInteractive", () => {
       createMockUseTranslations(),
     );
     (usePathname as ReturnType<typeof vi.fn>).mockReturnValue("/");
+  });
+
+  afterEach(() => {
+    const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+    mutableNavigation.splice(
+      0,
+      mutableNavigation.length,
+      ...originalNavigation,
+    );
   });
 
   describe("Rendering (closed)", () => {
@@ -197,6 +213,77 @@ describe("MobileNavigationInteractive", () => {
       await user.click(trigger);
       await user.click(screen.getByRole("link", { name: "Home" }));
 
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("renders grouped submenu toggles with ChevronDown and closes the drawer when a sub-link is clicked", async () => {
+      const groupedFixture: readonly SiteNavigationItem[] = [
+        { key: "home", href: "/", messageKey: "home" },
+        {
+          key: "solutions",
+          messageKey: "solutions" as NavigationLabelKey,
+          groups: [
+            {
+              key: "industries",
+              messageKey: "industries" as NavigationLabelKey,
+              links: [
+                {
+                  key: "mining",
+                  href: "/terms",
+                  messageKey: "mining" as NavigationLabelKey,
+                },
+                {
+                  key: "catalog",
+                  href: "https://acme.example/catalog",
+                  messageKey: "catalog" as NavigationLabelKey,
+                  external: true,
+                },
+              ],
+            },
+          ],
+        },
+      ];
+      const fixtureLabels: Record<string, string> = {
+        "navigation.solutions": "Solutions",
+        "navigation.industries": "Industries",
+        "navigation.mining": "Mining",
+        "navigation.catalog": "Catalog",
+      };
+      const baseUseTranslations = createMockUseTranslations();
+      (useTranslations as ReturnType<typeof vi.fn>).mockImplementation(
+        (namespace?: string) => {
+          const baseT = baseUseTranslations(namespace);
+          return (key: string, values?: Record<string, string | number>) => {
+            const fullKey = namespace ? `${namespace}.${key}` : key;
+            if (fullKey in fixtureLabels) {
+              return fixtureLabels[fullKey];
+            }
+            return baseT(key, values);
+          };
+        },
+      );
+
+      const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+      mutableNavigation.splice(0, mutableNavigation.length, ...groupedFixture);
+      mockPathname.current = "/terms";
+
+      render(<MobileNavigation siteName="Test Site" {...MOBILE_NAV_LABELS} />);
+
+      const trigger = screen.getByRole("button", { name: /menu/i });
+      await user.click(trigger);
+
+      expect(screen.getByTestId("chevron-down-icon")).toBeInTheDocument();
+      const subLink = screen.getByRole("link", {
+        name: "Mining",
+        current: "page",
+      });
+      expect(subLink).toHaveAttribute("aria-current", "page");
+      expect(screen.getByRole("link", { name: "Catalog" })).toHaveAttribute(
+        "target",
+        "_blank",
+      );
+
+      await user.click(subLink);
       expect(trigger).toHaveAttribute("aria-expanded", "false");
     });
   });
