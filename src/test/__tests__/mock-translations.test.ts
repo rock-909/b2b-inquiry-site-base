@@ -101,15 +101,19 @@ describe("createMockTranslations 的取值语义", () => {
     expect(() => enTranslator("items", {})).toThrow(/FORMATTING_ERROR/u);
 
     // createMockTranslations 绑定站点默认 locale；使用与 CLDR plural category 无关的
-    // 精确匹配（=0/=1/other），确保日语等无 one 类别的默认语言站也能稳定通过。
+    // 精确匹配（=0/=1/other），并按默认 locale 格式化预期数字，确保日语（无 one 类别）
+    // 及孟加拉语 bn（本地化数字 ৩）等默认语言站都能稳定通过。
     const t = createMockTranslations({
       "navigation.home":
         "{count, plural, =0 {No items} =1 {One item} other {# items}}",
     });
+    const expectedThree = new Intl.NumberFormat(
+      LOCALES_CONFIG.defaultLocale,
+    ).format(3);
 
     expect(t("navigation.home", { count: 0 })).toBe("No items");
     expect(t("navigation.home", { count: 1 })).toBe("One item");
-    expect(t("navigation.home", { count: 3 })).toBe("3 items");
+    expect(t("navigation.home", { count: 3 })).toBe(`${expectedThree} items`);
     expect(() => t("navigation.home")).toThrow(/FORMATTING_ERROR/u);
   });
 
