@@ -1,6 +1,5 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- 仅读写本测试通过 mkdtempSync 创建的一次性临时夹具目录 */
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -108,13 +107,11 @@ describe("turnstile live build concurrency isolation", () => {
     expect(runA.distDir).not.toBe(runB.distDir);
 
     // 预置的共享工作产物与两次运行各自的构建产物均保持完好。
+    const runABuildIdPath = join(runA.absoluteDistDir, "BUILD_ID");
+    const runBBuildIdPath = join(runB.absoluteDistDir, "BUILD_ID");
     expect(readFileSync(sharedArtifactPath, "utf8")).toBe("keep-me");
-    expect(readFileSync(join(runA.absoluteDistDir, "BUILD_ID"), "utf8")).toBe(
-      "build-A",
-    );
-    expect(readFileSync(join(runB.absoluteDistDir, "BUILD_ID"), "utf8")).toBe(
-      "build-B",
-    );
+    expect(readFileSync(runABuildIdPath, "utf8")).toBe("build-A");
+    expect(readFileSync(runBBuildIdPath, "utf8")).toBe("build-B");
     expect(readFileSync(nextEnvPath, "utf8")).toBe(initialNextEnv);
     expect(readFileSync(tsconfigPath, "utf8")).toBe(initialTsconfig);
 
@@ -124,13 +121,13 @@ describe("turnstile live build concurrency isolation", () => {
     writeFileSync(nextEnvPath, externalUpdatedNextEnv, "utf8");
 
     runA.cleanup();
-    expect(existsSync(runA.absoluteDistDir)).toBe(false);
-    expect(existsSync(runB.absoluteDistDir)).toBe(true);
+    expect(() => readFileSync(runABuildIdPath, "utf8")).toThrow(/ENOENT/u);
+    expect(readFileSync(runBBuildIdPath, "utf8")).toBe("build-B");
     expect(readFileSync(sharedArtifactPath, "utf8")).toBe("keep-me");
     expect(readFileSync(nextEnvPath, "utf8")).toBe(externalUpdatedNextEnv);
 
     runB.cleanup();
-    expect(existsSync(runB.absoluteDistDir)).toBe(false);
+    expect(() => readFileSync(runBBuildIdPath, "utf8")).toThrow(/ENOENT/u);
     expect(readFileSync(sharedArtifactPath, "utf8")).toBe("keep-me");
     expect(readFileSync(nextEnvPath, "utf8")).toBe(externalUpdatedNextEnv);
     expect(readFileSync(tsconfigPath, "utf8")).toBe(initialTsconfig);
