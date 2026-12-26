@@ -29,7 +29,7 @@ export function Logo() {
         height={logo.height}
         className={cn(
           "h-auto max-h-8 w-auto max-w-full object-contain",
-          shouldInvertInDark && "dark:invert",
+          shouldInvertInDark && "dark:invert print:invert-0",
         )}
         decoding="async"
         loading="eager"

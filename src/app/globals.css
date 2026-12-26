@@ -163,6 +163,12 @@
   html[data-consent-pending] footer:not(:has(~ [data-cookie-banner])) {
     display: none;
   }
+
+  @media print {
+    html[data-consent-pending] [data-cookie-banner][hidden] {
+      display: none !important;
+    }
+  }
 }
 
 /* Tailwind v4 injects ::selection theme tokens in @layer base.
@@ -348,4 +354,68 @@ html[data-cookie-banner-flow] [data-cookie-banner] {
   margin-top: 0;
   max-height: none;
   overflow-y: visible;
+}
+
+/* ==================== PRINT STYLES ==================== */
+
+@media print {
+  :root,
+  .dark {
+    color-scheme: light !important;
+    --background: #ffffff;
+    --card: #ffffff;
+    --popover: #ffffff;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: var(--foreground) !important;
+    min-height: auto;
+    overflow: visible !important;
+  }
+
+  body > header {
+    position: static !important;
+    top: auto;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .skip-link,
+  [data-cookie-banner],
+  [id^="language-suggestion-"],
+  [data-testid="footer-theme-toggle"],
+  [data-slot="sheet-overlay"],
+  [data-slot="sheet-viewport"],
+  [data-slot="sheet-content"],
+  .header-nav-center,
+  .header-nav-right {
+    display: none !important;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  footer,
+  table,
+  .surface-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  [data-scrollable-table="true"] {
+    overflow: visible !important;
+  }
 }

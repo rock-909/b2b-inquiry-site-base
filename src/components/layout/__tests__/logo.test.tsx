@@ -111,7 +111,7 @@ describe("Logo", () => {
     expect(image).toHaveAttribute("src", "/brand/helios-mono.svg");
     expect(image).toHaveAttribute("width", "180");
     expect(image).toHaveAttribute("height", "44");
-    expect(image).toHaveClass("dark:invert");
+    expect(image).toHaveClass("dark:invert", "print:invert-0");
   });
 
   // 彩色标志显式关闭深色反色时，不附加 dark:invert，避免原色被翻转。
@@ -138,5 +138,6 @@ describe("Logo", () => {
     expect(image).toHaveAttribute("width", "180");
     expect(image).toHaveAttribute("height", "44");
     expect(image).not.toHaveClass("dark:invert");
+    expect(image).not.toHaveClass("print:invert-0");
   });
 });

@@ -9,6 +9,13 @@ const DEFAULT_TEMPLATE_OG_IMAGE_HASHES = new Set([
   "811d2adaea4aa93735d02ff1d88feaf674e721838f98a42032f923bf64a06e0b",
 ]);
 
+// App Router 文件约定图标 src/app/icon.svg 的模板默认字节 SHA-256 指纹。
+// App Router 会直接对外提供 /icon.svg，不受 brandAssets.favicon 配置影响。
+const APP_ICON_PATH = "src/app/icon.svg";
+const DEFAULT_TEMPLATE_APP_ICON_HASHES = new Set([
+  "541ed93a70b7e598468c52d380eb4cc235a36cfc9d2ed4c6b3e579fd915772e3",
+]);
+
 function isRecord(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -100,6 +107,23 @@ function validateConfiguredShareImage(target, context, assetPath, label) {
   if (DEFAULT_TEMPLATE_OG_IMAGE_HASHES.has(digest)) {
     target.push(
       `${label} (public/${relative.replace(/\\/gu, "/")}) is not public-launch ready (replace the default template share image before client launch).`,
+    );
+  }
+}
+
+// 仅在 src/app/icon.svg 作为文件存在且内容匹配模板默认字节时拦截；缺失或已替换为自定义图标时放行。
+function validateAppIcon(target, rootDir) {
+  const filePath = path.resolve(rootDir, APP_ICON_PATH);
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    return;
+  }
+  const digest = crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(filePath))
+    .digest("hex");
+  if (DEFAULT_TEMPLATE_APP_ICON_HASHES.has(digest)) {
+    target.push(
+      `${APP_ICON_PATH} is not public-launch ready (replace the default template app icon before client launch).`,
     );
   }
 }
@@ -467,6 +491,7 @@ function validatePublicLaunchAssets(
     siteConfig?.brandAssets?.ogImage,
     "brandAssets.ogImage",
   );
+  validateAppIcon(target, rootDir);
 
   const pages = publishedPages ?? loadPublishedPageDefinitions(rootDir);
   const staticPages =
