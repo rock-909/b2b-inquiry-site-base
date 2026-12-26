@@ -6,6 +6,9 @@ import {
   JsonLdGraphScript,
   JsonLdScript,
 } from "@/components/seo/json-ld-script";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+
+const { defaultLocale } = LOCALES_CONFIG;
 
 function graphTypes(graphData: unknown) {
   if (
@@ -57,7 +60,7 @@ describe("createJsonLdGraphData", () => {
   it("renders one @context with identity nodes ahead of the page nodes", async () => {
     const { container } = render(
       await JsonLdGraphScript({
-        locale: "en",
+        locale: defaultLocale,
         data: [{ "@type": "FAQPage", mainEntity: [] }],
       }),
     );
@@ -86,7 +89,7 @@ describe("createJsonLdGraphData", () => {
     vi.mocked(getTranslations).mockRejectedValueOnce(new Error("boom"));
 
     await expect(
-      JsonLdGraphScript({ locale: "en", data: [] }),
+      JsonLdGraphScript({ locale: defaultLocale, data: [] }),
     ).resolves.toBeNull();
   });
 });

@@ -39,6 +39,10 @@ const { defaultLocale, locales } = LOCALES_CONFIG;
 const localeUrl = (locale: string, path: string) =>
   `https://example.com${locale === defaultLocale ? "" : `/${locale}`}${path}`;
 const otherLocale = locales.find((locale) => locale !== defaultLocale);
+const expectedOpenGraphLocale = (locale: string) => {
+  const { language, region } = new Intl.Locale(locale).maximize();
+  return region ? `${language}_${region}` : language;
+};
 
 describe("SEO Metadata", () => {
   beforeEach(() => {
@@ -88,7 +92,7 @@ describe("SEO Metadata", () => {
   describe("generateMetadataForPath", () => {
     it("uses SITE_CONFIG fallbacks when page config is absent", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "home",
         path: "/",
       });
@@ -96,7 +100,9 @@ describe("SEO Metadata", () => {
       expect(metadata.title).toBe("Default Title");
       expect(metadata.description).toBe("Default Description");
       expect(metadata.openGraph?.siteName).toBe("Test Site");
-      expect(metadata.openGraph?.locale).toBe("en_US");
+      expect(metadata.openGraph?.locale).toBe(
+        expectedOpenGraphLocale(defaultLocale),
+      );
       expect(metadata.verification).toEqual({
         google: "google-verification-code",
         other: { "msvalidate.01": "bing-verification-code" },
@@ -106,7 +112,7 @@ describe("SEO Metadata", () => {
     it("emits no Bing verification tag when BING_SITE_VERIFICATION is unset", () => {
       delete process.env.BING_SITE_VERIFICATION;
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "home",
         path: "/",
       });
@@ -118,7 +124,7 @@ describe("SEO Metadata", () => {
 
     it("renders canonical, hreflang and openGraph.url from the actual route path", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: {
@@ -164,7 +170,7 @@ describe("SEO Metadata", () => {
       process.env.APP_ENV = "preview";
 
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "contact",
         path: "/contact",
       });
@@ -183,7 +189,7 @@ describe("SEO Metadata", () => {
       process.env.APP_ENV = "production";
 
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "contact",
         path: "/contact",
       });
@@ -221,7 +227,7 @@ describe("SEO Metadata", () => {
     it("noindexes a core page type on a non-canonical path", () => {
       process.env.APP_ENV = "production";
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "contact",
         path: "/products",
       });
@@ -234,7 +240,7 @@ describe("SEO Metadata", () => {
 
     it("renders default OG and Twitter images from page defaults", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: {
@@ -291,7 +297,7 @@ describe("SEO Metadata", () => {
 
     it("falls back to the site default description when seo.description is empty", () => {
       const metadata = generateMetadataForPath({
-        locale: "en",
+        locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: createStaticPageMetadataConfig({

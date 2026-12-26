@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import en from "../../../../messages/base/en/messages.json";
 import { generateLocaleMetadata } from "@/app/[locale]/layout-metadata";
 import { LOCALES_CONFIG } from "@/config/paths";
-import { getFlatMessages } from "@/test/i18n-messages";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
+
+const { defaultLocale } = LOCALES_CONFIG;
 
 const { mockSiteConfig } = vi.hoisted(() => ({
   mockSiteConfig: {
@@ -35,14 +36,19 @@ describe("Locale layout metadata", () => {
 
   it("returns base metadata without alternates", async () => {
     process.env.APP_ENV = "production";
-    const params = Promise.resolve({ locale: "en" });
+    const params = Promise.resolve({ locale: defaultLocale });
     const metadata = await generateLocaleMetadata({ params });
 
     expect(metadata.title).toEqual({
       default: "Test Site",
       template: "%s | Test Site",
     });
-    expect(metadata.description).toBe(en.home.metadata.description);
+    expect(metadata.description).toBe(
+      lookupMessage(
+        getFlatMessages(defaultLocale),
+        "home.metadata.description",
+      ),
+    );
     expect(metadata.alternates).toBeUndefined();
     expect(metadata.openGraph).toBeUndefined();
 
@@ -97,7 +103,7 @@ describe("Locale layout metadata", () => {
 
   it("noindexes non-production layout metadata", async () => {
     process.env.APP_ENV = "preview";
-    const params = Promise.resolve({ locale: "en" });
+    const params = Promise.resolve({ locale: defaultLocale });
     const metadata = await generateLocaleMetadata({ params });
 
     expect(metadata.robots).toMatchObject({

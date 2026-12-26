@@ -6,7 +6,15 @@ import {
   LegalPageShell,
 } from "@/components/content/legal-page-shell";
 import { JsonLdGraphScript } from "@/components/seo/json-ld-script";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import type { FaqItem } from "@/types/content.types";
+
+const { defaultLocale } = LOCALES_CONFIG;
+const defaultFaqHeading = lookupMessage(
+  getFlatMessages(defaultLocale),
+  "legal.faq",
+);
 
 vi.mock("@/config/single-site", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/config/single-site")>();
@@ -32,7 +40,7 @@ describe("LegalPageShell structured data", () => {
           description: "Privacy description",
         },
       },
-      locale: "en",
+      locale: defaultLocale,
       pageUrl,
     });
 
@@ -58,7 +66,7 @@ async function renderShell(faq: FaqItem[] | undefined) {
     },
     blocks: [],
     headings: [],
-    locale: "en",
+    locale: defaultLocale,
     pagePath: "/contact",
   })) as ReactElement<{ children: ReactElement[] }>;
   const [jsonLd, body] = Children.toArray(shell.props.children).filter(
@@ -87,7 +95,7 @@ describe("LegalPageShell FAQ", () => {
     ]);
 
     expect(
-      screen.getByRole("heading", { level: 2, name: "Frequently asked questions" }),
+      screen.getByRole("heading", { level: 2, name: defaultFaqHeading }),
     ).toBeInTheDocument();
     expect(
       screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent),
@@ -116,7 +124,7 @@ describe("LegalPageShell FAQ", () => {
     async ({ faq }) => {
     const graph = await renderShell(faq);
 
-    expect(screen.queryByText("Frequently asked questions")).not.toBeInTheDocument();
+    expect(screen.queryByText(defaultFaqHeading)).not.toBeInTheDocument();
     expect(graph.some((node) => node["@type"] === "FAQPage")).toBe(false);
     },
   );
