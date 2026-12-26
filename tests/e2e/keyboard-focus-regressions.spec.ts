@@ -24,6 +24,22 @@ const SKIP_LINK_PATHS = [
 ] as const;
 
 const MAX_BANNER_TAB_STEPS = 12;
+const MAX_CONTACT_TAB_STEPS = 80;
+const SCROLL_SETTLE_TOLERANCE_PX = 4;
+
+async function tabUntilFocused(
+  page: Page,
+  target: Locator,
+  maxSteps: number,
+): Promise<boolean> {
+  for (let step = 0; step < maxSteps; step += 1) {
+    await page.keyboard.press("Tab");
+    if (await isActiveElementEqual(target)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function waitForClientReady(
   page: Page,
@@ -164,6 +180,60 @@ test.describe("cookie banner keyboard focus regressions", () => {
           });
         await expect(banner).toBeHidden();
         await expect(fullNameInput).toBeFocused();
+      });
+
+      test(`preserves viewport scroll position without upward overshoot on first keyboard Save (${locale}, ${viewport.name})`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({
+          width: viewport.width,
+          height: viewport.height,
+        });
+        await page.goto(localizePath(locale, PATHS_CONFIG.contact));
+        await waitForClientReady(page, locale);
+
+        const { cookie } = getLocaleMessages(locale);
+        const banner = page.getByRole("region", { name: cookie.title });
+        await expect(banner).toBeVisible();
+        await expect(page.locator('input[name="fullName"]')).toBeEditable({
+          timeout: 15_000,
+        });
+
+        // 从页面顶部自然按 Tab 进入底部同意横幅并展开「自定义」，再前向 Tab 到「保存选择」。
+        const customizeButton = banner.getByRole("button", {
+          name: cookie.customize,
+        });
+        const saveButton = banner.getByRole("button", {
+          name: cookie.saveChoices,
+        });
+        expect(
+          await tabUntilFocused(page, customizeButton, MAX_CONTACT_TAB_STEPS),
+        ).toBe(true);
+        await page.keyboard.press("Enter");
+        await expect(customizeButton).toHaveAttribute("aria-expanded", "true");
+        expect(
+          await tabUntilFocused(page, saveButton, MAX_BANNER_TAB_STEPS),
+        ).toBe(true);
+
+        const previousY = await page.evaluate(() => window.scrollY);
+        expect(previousY).toBeGreaterThan(0);
+
+        // 首次保存关闭后焦点落到 main#main-content，且滚动位置停在自然夹紧位置附近，不向上回拉。
+        await page.keyboard.press("Enter");
+        await expect(banner).toBeHidden();
+        await expect(page.locator("main#main-content")).toBeFocused();
+
+        const settled = await page.evaluate(() => ({
+          scrollY: window.scrollY,
+          maxY: Math.max(
+            0,
+            document.documentElement.scrollHeight - window.innerHeight,
+          ),
+        }));
+        const expectedY = Math.min(previousY, settled.maxY);
+        expect(Math.abs(settled.scrollY - expectedY)).toBeLessThanOrEqual(
+          SCROLL_SETTLE_TOLERANCE_PX,
+        );
       });
     }
   }

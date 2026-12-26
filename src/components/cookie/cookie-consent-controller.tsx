@@ -30,7 +30,8 @@ function restoreFocusAfterBannerClose(opener: HTMLElement | null): void {
   }
   const main = document.getElementById(MAIN_CONTENT_ID);
   if (main instanceof HTMLElement) {
-    main.focus();
+    // 首次关闭续接焦点到主容器时禁止自动滚回页顶，避免把键盘用户拉离当前表单位置。
+    main.focus({ preventScroll: true });
   }
 }
 

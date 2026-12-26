@@ -220,21 +220,26 @@ describe("CookieConsentIsland", () => {
     );
 
     const main = document.getElementById("main-content");
+    expect(main).toBeInstanceOf(HTMLElement);
+    const mainFocusSpy = vi.spyOn(main as HTMLElement, "focus");
     const allow = await screen.findByRole("button", { name: "allow" });
     allow.focus();
     fireEvent.click(allow);
     expect(document.activeElement).toBe(main);
+    expect(mainFocusSpy).toHaveBeenCalledWith({ preventScroll: true });
 
-    // 从页脚触发器重开后关闭，应精确归还焦点到该触发器。
+    // 从页脚触发器重开后关闭，应精确归还焦点到该触发器并保留自然滚动可见性。
     const settingsButton = screen.getByRole("button", {
       name: "Cookie settings",
     });
     settingsButton.focus();
     fireEvent.click(settingsButton);
+    const openerFocusSpy = vi.spyOn(settingsButton, "focus");
     const reopenedAllow = screen.getByRole("button", { name: "allow" });
     reopenedAllow.focus();
     fireEvent.click(reopenedAllow);
     expect(document.activeElement).toBe(settingsButton);
+    expect(openerFocusSpy).toHaveBeenCalledWith();
   });
 
   it("does not steal focus on dismissal when focus has already moved outside the banner", async () => {
