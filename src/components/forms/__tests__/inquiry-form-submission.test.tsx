@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths";
 import {
   getFormControls,
   renderInquiryForm,
@@ -248,40 +249,47 @@ describe("InquiryForm submission lifecycle", () => {
         }),
     );
 
-    const { container, copy } = renderInquiryForm();
-    const { form } = fillRequiredFields(container);
+    try {
+      const { container, copy } = renderInquiryForm();
+      const { form } = fillRequiredFields(container);
 
-    await act(async () => {
-      fireEvent.submit(form);
-    });
+      await act(async () => {
+        fireEvent.submit(form);
+      });
 
-    const budgetMs = timeoutSpy.mock.calls[0]?.[0];
-    // 没有预算就没有出路：这一行在加超时之前就会红。
-    expect(budgetMs).toBeTypeOf("number");
-    // 限流、验证串行，两个交付通道并行。
-    const serverWorstCaseMs =
-      UPSTASH_OPERATION_TIMEOUT_MS +
-      TURNSTILE_VERIFY_TIMEOUT_MS +
-      Math.max(DEFAULT_RESEND_TIMEOUT_MS, AIRTABLE_REQUEST_TIMEOUT_MS);
-    expect(Number(budgetMs)).toBeGreaterThan(serverWorstCaseMs);
-    // 也要有上界：预算调到五分钟同样是死路，买家只会看着按钮一直转。
-    expect(Number(budgetMs)).toBeLessThanOrEqual(serverWorstCaseMs * 2);
+      const budgetMs = timeoutSpy.mock.calls[0]?.[0];
+      // 没有预算就没有出路：这一行在加超时之前就会红。
+      expect(budgetMs).toBeTypeOf("number");
+      // 限流、验证串行，两个交付通道并行。
+      const serverWorstCaseMs =
+        UPSTASH_OPERATION_TIMEOUT_MS +
+        TURNSTILE_VERIFY_TIMEOUT_MS +
+        Math.max(DEFAULT_RESEND_TIMEOUT_MS, AIRTABLE_REQUEST_TIMEOUT_MS);
+      expect(Number(budgetMs)).toBeGreaterThan(serverWorstCaseMs);
+      // 也要有上界：预算调到五分钟同样是死路，买家只会看着按钮一直转。
+      expect(Number(budgetMs)).toBeLessThanOrEqual(serverWorstCaseMs * 2);
 
-    await act(async () => {
-      vi.advanceTimersByTime(Number(budgetMs));
-    });
+      await act(async () => {
+        vi.advanceTimersByTime(Number(budgetMs));
+      });
 
-    expect(screen.getByText(copy.errors.serverSummary)).toBeVisible();
-    // 令牌一次性，落定后必须让 widget 重新出题，否则按钮永远禁用。
-    expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+      // 超时后结果未知：不能断言失败或成功，必须保留输入且不自动发起第二次请求。
+      expect(
+        screen.queryByText(copy.errors.serverSummary),
+      ).not.toBeInTheDocument();
+      expect(screen.getByText(copy.errors.unknownSummary)).toBeVisible();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // 令牌一次性，落定后必须让 widget 重新出题，否则按钮永远禁用。
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
-    expect(
-      within(form).getByRole("button", { name: copy.submit }),
-    ).toBeEnabled();
-
-    timeoutSpy.mockRestore();
-    vi.useRealTimers();
+      fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+      expect(
+        within(form).getByRole("button", { name: copy.submit }),
+      ).toBeEnabled();
+    } finally {
+      timeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("still submits on browsers without AbortSignal", async () => {
@@ -308,19 +316,260 @@ describe("InquiryForm submission lifecycle", () => {
     }
   });
 
-  it("shows a server error when the network request throws", async () => {
+  it("shows an unknown-outcome warning and preserves inputs when the network request throws", async () => {
     vi.mocked(fetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
 
     const { container, copy } = renderInquiryForm();
-    const { form, fullName, email } = fillRequiredFields(container);
+    const { form, fullName, email, message } = fillRequiredFields(container);
+    fireEvent.change(message, {
+      target: { value: "Synthetic quote request" },
+    });
+    fireEvent.input(form);
 
     await act(async () => {
       fireEvent.submit(form);
     });
 
-    expect(await screen.findByText(copy.errors.serverSummary)).toBeVisible();
-    // 断网不该顺手清空表单：买家重试时不用把字重打一遍。
+    expect(
+      screen.queryByText(copy.errors.serverSummary),
+    ).not.toBeInTheDocument();
+    const callout = (
+      await screen.findByText(copy.errors.unknownSummary)
+    ).closest('[data-slot="status-callout"]');
+    expect(callout).not.toBeNull();
+    expect(callout).not.toHaveAttribute("role", "alert");
+    expect(callout).not.toHaveAttribute("aria-live");
+    // 断网不该顺手清空表单或草稿，也不自动重发第二次请求。
     expect(fullName).toHaveValue("Ada Buyer");
     expect(email).toHaveValue("ada@example.com");
+    expect(message).toHaveValue("Synthetic quote request");
+    expect(window.sessionStorage.getItem("inquiry-draft")).not.toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps visible inputs without auto-retrying when the server accepted the request but the client lost the response, then allows manual retry", async () => {
+    vi.useFakeTimers();
+    const timeoutSpy = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => {
+        const controller = new AbortController();
+        setTimeout(
+          () =>
+            controller.abort(
+              new DOMException("The operation timed out.", "TimeoutError"),
+            ),
+          ms,
+        );
+        return controller.signal;
+      });
+
+    try {
+      // 模拟服务端已接收请求并继续投递，但浏览器在收到响应前超时断开。
+      let serverAcceptedCount = 0;
+      vi.mocked(fetch)
+        .mockImplementationOnce((_input, init) => {
+          serverAcceptedCount += 1;
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(init.signal?.reason),
+            );
+          });
+        })
+        .mockImplementationOnce(async () => {
+          serverAcceptedCount += 1;
+          return Response.json({
+            success: true,
+            data: { referenceId: "inq-ref-2" },
+          });
+        });
+
+      const { container, copy } = renderInquiryForm();
+      const { form, fullName, email, message } = fillRequiredFields(container);
+      fireEvent.change(message, {
+        target: { value: "Synthetic spec inquiry" },
+      });
+      fireEvent.input(form);
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      const budgetMs = Number(timeoutSpy.mock.calls[0]?.[0]);
+      await act(async () => {
+        vi.advanceTimersByTime(budgetMs);
+      });
+
+      expect(serverAcceptedCount).toBe(1);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(copy.errors.unknownSummary)).toBeVisible();
+      expect(fullName).toHaveValue("Ada Buyer");
+      expect(email).toHaveValue("ada@example.com");
+      expect(message).toHaveValue("Synthetic spec inquiry");
+      expect(window.sessionStorage.getItem("inquiry-draft")).not.toBeNull();
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+
+      // 焦点移至状态提示框（无无效字段时降级到 errorSummaryRef）。
+      const callout = screen
+        .getByText(copy.errors.unknownSummary)
+        .closest('[data-slot="status-callout"]');
+      await act(async () => {
+        vi.runAllTimers();
+      });
+      expect(document.activeElement).toBe(callout);
+
+      // 未重新验证前按钮保持禁用，不自动发起第二次请求。
+      const submitButton = within(form).getByRole("button", {
+        name: copy.submit,
+      });
+      expect(submitButton).toBeDisabled();
+
+      // 买家重新完成验证后手动重试。
+      fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+      expect(submitButton).toBeEnabled();
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      expect(serverAcceptedCount).toBe(2);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(
+        screen.getByText(`${copy.success} ${copy.referenceLabel}: inq-ref-2`),
+      ).toBeVisible();
+    } finally {
+      timeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(LOCALES_CONFIG.locales)(
+    "renders %s unknown-outcome copy with rescue mailto link for non-JSON 504 HTML",
+    async (locale) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response("<html>504 Gateway Timeout</html>", { status: 504 }),
+      );
+
+      const { container, copy } = renderInquiryForm({
+        locale,
+        rescueEmail: "sales@example.invalid",
+      });
+      const { form, fullName, email } = getFormControls(container, copy);
+      fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+      fireEvent.change(fullName, { target: { value: "Ada Buyer" } });
+      fireEvent.change(email, { target: { value: "ada@example.com" } });
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      expect(await screen.findByText(copy.errors.unknownSummary)).toBeVisible();
+      expect(
+        screen.queryByText(copy.errors.serverSummary),
+      ).not.toBeInTheDocument();
+
+      const rescueLink = screen.getByRole("link", {
+        name: "sales@example.invalid",
+      });
+      expect(rescueLink).toHaveAttribute(
+        "href",
+        `mailto:sales@example.invalid?subject=${encodeURIComponent(copy.turnstile.rescueSubject)}`,
+      );
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("omits the rescue mailto link when unconfigured and remains accurate when sessionStorage is unavailable", async () => {
+    const getItemSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("storage blocked");
+      });
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("storage blocked");
+      });
+
+    try {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response("<html>502 Bad Gateway</html>", { status: 502 }),
+      );
+
+      const { container, copy } = renderInquiryForm({
+        rescueEmail: undefined,
+      });
+      const { form, fullName, email, message } = getFormControls(
+        container,
+        copy,
+      );
+      fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+      fireEvent.change(fullName, { target: { value: "Ada Buyer" } });
+      fireEvent.change(email, { target: { value: "ada@example.com" } });
+      fireEvent.change(message, { target: { value: "Synthetic details" } });
+      fireEvent.input(form);
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      const summary = await screen.findByText(copy.errors.unknownSummary);
+      expect(summary).toBeVisible();
+      const callout = summary.closest('[data-slot="status-callout"]');
+      expect(callout).not.toBeNull();
+      expect(
+        within(callout as HTMLElement).queryByRole("link"),
+      ).not.toBeInTheDocument();
+      expect(fullName).toHaveValue("Ada Buyer");
+      expect(email).toHaveValue("ada@example.com");
+      expect(message).toHaveValue("Synthetic details");
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    [
+      "200 carrying RATE_LIMIT_EXCEEDED",
+      200,
+      { success: false, errorCode: "RATE_LIMIT_EXCEEDED" },
+    ],
+    [
+      "503 carrying an unregistered errorCode",
+      503,
+      { success: false, errorCode: "UPSTREAM_MAINTENANCE" },
+    ],
+  ])(
+    "treats %s as an unknown outcome without auto-retrying or clearing inputs",
+    async (_label, status, body) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(JSON.stringify(body), { status }),
+      );
+
+      const { container, copy } = renderInquiryForm();
+      const { form, fullName, email, message } = fillRequiredFields(container);
+      fireEvent.change(message, {
+        target: { value: "Synthetic protocol mismatch inquiry" },
+      });
+      fireEvent.input(form);
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      expect(await screen.findByText(copy.errors.unknownSummary)).toBeVisible();
+      expect(
+        screen.queryByText(copy.errors.rateLimitSummary),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(copy.errors.serverSummary),
+      ).not.toBeInTheDocument();
+      expect(fullName).toHaveValue("Ada Buyer");
+      expect(email).toHaveValue("ada@example.com");
+      expect(message).toHaveValue("Synthetic protocol mismatch inquiry");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+    },
+  );
 });

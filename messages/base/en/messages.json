@@ -137,6 +137,7 @@
         "fieldSummary": "Please review the highlighted fields and try again.",
         "securitySummary": "Security verification did not complete. Please try again.",
         "serverSummary": "We could not send your inquiry right now. Please try again shortly.",
+        "unknownSummary": "We couldn't confirm whether your inquiry went through. Your entries remain in the form. Sending again may create a duplicate inquiry.",
         "fullName": {
           "required": "Full name is required",
           "invalid": "Full name contains invalid characters",

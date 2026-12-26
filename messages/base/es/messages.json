@@ -137,6 +137,7 @@
         "fieldSummary": "Revisa los campos resaltados e inténtalo de nuevo.",
         "securitySummary": "La verificación de seguridad no se ha completado. Inténtalo de nuevo.",
         "serverSummary": "No hemos podido enviar tu consulta ahora. Inténtalo de nuevo en unos instantes.",
+        "unknownSummary": "No pudimos confirmar si tu consulta se envió. Tus datos siguen en el formulario. Volver a enviarla puede crear una consulta duplicada.",
         "fullName": {
           "required": "El nombre completo es obligatorio",
           "invalid": "El nombre completo contiene caracteres no válidos",

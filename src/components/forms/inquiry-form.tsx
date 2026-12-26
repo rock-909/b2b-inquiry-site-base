@@ -290,8 +290,8 @@ function createRequestBudgetSignal(): AbortSignal | undefined {
 }
 
 /**
- * 发一次询盘并解码结果。请求失败或超出预算时降级成服务器错误，而不是把异常抛给
- * 调用方——买家要看到的是一句话，不是白屏，更不是一个永远转圈的按钮。
+ * 发一次询盘并解码结果。请求超时、断网或异常中断时无法确认服务端是否已受理，
+ * 归类为结果未知而非确已失败——买家要看到的是一句准确提示，不是白屏，也不是永远转圈的按钮。
  */
 async function postInquiry(
   formData: FormData,
@@ -310,7 +310,7 @@ async function postInquiry(
     });
     return await decodeInquirySubmitState(response);
   } catch {
-    return { status: "error", errorKind: "server" };
+    return { status: "error", errorKind: "unknown" };
   }
 }
 
@@ -409,7 +409,7 @@ function InquiryFormLive({ copy }: { copy: InquiryFormCopy }) {
         clearSubmittedInquiryDraft(draftAtSubmit);
       }
     } catch {
-      setDisplayState({ status: "error", errorKind: "server" });
+      setDisplayState({ status: "error", errorKind: "unknown" });
       rateLimit.clear();
     }
 
