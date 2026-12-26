@@ -1,8 +1,18 @@
 import { expect, test } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { DEFAULT_LOCALE, getLocaleMessages } from "./site-page-cases";
 import { acceptCookieBannerIfVisible } from "./test-environment-setup";
 
-const { accessibility, theme } = getLocaleMessages(DEFAULT_LOCALE);
+const t = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  onError: (error) => {
+    throw error;
+  },
+});
+const themeSelectorLabel = t("accessibility.themeSelector");
+const switchToLightLabel = t("theme.switchToLight");
+const switchToDarkLabel = t("theme.switchToDark");
 
 test("dark theme preference survives a page reload", async ({ page }) => {
   const response = await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -10,7 +20,7 @@ test("dark theme preference survives a page reload", async ({ page }) => {
 
   const darkThemeButton = page
     .getByTestId("footer-theme-toggle")
-    .getByRole("button", { name: theme.switchToDark, exact: true });
+    .getByRole("button", { name: switchToDarkLabel, exact: true });
   await expect(darkThemeButton).toBeEnabled();
   await darkThemeButton.click();
   await expect(page.locator("html")).toHaveClass(/dark/u);
@@ -27,15 +37,15 @@ test("theme switcher changes the page theme via keyboard without losing focus", 
   await acceptCookieBannerIfVisible(page);
 
   const themeGroup = page.getByRole("group", {
-    name: accessibility.themeSelector,
+    name: themeSelectorLabel,
     exact: true,
   });
   const lightButton = themeGroup.getByRole("button", {
-    name: theme.switchToLight,
+    name: switchToLightLabel,
     exact: true,
   });
   const darkButton = themeGroup.getByRole("button", {
-    name: theme.switchToDark,
+    name: switchToDarkLabel,
     exact: true,
   });
 

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import {
   DEFAULT_LOCALE,
   getLocaleMessages,
@@ -6,7 +7,15 @@ import {
 } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
-const defaultTheme = getLocaleMessages(DEFAULT_LOCALE).theme;
+const t = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  namespace: "theme",
+  onError: (error) => {
+    throw error;
+  },
+});
+const switchToSystemLabel = t("switchToSystem");
 
 test.describe("site smoke", () => {
   for (const [path, heading] of SITE_PAGE_CASES) {
@@ -25,7 +34,7 @@ test.describe("site smoke", () => {
       // 在自身 hydration 后启用，再检查截至此时收集到的客户端错误。
       await expect(
         page.getByRole("button", {
-          name: defaultTheme.switchToSystem,
+          name: switchToSystemLabel,
           exact: true,
         }),
       ).toBeEnabled();
@@ -54,7 +63,7 @@ test.describe("router prefetch", () => {
       // 预取在 hydration 后、链接进入视口时发出；等主题按钮启用，再滚到底让所有链接进入视口。
       await expect(
         page.getByRole("button", {
-          name: defaultTheme.switchToSystem,
+          name: switchToSystemLabel,
           exact: true,
         }),
       ).toBeEnabled();

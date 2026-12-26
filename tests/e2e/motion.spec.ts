@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
 import {
@@ -10,7 +11,13 @@ import {
 // 动效放慢 10 倍（CDP Animation.setPlaybackRate，仅 Chromium），让“滑到一半”和“是否在动”可以稳定观察；
 // 读到的时长仍是 CSS 声明值，不受放慢影响。
 const PLAYBACK_RATE = 0.1;
-const messages = getLocaleMessages(DEFAULT_LOCALE);
+const t = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  onError: (error) => {
+    throw error;
+  },
+});
 
 async function slowDownAnimations(page: Page) {
   const session = await page.context().newCDPSession(page);
@@ -55,7 +62,7 @@ async function waitForMotion(
 
 function drawerOf(page: Page) {
   const dialog = page.getByRole("dialog", {
-    name: messages.accessibility.mobileNavigation,
+    name: t("accessibility.mobileNavigation"),
   });
   const backdrop = page.locator('[data-slot="sheet-overlay"]');
   return { dialog, backdrop };
@@ -162,7 +169,7 @@ test.describe("phone menu drawer", () => {
     await expect.poll(() => runningMotion(dialog)).toEqual([]);
 
     await dialog
-      .getByRole("link", { name: messages.navigation.contactSales })
+      .getByRole("link", { name: t("navigation.contactSales") })
       .focus();
     await page.keyboard.press("Enter");
     await expect(dialog).toHaveCount(0, { timeout: 500 });
@@ -178,7 +185,7 @@ test.describe("phone menu drawer", () => {
     await expect(dialog).toBeVisible();
 
     await dialog
-      .getByRole("link", { name: messages.navigation.contactSales })
+      .getByRole("link", { name: t("navigation.contactSales") })
       .tap();
     await waitForMotion(dialog, ["translate"]);
     await waitForMotion(backdrop, ["opacity"]);
@@ -237,7 +244,7 @@ test.describe("reduced motion", () => {
     await page.goto("about:blank");
     await slowDownAnimations(page);
     await page.goto("/");
-    const card = page.getByRole("region", { name: messages.cookie.title });
+    const card = page.getByRole("region", { name: t("cookie.title") });
     await expect(card).toBeVisible();
     await waitForMotion(card, ["enter"]);
     const frame = await card.evaluate((element) => {
@@ -252,10 +259,9 @@ test.describe("reduced motion", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/", { waitUntil: "networkidle" });
     const trigger = page.getByRole("button", {
-      name: messages.accessibility.language.replace(
-        "{language}",
-        LOCALES_CONFIG.displayNames[DEFAULT_LOCALE],
-      ),
+      name: t("accessibility.language", {
+        language: LOCALES_CONFIG.displayNames[DEFAULT_LOCALE],
+      }),
       exact: true,
     });
     const menu = page.getByTestId("language-dropdown-content");

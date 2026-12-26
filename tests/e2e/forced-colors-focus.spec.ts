@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import {
@@ -27,7 +28,15 @@ const visibleOutline = async (locator: Locator) =>
     };
   });
 
-const defaultMessages = getLocaleMessages(DEFAULT_LOCALE);
+const t = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  onError: (error) => {
+    throw error;
+  },
+});
+const fullNameLabel = t("inquiry.form.fullName");
+const mobileNavigationLabel = t("accessibility.mobileNavigation");
 const defaultContactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
 
 // 普通配色下输入框同样必须走全局 2px 焦点轮廓：曾因 outline-none 加失效的 ring 导致焦点完全不可见。
@@ -40,7 +49,7 @@ test("keyboard-focused inquiry input shows the global focus outline", async ({
   expect(response?.status()).toBe(200);
   await acceptCookieBannerIfVisible(page);
 
-  const fullName = page.getByLabel(defaultMessages.inquiry.form.fullName, {
+  const fullName = page.getByLabel(fullNameLabel, {
     exact: true,
   });
   await expect(fullName).toBeEditable({ timeout: 15_000 });
@@ -75,7 +84,7 @@ test.describe("forced-colors keyboard indicators", () => {
   test("keyboard-focused inquiry input keeps a visible outline", async ({
     page,
   }) => {
-    const fullName = page.getByLabel(defaultMessages.inquiry.form.fullName, {
+    const fullName = page.getByLabel(fullNameLabel, {
       exact: true,
     });
     await expect(fullName).toBeEditable({ timeout: 15_000 });
@@ -102,7 +111,7 @@ test.describe("forced-colors keyboard indicators", () => {
       // 手机使用抽屉内的原生 details 和链接，不存在桌面菜单的高亮状态。
       await mobileMenuButton.click();
       const drawer = page.getByRole("dialog", {
-        name: getLocaleMessages(DEFAULT_LOCALE).accessibility.mobileNavigation,
+        name: mobileNavigationLabel,
       });
       await expect(drawer).toBeVisible();
       const languageTrigger = drawer.getByTestId("mobile-language-trigger");

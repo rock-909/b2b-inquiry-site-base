@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import { checkA11y } from "./helpers/axe";
 import {
@@ -9,13 +10,20 @@ import {
 import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { acceptCookieBannerIfVisible } from "./test-environment-setup";
 
-const formMessages = getLocaleMessages(DEFAULT_LOCALE).inquiry.form;
+const formTranslator = createTranslator({
+  locale: DEFAULT_LOCALE,
+  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+  namespace: "inquiry.form",
+  onError: (error) => {
+    throw error;
+  },
+});
 const defaultContactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
-const fullNameLabel = formMessages.fullName;
-const emailLabel = formMessages.email;
-const messageLabel = `${formMessages.message} (${formMessages.optional})`;
-const submitLabel = formMessages.submit;
-const successPrefix = formMessages.success.slice(0, 40);
+const fullNameLabel = formTranslator("fullName");
+const emailLabel = formTranslator("email");
+const messageLabel = `${formTranslator("message")} (${formTranslator("optional")})`;
+const submitLabel = formTranslator("submit");
+const successPrefix = formTranslator("success").slice(0, 40);
 
 // 失败后重试成功即完整的买家主路径：填写、提交、成功、reference、字段清空。
 test("buyer submits successfully after retrying a failed inquiry without losing the draft", async ({
@@ -60,7 +68,7 @@ test("buyer submits successfully after retrying a failed inquiry without losing 
   await expect(submit).toBeEnabled();
   await submit.click();
 
-  const serverError = form.getByText(formMessages.errors.serverSummary);
+  const serverError = form.getByText(formTranslator("errors.serverSummary"));
   await expect(serverError).toBeVisible();
   await expect(form.getByText(successPrefix)).toHaveCount(0);
   await expect(fullName).toHaveValue(draft.fullName);
@@ -137,13 +145,17 @@ async function expectAccessibleServerFieldErrors(page: Page, path: string) {
   await expect(submit).toBeEnabled({ timeout: 15_000 });
   await submit.click();
 
-  await expect(page.getByText(formMessages.errors.fieldSummary)).toBeVisible();
   await expect(
-    page.getByText(formMessages.errors.fullName.invalid),
+    page.getByText(formTranslator("errors.fieldSummary")),
   ).toBeVisible();
-  await expect(page.getByText(formMessages.errors.email.invalid)).toBeVisible();
   await expect(
-    page.getByText(formMessages.errors.message.tooLong),
+    page.getByText(formTranslator("errors.fullName.invalid")),
+  ).toBeVisible();
+  await expect(
+    page.getByText(formTranslator("errors.email.invalid")),
+  ).toBeVisible();
+  await expect(
+    page.getByText(formTranslator("errors.message.tooLong")),
   ).toBeVisible();
   await expect(page.getByText("errors.unregistered.invalid")).toHaveCount(0);
 
@@ -253,8 +265,8 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
     await submit.click();
     const summary = form.getByText(
       failure === "turnstile"
-        ? formMessages.errors.securitySummary
-        : formMessages.errors.rateLimitSummary,
+        ? formTranslator("errors.securitySummary")
+        : formTranslator("errors.rateLimitSummary"),
     );
     await expect(summary).toBeVisible();
     await expect(form.getByText(successPrefix)).toHaveCount(0);
@@ -269,7 +281,7 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
       expect(submissions).toHaveLength(1);
       await page.clock.runFor(1000);
       await expect(
-        form.getByText(formMessages.errors.rateLimitReady),
+        form.getByText(formTranslator("errors.rateLimitReady")),
       ).toBeVisible();
     } else {
       // 只推进控件自身的恢复定时器，不写入 token，也不刷新页面。

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
@@ -12,13 +13,24 @@ import { collectBrowserErrors } from "./test-environment-setup";
 
 // A 404 page still renders main#main-content + an h1 with no overflow, so scope
 // the calibration to real public pages instead of missing-route fixtures.
-const corePages = LOCALES_CONFIG.locales.flatMap((locale) =>
-  PUBLIC_STATIC_PAGE_DEFINITIONS.map(({ pageType, path }) => ({
+const corePages = LOCALES_CONFIG.locales.flatMap((locale) => {
+  const t = createTranslator({
+    locale,
+    messages: getLocaleMessages(locale) as Messages,
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const theme = {
+    switchToDark: t("theme.switchToDark"),
+    switchToLight: t("theme.switchToLight"),
+  };
+  return PUBLIC_STATIC_PAGE_DEFINITIONS.map(({ pageType, path }) => ({
     pageType,
     path: localizePath(locale, path),
-    theme: getLocaleMessages(locale).theme,
-  })),
-);
+    theme,
+  }));
+});
 
 async function preparePage(page: Page, path: string) {
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
@@ -130,7 +142,14 @@ test.describe("Core page visual calibration", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     const pageErrors = collectBrowserErrors(page);
-    const { accessibility } = getLocaleMessages(DEFAULT_LOCALE);
+    const t = createTranslator({
+      locale: DEFAULT_LOCALE,
+      messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
+      namespace: "accessibility",
+      onError: (error) => {
+        throw error;
+      },
+    });
     const leadSurfaces = [
       localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact),
     ] as const;
@@ -140,20 +159,20 @@ test.describe("Core page visual calibration", () => {
 
       await expect(
         page.getByRole("navigation", {
-          name: accessibility.mainNavigation,
+          name: t("mainNavigation"),
           exact: true,
         }),
       ).toBeVisible();
       await expect(page.locator("main#main-content")).toBeVisible();
       await expect(
         page.getByRole("navigation", {
-          name: accessibility.footerNavigation,
+          name: t("footerNavigation"),
           exact: true,
         }),
       ).toBeVisible();
       await expect(
         page.getByRole("group", {
-          name: accessibility.themeSelector,
+          name: t("themeSelector"),
           exact: true,
         }),
       ).toBeVisible();
