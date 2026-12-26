@@ -245,23 +245,132 @@ test.describe("Footer responsive overflow regression", () => {
       name: messages.accessibility.footerNavigation,
     });
 
-    // 验证键盘可达与焦点可见：依次聚焦页脚内全部可见链接和按钮（含 nav 内外，如主题切换、联系链接、Cookie 设置按钮及品牌链接）。
-    const focusables = footer.locator("a, button");
-    const count = await focusables.count();
-    expect(count).toBeGreaterThan(0);
-    let visibleCount = 0;
-    for (let index = 0; index < count; index += 1) {
-      const target = focusables.nth(index);
-      if (!(await target.isVisible())) continue;
-      visibleCount += 1;
-      await target.focus();
-      await expect(target).toBeFocused();
-      const box = await target.boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x).toBeGreaterThanOrEqual(-0.5);
-      expect(box!.x + box!.width).toBeLessThanOrEqual(320.5);
+    // 验证真实键盘 Tab 可达与无遮挡命中：从页面顶部按 Tab 遍历，确认页脚内全部可见可聚焦交互元素按序可达、在视口内且命中自身。
+    const expectedFooterControls = await page.evaluate(() => {
+      const footerEl = document.querySelector("footer");
+      if (!footerEl) return [];
+      const controls = Array.from(
+        footerEl.querySelectorAll<HTMLElement>("a, button"),
+      );
+      return controls
+        .map((el, index) => {
+          const rect = el.getBoundingClientRect();
+          const isDisabled =
+            el instanceof HTMLButtonElement ? el.disabled : false;
+          const isVisible = rect.width > 0 && rect.height > 0;
+          if (!isVisible || isDisabled || el.tabIndex < 0) {
+            return null;
+          }
+          return {
+            index,
+            label:
+              el.textContent?.trim() ||
+              el.getAttribute("aria-label") ||
+              el.tagName.toLowerCase(),
+          };
+        })
+        .filter((item): item is { index: number; label: string } =>
+          Boolean(item),
+        );
+    });
+    expect(expectedFooterControls.length).toBeGreaterThan(0);
+
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      window.scrollTo(0, 0);
+    });
+
+    const reachedIndices: number[] = [];
+    const maxTabs = 80;
+    for (let step = 0; step < maxTabs; step += 1) {
+      await page.keyboard.press("Tab");
+      const activeInfo = await page.evaluate(() => {
+        const footerEl = document.querySelector("footer");
+        const active = document.activeElement;
+        if (!footerEl || !(active instanceof HTMLElement)) {
+          return null;
+        }
+        if (!footerEl.contains(active)) {
+          return null;
+        }
+        const controls = Array.from(
+          footerEl.querySelectorAll<HTMLElement>("a, button"),
+        );
+        const index = controls.indexOf(active);
+        if (index === -1) {
+          return null;
+        }
+        const rect = active.getBoundingClientRect();
+        const hitRect = active.getClientRects()[0] ?? rect;
+        const cx = Math.min(
+          Math.max(hitRect.left + hitRect.width / 2, 1),
+          window.innerWidth - 1,
+        );
+        const cy = Math.min(
+          Math.max(hitRect.top + hitRect.height / 2, 1),
+          window.innerHeight - 1,
+        );
+        const hit = document.elementFromPoint(cx, cy);
+        const isHit = hit !== null && (hit === active || active.contains(hit));
+        return {
+          index,
+          label:
+            active.textContent?.trim() ||
+            active.getAttribute("aria-label") ||
+            active.tagName.toLowerCase(),
+          left: Number(rect.left.toFixed(1)),
+          right: Number(rect.right.toFixed(1)),
+          hitTop: Number(hitRect.top.toFixed(1)),
+          hitBottom: Number(hitRect.bottom.toFixed(1)),
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          isHit,
+          hitTag: hit?.tagName.toLowerCase() ?? null,
+        };
+      });
+
+      if (!activeInfo) {
+        if (reachedIndices.length > 0) {
+          break;
+        }
+        continue;
+      }
+
+      if (!reachedIndices.includes(activeInfo.index)) {
+        reachedIndices.push(activeInfo.index);
+      }
+
+      expect(
+        activeInfo.left,
+        `${activeInfo.label} left edge on Tab`,
+      ).toBeGreaterThanOrEqual(-0.5);
+      expect(
+        activeInfo.right,
+        `${activeInfo.label} right edge on Tab`,
+      ).toBeLessThanOrEqual(activeInfo.innerWidth + 0.5);
+      expect(
+        activeInfo.hitTop,
+        `${activeInfo.label} top edge on Tab`,
+      ).toBeGreaterThanOrEqual(-0.5);
+      expect(
+        activeInfo.hitBottom,
+        `${activeInfo.label} bottom edge on Tab`,
+      ).toBeLessThanOrEqual(activeInfo.innerHeight + 0.5);
+      expect(
+        activeInfo.isHit,
+        `${activeInfo.label} should not be occluded on Tab (hit: ${activeInfo.hitTag})`,
+      ).toBe(true);
+
+      if (reachedIndices.length === expectedFooterControls.length) {
+        break;
+      }
     }
-    expect(visibleCount).toBeGreaterThan(0);
+
+    expect(reachedIndices).toStrictEqual(
+      expectedFooterControls.map((control) => control.index),
+    );
 
     // 验证 Cookie 设置按钮仍能重新打开同意横幅。
     const cookieButton = nav.getByRole("button", {
