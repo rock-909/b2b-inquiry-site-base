@@ -28,6 +28,9 @@ const SECOND_PAGES = SECOND_LOCALE ? getSitePageCases(SECOND_LOCALE) : [];
 const SECOND_PREFIX = localePrefix(SECOND);
 const DEFAULT_NAME = LOCALES_CONFIG.displayNames[DEFAULT_LOCALE];
 const SECOND_NAME = LOCALES_CONFIG.displayNames[SECOND];
+const DEFAULT_HEADER_CTA =
+  getLocaleMessages(DEFAULT_LOCALE).navigation.contactSales;
+const SECOND_MENU_INDEX = LOCALES_CONFIG.locales.indexOf(SECOND);
 
 function languageTriggerName(locale: typeof SECOND): string {
   return getLocaleMessages(locale).accessibility.language.replace(
@@ -144,8 +147,11 @@ test.describe("Language switcher journey", () => {
 
     await expectDesktopLanguageMenuKeyboardReady(page);
     const second = page.getByRole("menuitem", { name: SECOND_NAME });
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
+    // 菜单项按 LOCALES_CONFIG.locales 顺序渲染，按目标语种下标决定 ArrowDown 次数。
+    expect(SECOND_MENU_INDEX).toBeGreaterThanOrEqual(0);
+    for (let step = 0; step <= SECOND_MENU_INDEX; step += 1) {
+      await page.keyboard.press("ArrowDown");
+    }
     await expect(second).toHaveAttribute("data-highlighted", "");
 
     await checkA11y(page, '[data-testid="language-dropdown-content"]', {
@@ -172,7 +178,7 @@ test.describe("Language switcher journey", () => {
     await expect(trigger).toBeFocused();
     const headerCta = page
       .getByRole("banner")
-      .getByRole("link", { name: "Start an inquiry", exact: true });
+      .getByRole("link", { name: DEFAULT_HEADER_CTA, exact: true });
     // 已处于键盘模态，focus() 会命中 :focus-visible；macOS WebKit 的 Tab 会跳过链接。
     await headerCta.focus();
     await expect(headerCta).toBeFocused();
