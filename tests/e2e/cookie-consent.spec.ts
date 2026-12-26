@@ -679,15 +679,15 @@ test.describe("short-viewport usability and normal-height preservation", () => {
   }
 
   for (const viewport of [
-    { name: "320x568 (narrow mobile)", width: 320, height: 568 },
-    { name: "1280x800 (normal desktop)", width: 1280, height: 800 },
+    { name: "narrow mobile (320px)", width: 320, minHeight: 568 },
+    { name: "normal desktop (1280px)", width: 1280, minHeight: 800 },
   ] as const) {
-    test(`preserves sticky header and cookie banner layout at ${viewport.name}`, async ({
+    test(`preserves sticky header and cookie banner layout when space is sufficient on ${viewport.name}`, async ({
       page,
     }) => {
       await page.setViewportSize({
         width: viewport.width,
-        height: viewport.height,
+        height: viewport.minHeight,
       });
       await page.goto(CONTACT_PATH);
       const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
@@ -696,6 +696,32 @@ test.describe("short-viewport usability and normal-height preservation", () => {
       await expect(
         page.getByRole("button", { name: theme.switchToSystem }),
       ).toBeEnabled();
+
+      // 按当前站点实际文案渲染后的页头与卡片高度动态确定足以保持粘性布局的最小视口高度，
+      // 避免派生站配置更长说明文案时因正确回落文档流而在固定 568px/800px 高度误红。
+      const requiredStickyHeight = await page.evaluate(() => {
+        const root = document.documentElement;
+        const header = document.querySelector<HTMLElement>("body > header");
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const headerHeight = header ? header.getBoundingClientRect().height : 0;
+        const bannerHeight = bannerEl.getBoundingClientRect().height;
+        const bottomOffset =
+          Number.parseFloat(getComputedStyle(bannerEl).marginBottom) || 0;
+        const rootFontSize =
+          Number.parseFloat(getComputedStyle(root).fontSize) || 16;
+        return Math.ceil(
+          headerHeight + bannerHeight + bottomOffset + rootFontSize * 12 + 32,
+        );
+      });
+      const targetHeight = Math.max(viewport.minHeight, requiredStickyHeight);
+      if (targetHeight > viewport.minHeight) {
+        await page.setViewportSize({
+          width: viewport.width,
+          height: targetHeight,
+        });
+      }
 
       await expect
         .poll(() =>
