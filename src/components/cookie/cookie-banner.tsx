@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Link } from "@/i18n/routing";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 const CSS_VAR_BANNER_HEIGHT = "--cookie-banner-height";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
@@ -70,7 +71,7 @@ export function CookieBanner({
         {customizing ? (
           <div
             id={CATEGORY_PANEL_ID}
-            className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-1"
+            className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-1 forced-colors:border-y forced-colors:border-[CanvasText]"
           >
             <div className="flex flex-wrap gap-x-5">
               <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -103,7 +104,11 @@ export function CookieBanner({
           <Button
             variant="outline"
             size="sm"
-            className="max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground"
+            className={cn(
+              "max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground",
+              customizing &&
+                "forced-colors:border-2 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:[forced-color-adjust:none] forced-colors:hover:bg-[Highlight] forced-colors:hover:text-[HighlightText] forced-colors:focus-visible:bg-[Highlight] forced-colors:focus-visible:text-[HighlightText] forced-colors:max-sm:border-[Highlight] forced-colors:max-sm:decoration-[HighlightText] forced-colors:max-sm:hover:bg-[Highlight] forced-colors:max-sm:hover:text-[HighlightText] forced-colors:max-sm:hover:decoration-[HighlightText]",
+            )}
             aria-controls={CATEGORY_PANEL_ID}
             aria-expanded={customizing}
             onClick={() => setCustomizing((open) => !open)}
