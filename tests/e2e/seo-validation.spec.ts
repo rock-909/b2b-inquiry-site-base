@@ -78,6 +78,10 @@ test.describe("Rendered SEO contract", () => {
     const image = page.locator('meta[property="og:image"]');
     await expect(image).toHaveCount(1);
 
+    const canonicalHref =
+      (await page.locator('link[rel="canonical"]').getAttribute("href")) ??
+      serverBaseUrl;
+
     assertRenderedOgMetadata(
       {
         ogImage: await image.getAttribute("content"),
@@ -92,6 +96,7 @@ test.describe("Rendered SEO contract", () => {
       {
         configuredOgImage,
         serverBaseUrl,
+        metadataBaseUrl: canonicalHref,
         siteName: SINGLE_SITE_CONFIG.name,
         expectedPageTitle: getLocaleMessages(DEFAULT_LOCALE).home.title,
       },

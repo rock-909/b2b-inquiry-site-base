@@ -127,6 +127,10 @@ test("real resources retain their response bodies and MIME types", async ({
 
   await page.goto("/");
 
+  const canonicalHref =
+    (await page.locator('link[rel="canonical"]').getAttribute("href")) ??
+    serverBaseUrl;
+
   assertRenderedOgMetadata(
     {
       ogImage: await page
@@ -143,6 +147,7 @@ test("real resources retain their response bodies and MIME types", async ({
     {
       configuredOgImage,
       serverBaseUrl,
+      metadataBaseUrl: canonicalHref,
       siteName: SINGLE_SITE_CONFIG.name,
       expectedPageTitle: getLocaleMessages(DEFAULT_LOCALE).home.title,
     },

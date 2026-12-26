@@ -19,6 +19,7 @@ export interface RenderedOgMetadata {
 export interface ExpectedOgMetadata {
   readonly configuredOgImage: string;
   readonly serverBaseUrl: string;
+  readonly metadataBaseUrl?: string;
   readonly siteName: string;
   readonly expectedPageTitle?: string;
 }
@@ -140,24 +141,15 @@ export function assertRenderedOgMetadata(
     );
   }
 
-  const target = resolveOgImageTarget(
+  const expectedDeclaredUrl = new URL(
     expected.configuredOgImage,
-    expected.serverBaseUrl,
+    expected.metadataBaseUrl ?? expected.serverBaseUrl,
   );
   const renderedUrl = new URL(rendered.ogImage);
 
-  if (target.isAbsoluteConfig) {
-    if (renderedUrl.href !== target.resolvedUrl.href) {
-      throw new Error(
-        `Rendered og:image "${renderedUrl.href}" does not match configured absolute ogImage "${target.resolvedUrl.href}".`,
-      );
-    }
-  } else if (
-    renderedUrl.pathname !== target.resolvedUrl.pathname ||
-    renderedUrl.search !== target.resolvedUrl.search
-  ) {
+  if (renderedUrl.href !== expectedDeclaredUrl.href) {
     throw new Error(
-      `Rendered og:image "${renderedUrl.pathname}${renderedUrl.search}" does not match configured ogImage "${target.resolvedUrl.pathname}${target.resolvedUrl.search}".`,
+      `Rendered og:image "${renderedUrl.href}" does not match configured ogImage "${expectedDeclaredUrl.href}".`,
     );
   }
 

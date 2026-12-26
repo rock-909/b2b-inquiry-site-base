@@ -160,7 +160,24 @@ describe("og-image-contract helper", () => {
             siteName: "Acme Industrial",
           },
         ),
-      ).toThrow(/does not match configured absolute ogImage/u);
+      ).toThrow(/does not match configured ogImage/u);
+
+      expect(() =>
+        assertRenderedOgMetadata(
+          {
+            ogImage: "https://wrong-origin.example/cards/share?v=1",
+            ogTitle: "Acme Industrial",
+            ogSiteName: "Acme Industrial",
+            pageTitle: "Acme Industrial",
+          },
+          {
+            configuredOgImage: "/cards/share?v=1",
+            serverBaseUrl: "http://localhost:3000",
+            metadataBaseUrl: "https://site.example",
+            siteName: "Acme Industrial",
+          },
+        ),
+      ).toThrow(/does not match configured ogImage/u);
 
       expect(() =>
         assertRenderedOgMetadata(
