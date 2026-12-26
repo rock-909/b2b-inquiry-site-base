@@ -151,4 +151,198 @@ test.describe("forced-colors keyboard indicators", () => {
     const hasOutline = outline.style !== "none" && outline.width > 0;
     expect(hasOutline || background !== menuBackground).toBe(true);
   });
+
+  test("theme switcher distinguishes the active option with a real border and keeps focus outline", async ({
+    page,
+  }) => {
+    const { theme } = getLocaleMessages(DEFAULT_LOCALE);
+    const group = page.getByTestId("footer-theme-toggle");
+    const systemButton = group.getByRole("button", {
+      name: theme.switchToSystem,
+    });
+    const lightButton = group.getByRole("button", {
+      name: theme.switchToLight,
+    });
+    const darkButton = group.getByRole("button", {
+      name: theme.switchToDark,
+    });
+
+    await expect(darkButton).toBeEnabled();
+
+    const readButtonBox = (locator: Locator) =>
+      locator.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return {
+          pressed: element.getAttribute("aria-pressed"),
+          borderStyle: style.borderTopStyle,
+          borderWidth: Number.parseFloat(style.borderTopWidth),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      });
+
+    // 切换到 dark 后，选中项在 forced-colors 下必须有真实边框，未选中项无边框，且尺寸保持 24×24。
+    await darkButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(darkButton).toHaveAttribute("aria-pressed", "true");
+    await expect(lightButton).toHaveAttribute("aria-pressed", "false");
+    await expect(systemButton).toHaveAttribute("aria-pressed", "false");
+
+    const darkBox = await readButtonBox(darkButton);
+    const lightBox = await readButtonBox(lightButton);
+    const systemBox = await readButtonBox(systemButton);
+
+    expect(darkBox.borderStyle).not.toBe("none");
+    expect(darkBox.borderWidth).toBeGreaterThanOrEqual(2);
+    expect(lightBox.borderWidth).toBe(0);
+    expect(systemBox.borderWidth).toBe(0);
+    expect(darkBox.width).toBe(24);
+    expect(darkBox.height).toBe(24);
+
+    // 选中项聚焦时仍保留可见键盘焦点轮廓。
+    await page.keyboard.press("Tab");
+    await darkButton.focus();
+    await expect(darkButton).toBeFocused();
+    const outline = await visibleOutline(darkButton);
+    expect(outline.style).not.toBe("none");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+  });
+});
+
+test.describe("forced-colors cookie banner expanded state", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    const response = await page.goto("/", { waitUntil: "domcontentloaded" });
+    expect(response?.status()).toBe(200);
+  });
+
+  test("expanding customize shows non-color boundary and expanded toggle cue on desktop", async ({
+    page,
+  }) => {
+    const { cookie } = getLocaleMessages(DEFAULT_LOCALE);
+    const banner = page.getByRole("region", { name: cookie.title });
+    await expect(banner).toBeVisible();
+
+    const customizeButton = banner.getByRole("button", {
+      name: cookie.customize,
+    });
+    const rejectButton = banner.getByRole("button", { name: cookie.rejectAll });
+
+    const readBorders = (locator: Locator) =>
+      locator.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          topStyle: style.borderTopStyle,
+          topWidth: Number.parseFloat(style.borderTopWidth),
+          bottomStyle: style.borderBottomStyle,
+          bottomWidth: Number.parseFloat(style.borderBottomWidth),
+          background: style.backgroundColor,
+          color: style.color,
+        };
+      });
+
+    const collapsedBorders = await readBorders(customizeButton);
+    expect(collapsedBorders.topWidth).toBe(1);
+
+    await customizeButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(customizeButton).toHaveAttribute("aria-expanded", "true");
+
+    const panel = banner.locator("#cookie-category-choices");
+    await expect(panel).toBeVisible();
+
+    // 展开态切换按钮必须有更粗的真实边框（2px）以区别于折叠态及同级按钮，并关闭 backplate 避免高亮文字被白底盖住。
+    const expandedBorders = await readBorders(customizeButton);
+    const siblingBorders = await readBorders(rejectButton);
+    const forcedColorAdjust = await customizeButton.evaluate(
+      (element) => getComputedStyle(element).forcedColorAdjust,
+    );
+    expect(expandedBorders.topStyle).not.toBe("none");
+    expect(expandedBorders.topWidth).toBeGreaterThanOrEqual(2);
+    expect(expandedBorders.topWidth).toBeGreaterThan(siblingBorders.topWidth);
+    expect(forcedColorAdjust).toBe("none");
+
+    // 展开后的分类面板上下边界均有真实边框，与说明文案及底部按钮区分隔。
+    const panelBorders = await readBorders(panel);
+    expect(panelBorders.topStyle).not.toBe("none");
+    expect(panelBorders.topWidth).toBeGreaterThanOrEqual(1);
+    expect(panelBorders.bottomStyle).not.toBe("none");
+    expect(panelBorders.bottomWidth).toBeGreaterThanOrEqual(1);
+
+    // 展开按钮聚焦时仍保留可见键盘焦点轮廓。
+    const outline = await visibleOutline(customizeButton);
+    expect(outline.style).not.toBe("none");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+  });
+
+  test("expanding customize shows non-color cue on mobile viewport", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { cookie } = getLocaleMessages(DEFAULT_LOCALE);
+    const banner = page.getByRole("region", { name: cookie.title });
+    await expect(banner).toBeVisible();
+
+    const customizeButton = banner.getByRole("button", {
+      name: cookie.customize,
+    });
+    await customizeButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(customizeButton).toHaveAttribute("aria-expanded", "true");
+
+    const panel = banner.locator("#cookie-category-choices");
+    await expect(panel).toBeVisible();
+
+    const customizeBorderWidth = await customizeButton.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).borderTopWidth),
+    );
+    const panelBottomWidth = await panel.evaluate((element) =>
+      Number.parseFloat(getComputedStyle(element).borderBottomWidth),
+    );
+    expect(customizeBorderWidth).toBeGreaterThanOrEqual(2);
+    expect(panelBottomWidth).toBeGreaterThanOrEqual(1);
+  });
+});
+
+test("normal mode keeps theme switcher and expanded cookie banner free of forced-colors border overrides", async ({
+  page,
+}) => {
+  await page.emulateMedia({ forcedColors: "none", colorScheme: "light" });
+  const response = await page.goto("/", { waitUntil: "domcontentloaded" });
+  expect(response?.status()).toBe(200);
+
+  const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+  const group = page.getByTestId("footer-theme-toggle");
+  const darkButton = group.getByRole("button", { name: theme.switchToDark });
+  await expect(darkButton).toBeEnabled();
+  await darkButton.click();
+  await expect(darkButton).toHaveAttribute("aria-pressed", "true");
+
+  // 普通模式下选中态沿用 ring/shadow，不附加 forced-colors 的 2px 实边框。
+  const themeButtonBorderWidth = await darkButton.evaluate((element) =>
+    Number.parseFloat(getComputedStyle(element).borderTopWidth),
+  );
+  expect(themeButtonBorderWidth).toBe(0);
+
+  const banner = page.getByRole("region", { name: cookie.title });
+  await expect(banner).toBeVisible();
+  const customizeButton = banner.getByRole("button", {
+    name: cookie.customize,
+  });
+  await customizeButton.click();
+  await expect(customizeButton).toHaveAttribute("aria-expanded", "true");
+
+  const panel = banner.locator("#cookie-category-choices");
+  await expect(panel).toBeVisible();
+
+  // 普通模式下不叠加 forced-colors 专用粗边框与面板底边框。
+  const customizeBorderWidth = await customizeButton.evaluate((element) =>
+    Number.parseFloat(getComputedStyle(element).borderTopWidth),
+  );
+  const panelBottomWidth = await panel.evaluate((element) =>
+    Number.parseFloat(getComputedStyle(element).borderBottomWidth),
+  );
+  expect(customizeBorderWidth).toBe(1);
+  expect(panelBottomWidth).toBe(0);
 });
