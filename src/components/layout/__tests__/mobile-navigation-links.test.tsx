@@ -37,12 +37,15 @@ function stringifyMockHref(href: MockLinkHref): string {
   return `${href.pathname}${query}`;
 }
 
-vi.mock("next-intl", () => ({
-  useTranslations: vi.fn(),
-  useLocale: vi.fn(() => "en"),
-  NextIntlClientProvider: ({ children }: { children: React.ReactNode }) =>
-    children,
-}));
+vi.mock("next-intl", async () => {
+  const { LOCALES_CONFIG } = await import("@/config/paths/locales-config");
+  return {
+    useTranslations: vi.fn(),
+    useLocale: vi.fn(() => LOCALES_CONFIG.defaultLocale),
+    NextIntlClientProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+  };
+});
 
 vi.mock("@/i18n/routing", () => ({
   Link: ({ children, href, className, prefetch: _prefetch, ...props }: any) => (
@@ -53,7 +56,12 @@ vi.mock("@/i18n/routing", () => ({
 }));
 
 const messages = getFlatMessages();
+const HOME_LABEL = lookupMessage(messages, "navigation.home");
 const CTA_LABEL = lookupMessage(messages, "navigation.contactSales");
+const CONTACT_LABEL = lookupMessage(
+  messages,
+  "footer.sections.navigation.contact",
+);
 
 function getExpectedNavigationLinks(items: readonly SiteNavigationItem[]) {
   return items.flatMap((item) => {
@@ -100,8 +108,8 @@ describe("MobileNavigationLinks", () => {
     // exposes no interactive drawer state (aria-expanded lives on the button).
     const html = renderToStaticMarkup(<MobileNavigationLinks />);
 
-    expect(html).toContain("Home");
-    expect(html).toContain("Start an inquiry");
+    expect(html).toContain(HOME_LABEL);
+    expect(html).toContain(CTA_LABEL);
     expect(html).toContain('href="/"');
     expect(html).not.toContain("aria-expanded");
   });
@@ -140,7 +148,8 @@ describe("MobileNavigationLinks", () => {
     // The link list is exactly the flattened nav links plus a single contact CTA.
     expect(links).toHaveLength(expectedLinks.length + 1);
     // "Contact" is only ever the CTA, never a standalone nav item.
-    expect(screen.queryByRole("link", { name: "Contact" })).toBeNull();
+    expect(screen.queryByRole("link", { name: CONTACT_LABEL })).toBeNull();
+    expect(linkHrefs.filter((href) => href === "/contact")).toHaveLength(1);
   });
 
   it("renders grouped submenu disclosures, internal and external sub-links, and active state", () => {
@@ -227,7 +236,7 @@ describe("MobileNavigationLinks", () => {
     render(<MobileNavigationLinks currentPathname="/" />);
 
     expect(
-      screen.getByRole("link", { name: "Home", current: "page" }),
+      screen.getByRole("link", { name: HOME_LABEL, current: "page" }),
     ).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: CTA_LABEL })).not.toHaveAttribute(
       "aria-current",

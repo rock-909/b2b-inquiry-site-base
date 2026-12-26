@@ -9,6 +9,7 @@ import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { collectPrerenderStaticFindings } from "../../../scripts/quality/checks/prerender-static.js";
 
 const FIXTURE_PREFIX = "prerender-static-";
+const DEFAULT_LOCALE: string = LOCALES_CONFIG.defaultLocale;
 const EXPECTED_OG_IMAGE_URL = "https://example.invalid/opengraph-image.png";
 
 function collectFindings(
@@ -57,10 +58,12 @@ function renderHeadHtml(ogImage?: string) {
 
 function writeMetadataArtifacts({
   rootDir,
+  metadataLocale = DEFAULT_LOCALE,
   rootNotFoundOgImage,
   homeOgImage = EXPECTED_OG_IMAGE_URL,
 }: {
   rootDir: string;
+  metadataLocale?: string;
   rootNotFoundOgImage?: string;
   homeOgImage?: string;
 }) {
@@ -69,13 +72,18 @@ function writeMetadataArtifacts({
     ".next/server/app/_not-found.html",
     renderHeadHtml(rootNotFoundOgImage),
   );
-  writeText(rootDir, ".next/server/app/en.html", renderHeadHtml(homeOgImage));
+  writeText(
+    rootDir,
+    `.next/server/app/${metadataLocale}.html`,
+    renderHeadHtml(homeOgImage),
+  );
 }
 
 function createBuildFixture({
   aboutPostponed = false,
   contactPostponed = false,
   locales = [...LOCALES_CONFIG.locales] as string[],
+  metadataLocale = DEFAULT_LOCALE,
   secondaryAboutPrerendered = true,
   includeAboutRoute = true,
 } = {}) {
@@ -94,46 +102,50 @@ function createBuildFixture({
       ]),
     ),
   });
-  writeJson(rootDir, ".next/server/app/en/about.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-    ...(aboutPostponed ? { postponed: "dynamic content" } : {}),
-  });
-  writeJson(rootDir, ".next/server/app/en/contact.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-    ...(contactPostponed ? { postponed: "search params" } : {}),
-  });
-  for (const locale of locales.filter((value) => value !== "en")) {
+  for (const locale of locales) {
+    const isPrimary = locale === metadataLocale;
     writeJson(rootDir, `.next/server/app/${locale}/about.meta`, {
-      headers: secondaryAboutPrerendered ? { "x-nextjs-prerender": "1" } : {},
+      headers:
+        isPrimary || secondaryAboutPrerendered
+          ? { "x-nextjs-prerender": "1" }
+          : {},
+      ...(isPrimary && aboutPostponed ? { postponed: "dynamic content" } : {}),
     });
     writeJson(rootDir, `.next/server/app/${locale}/contact.meta`, {
       headers: { "x-nextjs-prerender": "1" },
       ...(contactPostponed ? { postponed: "search params" } : {}),
     });
   }
-  writeMetadataArtifacts({ rootDir });
+  writeMetadataArtifacts({ rootDir, metadataLocale });
   return rootDir;
 }
 
-function createStaticBuildWithoutTemplateShellsFixture() {
+function createStaticBuildWithoutTemplateShellsFixture({
+  locales = [...LOCALES_CONFIG.locales] as string[],
+  metadataLocale = DEFAULT_LOCALE,
+} = {}) {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), FIXTURE_PREFIX));
   writeJson(rootDir, ".next/server/app-paths-manifest.json", {
     "/[locale]/about/page": "app/[locale]/about/page.js",
     "/[locale]/contact/page": "app/[locale]/contact/page.js",
   });
   writeJson(rootDir, ".next/prerender-manifest.json", {
-    routes: {
-      "/en/about": { srcRoute: "/[locale]/about" },
-      "/en/contact": { srcRoute: "/[locale]/contact" },
-    },
+    routes: Object.fromEntries(
+      locales.flatMap((locale) => [
+        [`/${locale}/about`, { srcRoute: "/[locale]/about" }],
+        [`/${locale}/contact`, { srcRoute: "/[locale]/contact" }],
+      ]),
+    ),
   });
-  writeJson(rootDir, ".next/server/app/en/about.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-  });
-  writeJson(rootDir, ".next/server/app/en/contact.meta", {
-    headers: { "x-nextjs-prerender": "1" },
-  });
-  writeMetadataArtifacts({ rootDir });
+  for (const locale of locales) {
+    writeJson(rootDir, `.next/server/app/${locale}/about.meta`, {
+      headers: { "x-nextjs-prerender": "1" },
+    });
+    writeJson(rootDir, `.next/server/app/${locale}/contact.meta`, {
+      headers: { "x-nextjs-prerender": "1" },
+    });
+  }
+  writeMetadataArtifacts({ rootDir, metadataLocale });
   return rootDir;
 }
 
@@ -144,7 +156,7 @@ describe("prerender static behavior gate", () => {
       "https://cdn.example.invalid/share.png?width=1200&height=630";
     writeText(
       rootDir,
-      ".next/server/app/en.html",
+      `.next/server/app/${DEFAULT_LOCALE}.html`,
       renderToStaticMarkup(
         createElement("meta", {
           property: "og:image",
@@ -302,7 +314,7 @@ describe("prerender static behavior gate", () => {
       );
 
       expect(JSON.parse(mismatchedOutput)).toContainEqual({
-        file: "server/app/en.html",
+        file: `server/app/${DEFAULT_LOCALE}.html`,
         error: `localized home metadata is missing configured Open Graph image "${expectedOgImage}"`,
       });
     },
@@ -400,7 +412,7 @@ describe("prerender static behavior gate", () => {
     );
 
     expect(JSON.parse(localhostOutput)).toContainEqual({
-      file: "server/app/en.html",
+      file: `server/app/${DEFAULT_LOCALE}.html`,
       error: `localized home metadata is missing configured Open Graph image "${buildEmittedOgImage}"`,
     });
   });
@@ -419,8 +431,22 @@ describe("prerender static behavior gate", () => {
     });
     expect(findings).toContainEqual({
       file: "prerender-manifest.json",
+      error: `localized route template has no prerender output for locale "${DEFAULT_LOCALE}" "/[locale]/about"`,
+    });
+
+    const syntheticLocaleFindings = collectFindings({
+      rootDir: createBuildFixture({
+        locales: [DEFAULT_LOCALE, "fr"],
+        metadataLocale: DEFAULT_LOCALE,
+        includeAboutRoute: false,
+      }),
+      configuredLocales: [DEFAULT_LOCALE, "fr"],
+      metadataLocale: DEFAULT_LOCALE,
+    });
+    expect(syntheticLocaleFindings).toContainEqual({
+      file: "prerender-manifest.json",
       error:
-        'localized route template has no prerender output for locale "en" "/[locale]/about"',
+        'localized route template has no prerender output for locale "fr" "/[locale]/about"',
     });
   });
 
@@ -429,9 +455,8 @@ describe("prerender static behavior gate", () => {
       rootDir: createBuildFixture({ aboutPostponed: true }),
     });
     expect(findings).toContainEqual({
-      file: "server/app/en/about.meta",
-      error:
-        'localized route unexpectedly keeps postponed rendering "/en/about"',
+      file: `server/app/${DEFAULT_LOCALE}/about.meta`,
+      error: `localized route unexpectedly keeps postponed rendering "/${DEFAULT_LOCALE}/about"`,
     });
   });
 
@@ -439,9 +464,11 @@ describe("prerender static behavior gate", () => {
     const findings = collectFindings({
       rootDir: createBuildFixture({
         locales: ["en", "fr"],
+        metadataLocale: "en",
         secondaryAboutPrerendered: false,
       }),
       configuredLocales: ["en", "fr"],
+      metadataLocale: "en",
     });
 
     expect(findings).toContainEqual({
@@ -480,7 +507,7 @@ describe("prerender static behavior gate", () => {
         rootDir,
       }),
     ).toContainEqual({
-      file: "server/app/en.html",
+      file: `server/app/${DEFAULT_LOCALE}.html`,
       error: `localized home metadata is missing configured Open Graph image "${EXPECTED_OG_IMAGE_URL}"`,
     });
   });

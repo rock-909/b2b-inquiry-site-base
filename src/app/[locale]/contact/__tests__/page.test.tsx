@@ -1,11 +1,24 @@
 import React from "react";
 import { screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import enMessages from "@messages/base/en/messages.json";
 import ContactPage, { generateMetadata } from "@/app/[locale]/contact/page";
+import { getStaticPageContentSlug } from "@/config/pages.config";
+import {
+  getCanonicalPath,
+  getLocalePath,
+  LOCALES_CONFIG,
+} from "@/config/paths";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
-import contactContent from "@/content/pages/en/contact";
+import { loadLegalPage } from "@/lib/content/legal-page";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { renderAsyncPage } from "@/test/render-async-page";
+
+const defaultLocale = LOCALES_CONFIG.defaultLocale;
+const contactContent = loadLegalPage(
+  getStaticPageContentSlug("contact"),
+  defaultLocale,
+);
+const defaultMessages = getFlatMessages(defaultLocale);
 
 vi.mock("react", async () => {
   const actual = await vi.importActual<typeof React>("react");
@@ -66,7 +79,7 @@ describe("ContactPage static content", () => {
 
   it("renders hero and body from static content while keeping the form", async () => {
     const page = await ContactPage({
-      params: Promise.resolve({ locale: "en" }),
+      params: Promise.resolve({ locale: defaultLocale }),
     });
 
     await renderAsyncPage(page as React.JSX.Element);
@@ -86,7 +99,7 @@ describe("ContactPage static content", () => {
     async ({ email, expectedHref }) => {
       SINGLE_SITE_CONFIG.contact = { email };
       const page = await ContactPage({
-        params: Promise.resolve({ locale: "en" }),
+        params: Promise.resolve({ locale: defaultLocale }),
       });
 
       await renderAsyncPage(page as React.JSX.Element);
@@ -121,14 +134,14 @@ describe("ContactPage static content", () => {
       SINGLE_SITE_CONFIG.contact = { email };
       const { ContactMethodsCard } = await import("../contact-page-sections");
 
-      await renderAsyncPage(<ContactMethodsCard locale="en" />);
+      await renderAsyncPage(<ContactMethodsCard locale={defaultLocale} />);
 
       expect(screen.queryByRole("link")?.getAttribute("href") ?? null).toBe(
         expectedHref,
       );
       expect(
         screen.queryByRole("heading", {
-          name: enMessages.contact.panel.contactTitle,
+          name: lookupMessage(defaultMessages, "contact.panel.contactTitle"),
         }) !== null,
       ).toBe(showsSection);
     },
@@ -145,7 +158,7 @@ describe("ContactPage static content", () => {
     };
     const { ContactMethodsCard } = await import("../contact-page-sections");
 
-    await renderAsyncPage(<ContactMethodsCard locale="en" />);
+    await renderAsyncPage(<ContactMethodsCard locale={defaultLocale} />);
 
     expect(
       screen.getByRole("link", { name: /WhatsApp/u }).getAttribute("href"),
@@ -157,31 +170,50 @@ describe("ContactPage static content", () => {
     vi.stubEnv("APP_ENV", "production");
 
     const metadata = await generateMetadata({
-      params: Promise.resolve({ locale: "en" }),
+      params: Promise.resolve({ locale: defaultLocale }),
     });
+    const contactPath = getCanonicalPath("contact");
+    const expectedCanonical = new URL(
+      getLocalePath(defaultLocale, contactPath),
+      SINGLE_SITE_CONFIG.baseUrl,
+    ).toString();
+    const expectedLanguages = Object.fromEntries([
+      ...LOCALES_CONFIG.locales.map((locale) => [
+        locale,
+        new URL(
+          getLocalePath(locale, contactPath),
+          SINGLE_SITE_CONFIG.baseUrl,
+        ).toString(),
+      ]),
+      ["x-default", expectedCanonical],
+    ]);
+    const { language, region } = new Intl.Locale(defaultLocale).maximize();
+    const expectedOpenGraphLocale = region ? `${language}_${region}` : language;
+    const expectedTitle =
+      contactContent.metadata.seo?.title ?? contactContent.metadata.title;
+    const expectedDescription =
+      contactContent.metadata.seo?.description ??
+      contactContent.metadata.description;
 
-    expect(metadata.title).toBe(contactContent.metadata.seo.title);
-    expect(metadata.description).toBe(contactContent.metadata.seo.description);
+    expect(metadata.title).toBe(expectedTitle);
+    expect(metadata.description).toBe(expectedDescription);
     expect(metadata.alternates).toEqual(
       expect.objectContaining({
-        canonical: "https://example.com/contact",
-        languages: expect.objectContaining({
-          en: "https://example.com/contact",
-          "x-default": "https://example.com/contact",
-        }),
+        canonical: expectedCanonical,
+        languages: expectedLanguages,
       }),
     );
     expect(metadata.openGraph).toEqual(
       expect.objectContaining({
-        url: "https://example.com/contact",
-        locale: "en_US",
+        url: expectedCanonical,
+        locale: expectedOpenGraphLocale,
         type: "website",
       }),
     );
     expect(metadata.twitter).toEqual(
       expect.objectContaining({
         card: "summary_large_image",
-        title: contactContent.metadata.seo.title,
+        title: expectedTitle,
       }),
     );
     expect(metadata.robots).toEqual(
