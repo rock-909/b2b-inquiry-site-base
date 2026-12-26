@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
-import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
+import {
+  createStrictTranslator,
+  getFlatMessages,
+  getRegisteredCreateTranslator,
+} from "@/test/i18n-messages";
 import { createMockTranslations } from "@/test/utils";
 
 /**
@@ -14,13 +18,13 @@ describe("createMockTranslations 的取值语义", () => {
   it("真实 key 返回真实文案", () => {
     const t = createMockTranslations();
     const actual = t("navigation.home");
+    const createTranslator = getRegisteredCreateTranslator();
     const configuredHomeLabels = LOCALES_CONFIG.locales.map((locale) => {
       const real = getSourceMessages(locale) as {
         navigation: { home: string };
       };
-      expect(lookupMessage(getFlatMessages(locale), "navigation.home")).toBe(
-        real.navigation.home,
-      );
+      const localeT = createStrictTranslator(createTranslator, locale);
+      expect(localeT("navigation.home")).toBe(real.navigation.home);
       return real.navigation.home;
     });
 
@@ -28,15 +32,6 @@ describe("createMockTranslations 的取值语义", () => {
     expect(configuredHomeLabels).toContain(actual);
     expect(actual.trim().length).toBeGreaterThan(0);
     expect(actual).not.toBe("navigation.home");
-  });
-
-  // 生产 next-intl 返回存下来的值，空串也照返；不能因为空串是 falsy 就翻成
-  // key 名。这里测的是取值语义本身，不依赖消息包当下恰好留空了哪几条——
-  // 之前那版断言"包里至少有一个空串"，等社交链接填上真实地址就会无辜变红。
-  it("值是空字符串的 key 返回空字符串，不返回 key 名", () => {
-    expect(
-      lookupMessage(new Map([["social.twitter", ""]]), "social.twitter"),
-    ).toBe("");
   });
 
   // 同一语义要经过 createMockTranslations 整条链路：把真实 key 覆写成空串，
@@ -49,22 +44,53 @@ describe("createMockTranslations 的取值语义", () => {
 
   // 真实 next-intl 对缺失 key 报 MISSING_MESSAGE；回退成 key 名会让断言 key
   // 名的测试静默通过。
-  it("不存在的 key 直接报错", () => {
+  it("不存在的 key 直接抛 MISSING_MESSAGE", () => {
     const t = createMockTranslations();
 
     expect(() => t("navigation.thisKeyDoesNotExist")).toThrow(
-      /MISSING_MESSAGE: navigation.thisKeyDoesNotExist/u,
+      /MISSING_MESSAGE/u,
     );
   });
 
-  it("传了 values 时替换 {name} 占位符", () => {
-    expect(
-      lookupMessage(
-        new Map([["accessibility.language", "Languages: {language}"]]),
-        "accessibility.language",
-        { language: "English" },
-      ),
-    ).toBe("Languages: English");
+  it("传了正确 values 时替换 {name} 占位符", () => {
+    const t = createMockTranslations({
+      "accessibility.language": "Languages: {language}",
+    });
+
+    expect(t("accessibility.language", { language: "English" })).toBe(
+      "Languages: English",
+    );
+  });
+
+  it("缺少占位符参数（含省略第 2 参数）直接抛 FORMATTING_ERROR", () => {
+    const t = createMockTranslations({
+      "accessibility.language": "Languages: {language}",
+    });
+
+    expect(() => t("accessibility.language")).toThrow(/FORMATTING_ERROR/u);
+    expect(() => t("accessibility.language", {})).toThrow(/FORMATTING_ERROR/u);
+  });
+
+  it("传入错名占位符参数直接抛 FORMATTING_ERROR", () => {
+    const t = createMockTranslations({
+      "accessibility.language": "Languages: {language}",
+    });
+
+    expect(() => t("accessibility.language", { lang: "English" })).toThrow(
+      /FORMATTING_ERROR/u,
+    );
+  });
+
+  it("支持真实 ICU plural 复数语法", () => {
+    const t = createMockTranslations({
+      "navigation.home":
+        "{count, plural, =0 {No items} one {# item} other {# items}}",
+    });
+
+    expect(t("navigation.home", { count: 0 })).toBe("No items");
+    expect(t("navigation.home", { count: 1 })).toBe("1 item");
+    expect(t("navigation.home", { count: 3 })).toBe("3 items");
+    expect(() => t("navigation.home")).toThrow(/FORMATTING_ERROR/u);
   });
 
   it("覆写真实 key 生效", () => {

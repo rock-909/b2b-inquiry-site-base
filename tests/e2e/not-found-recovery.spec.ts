@@ -1,10 +1,47 @@
 import { expect, test } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import {
   DEFAULT_LOCALE,
   getLocaleMessages,
   localizePath,
 } from "./site-page-cases";
+
+function getExpectedImageContract(assetPath: string): {
+  mime: string;
+  verifyMagicBytes: (body: Buffer) => void;
+} {
+  const pathname = assetPath.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
+  if (pathname.endsWith(".png")) {
+    return {
+      mime: "image/png",
+      verifyMagicBytes: (body) => {
+        expect(body.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      },
+    };
+  }
+  if (pathname.endsWith(".webp")) {
+    return {
+      mime: "image/webp",
+      verifyMagicBytes: (body) => {
+        expect(body.length).toBeGreaterThanOrEqual(12);
+        expect(body.subarray(0, 4).toString("ascii")).toBe("RIFF");
+        expect(body.subarray(8, 12).toString("ascii")).toBe("WEBP");
+      },
+    };
+  }
+  if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) {
+    return {
+      mime: "image/jpeg",
+      verifyMagicBytes: (body) => {
+        expect(body.subarray(0, 3).toString("hex")).toBe("ffd8ff");
+      },
+    };
+  }
+  throw new Error(
+    `Unsupported ogImage extension for "${assetPath}". Expected .png, .webp, .jpg, or .jpeg.`,
+  );
+}
 
 const LOCALE_CASES = LOCALES_CONFIG.locales.map((locale) => {
   const { title, goHome } = getLocaleMessages(locale).errors.notFound;
@@ -101,12 +138,13 @@ test("real resources retain their response bodies and MIME types", async ({
     expect(response.headers()["content-type"]).toContain(mime);
     expect(await response.text()).toContain(marker);
   }
-  const image = await request.get("/opengraph-image.png");
+  const ogImagePath = SINGLE_SITE_CONFIG.brandAssets.ogImage;
+  const { mime: ogImageMime, verifyMagicBytes } =
+    getExpectedImageContract(ogImagePath);
+  const image = await request.get(ogImagePath);
   expect(image.status()).toBe(200);
-  expect(image.headers()["content-type"]).toContain("image/png");
-  expect((await image.body()).subarray(0, 8).toString("hex")).toBe(
-    "89504e470d0a1a0a",
-  );
+  expect(image.headers()["content-type"]).toContain(ogImageMime);
+  verifyMagicBytes(await image.body());
 
   await page.goto("/");
   for (const [selector, attribute, mime] of [

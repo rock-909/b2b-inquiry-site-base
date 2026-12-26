@@ -1,8 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
-import { localizePath, SITE_PAGE_CASES } from "./site-page-cases";
-
-const pages = SITE_PAGE_CASES.map(([path]) => path);
+import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import {
+  DEFAULT_LOCALE,
+  localizePath,
+  SITE_PAGE_CASES,
+} from "./site-page-cases";
 
 function collectSchemaTypes(value: unknown): string[] {
   if (typeof value === "string") return [value];
@@ -27,7 +30,7 @@ test.describe("Rendered SEO contract", () => {
     expect(response.headers()["content-type"]).toMatch(/^image\//);
     expect((await response.body()).length).toBeGreaterThan(0);
   });
-  for (const path of pages) {
+  for (const [path, expectedPageTitle] of SITE_PAGE_CASES) {
     test(`${path} exposes canonical default-locale metadata and valid JSON-LD`, async ({
       page,
     }) => {
@@ -35,8 +38,12 @@ test.describe("Rendered SEO contract", () => {
       expect(response?.status()).toBe(200);
 
       const title = await page.title();
-      expect(title.length).toBeGreaterThan(10);
+      expect(title.trim().length).toBeGreaterThan(0);
       expect(title).not.toContain("{{");
+      const hasPageIdentity =
+        title.includes(SINGLE_SITE_CONFIG.name) ||
+        (expectedPageTitle !== undefined && title.includes(expectedPageTitle));
+      expect(hasPageIdentity).toBe(true);
 
       const canonical = page.locator('link[rel="canonical"]');
       await expect(canonical).toHaveCount(1);
@@ -44,7 +51,11 @@ test.describe("Rendered SEO contract", () => {
         (await canonical.getAttribute("href")) ?? "",
       );
       expect(canonicalUrl.pathname).toBe(path);
-      expect(canonicalUrl.pathname).not.toMatch(/^\/en(?:\/|$)/u);
+      const defaultLocalePrefix = `/${DEFAULT_LOCALE}`;
+      const hasDefaultLocalePrefix =
+        canonicalUrl.pathname === defaultLocalePrefix ||
+        canonicalUrl.pathname.startsWith(`${defaultLocalePrefix}/`);
+      expect(hasDefaultLocalePrefix).toBe(false);
 
       await expect(page.locator('meta[property="og:title"]')).toHaveAttribute(
         "content",
