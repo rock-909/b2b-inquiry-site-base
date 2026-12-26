@@ -93,7 +93,10 @@ test.describe("No-JS HTML contract (default locale)", () => {
       page.getByRole("link", { name: site.skipLabel }),
     ).toBeVisible();
     await expect(
-      page.getByRole("navigation", { name: site.mainNavigationLabel }),
+      page.getByRole("banner").getByRole("navigation", {
+        name: site.mainNavigationLabel,
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { level: 1, name: site.homeHeading }),
@@ -127,7 +130,10 @@ test.describe("No-JS HTML contract (default locale)", () => {
     );
     await expect(fallbackPanel).toBeVisible();
     await expect(
-      page.getByRole("navigation", { name: site.mobileNavigationLabel }),
+      fallbackPanel.getByRole("navigation", {
+        name: site.mobileNavigationLabel,
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       fallbackPanel.getByTestId("mobile-language-fallback"),
@@ -150,7 +156,10 @@ test.describe("No-JS HTML contract (default locale)", () => {
       page.getByRole("link", { name: site.skipLabel }),
     ).toBeVisible();
     await expect(
-      page.getByRole("navigation", { name: site.mainNavigationLabel }),
+      page.getByRole("banner").getByRole("navigation", {
+        name: site.mainNavigationLabel,
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { level: 1, name: site.contactHeading }),
