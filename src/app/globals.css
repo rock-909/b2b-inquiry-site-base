@@ -163,6 +163,12 @@
   html[data-consent-pending] footer:not(:has(~ [data-cookie-banner])) {
     display: none;
   }
+
+  @media print {
+    html[data-consent-pending] [data-cookie-banner][hidden] {
+      display: none !important;
+    }
+  }
 }
 
 /* Tailwind v4 injects ::selection theme tokens in @layer base.
@@ -348,4 +354,108 @@ html[data-cookie-banner-flow] [data-cookie-banner] {
   margin-top: 0;
   max-height: none;
   overflow-y: visible;
+}
+
+/* ==================== PRINT STYLES ==================== */
+
+@media print {
+  :root,
+  .dark {
+    color-scheme: light !important;
+
+    --brand-1: oklch(0.99 0.006 245);
+    --brand-2: oklch(0.97 0.012 248);
+    --brand-3: oklch(0.9392 0.0166 250.8453);
+    --brand-4: oklch(0.91 0.04 247);
+    --brand-5: oklch(0.87 0.065 246);
+    --brand-6: oklch(0.82 0.09 245);
+    --brand-7: oklch(0.75 0.12 245);
+    --brand-8: oklch(0.7 0.14 245);
+    --brand-9: oklch(0.6723 0.1606 244.9955);
+    --brand-10: oklch(0.62 0.155 245);
+    --brand-11: oklch(0.45 0.12 245);
+    --brand-12: oklch(0.3 0.08 245);
+
+    --neutral-1: #ffffff;
+    --neutral-2: oklch(0.98 0 0);
+    --neutral-3: oklch(0.955 0 0);
+    --neutral-4: oklch(0.93 0 0);
+    --neutral-5: oklch(0.925 0 0);
+    --neutral-6: oklch(0.92 0 0);
+    --neutral-7: oklch(0.85 0.004 248);
+    --neutral-8: oklch(0.72 0.006 248);
+    --neutral-9: oklch(0.5637 0.0078 247.9662);
+    --neutral-10: oklch(0.5 0.01 249);
+    --neutral-11: oklch(0.446 0.012 250);
+    --neutral-12: oklch(0.1884 0.0128 248.5103);
+
+    --background: #ffffff;
+    --foreground: var(--neutral-12);
+    --card: #ffffff;
+    --card-foreground: var(--neutral-12);
+    --popover: #ffffff;
+    --popover-foreground: var(--neutral-12);
+    --muted: var(--neutral-4);
+    --muted-foreground: var(--neutral-11);
+    --border: var(--neutral-6);
+    --input: oklch(0.65 0.006 248);
+    --button-primary-bg: var(--brand-11);
+    --button-primary-hover-bg: var(--brand-12);
+    --success-muted: oklch(0.965 0.025 155);
+    --success-border: oklch(0.86 0.06 155);
+    --success-foreground: oklch(0.3 0.075 155);
+    --warning-muted: oklch(0.965 0.035 72);
+    --warning-border: oklch(0.86 0.075 72);
+    --warning-foreground: oklch(0.34 0.075 72);
+    --error-muted: oklch(0.965 0.025 27);
+    --error-border: oklch(0.86 0.065 27);
+    --error-foreground: oklch(0.35 0.13 27);
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: var(--foreground) !important;
+    min-height: auto;
+  }
+
+  body > header {
+    position: static !important;
+    top: auto;
+    background: transparent;
+    backdrop-filter: none;
+  }
+
+  .skip-link,
+  [data-cookie-banner],
+  [id^="language-suggestion-"],
+  [data-testid="footer-theme-toggle"],
+  .header-nav-center,
+  .header-nav-right {
+    display: none !important;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  table,
+  .surface-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  [data-scrollable-table="true"] {
+    overflow: visible !important;
+  }
 }
