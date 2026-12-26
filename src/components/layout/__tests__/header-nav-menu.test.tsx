@@ -78,11 +78,14 @@ describe("HeaderNavMenuBar", () => {
     ).toHaveAttribute("hidden");
   });
 
-  it("bypasses locale prefix only for verified public static downloads in desktop secondary menus", async () => {
+  it("bypasses locale prefix and emits canonical manifest hrefs only for verified public static downloads in desktop secondary menus", async () => {
     mockLocalePrefix.current = "/es";
     vi.stubEnv(
       "PUBLIC_ASSET_PATHS",
-      JSON.stringify(["/downloads/catalog.pdf", "/downloads/specs.pdf"]),
+      JSON.stringify([
+        "/downloads/catalog.pdf",
+        "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf",
+      ]),
     );
 
     const items: HeaderNavItem[] = [
@@ -95,14 +98,19 @@ describe("HeaderNavMenuBar", () => {
             label: "Files",
             links: [
               {
-                key: "catalog",
-                href: "/downloads/catalog.pdf",
+                key: "catalog-encoded",
+                href: "/downloads/%63atalog.pdf?v=2#page=3",
                 label: "Catalog PDF",
               },
               {
-                key: "specs",
-                href: "/downloads/specs.pdf?v=2#page=3",
-                label: "Specs PDF",
+                key: "non-ascii-lowercase",
+                href: "/downloads/cat%c3%a1logo-%e8%b5%84%e6%96%99.pdf?lang=es#p2",
+                label: "Non-ASCII Lowercase PDF",
+              },
+              {
+                key: "non-ascii-raw",
+                href: "/downloads/catálogo-资料.pdf?lang=es#p3",
+                label: "Non-ASCII Raw PDF",
               },
               {
                 key: "privacy",
@@ -136,14 +144,24 @@ describe("HeaderNavMenuBar", () => {
     await user.click(screen.getByRole("button", { name: "Resources" }));
 
     const catalogLink = screen.getByRole("link", { name: "Catalog PDF" });
-    expect(catalogLink).toHaveAttribute("href", "/downloads/catalog.pdf");
+    expect(catalogLink).toHaveAttribute(
+      "href",
+      "/downloads/catalog.pdf?v=2#page=3",
+    );
     expect(catalogLink).not.toHaveAttribute("target");
     expect(catalogLink).not.toHaveAttribute("rel");
 
-    const specsLink = screen.getByRole("link", { name: "Specs PDF" });
-    expect(specsLink).toHaveAttribute(
+    expect(
+      screen.getByRole("link", { name: "Non-ASCII Lowercase PDF" }),
+    ).toHaveAttribute(
       "href",
-      "/downloads/specs.pdf?v=2#page=3",
+      "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p2",
+    );
+    expect(
+      screen.getByRole("link", { name: "Non-ASCII Raw PDF" }),
+    ).toHaveAttribute(
+      "href",
+      "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p3",
     );
 
     // 普通本地化页面与带点但非 public/ 静态资源的路由保持 locale 前缀。

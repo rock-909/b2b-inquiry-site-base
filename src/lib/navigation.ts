@@ -52,31 +52,30 @@ function hasUnsafePathChar(value: string): boolean {
   return false;
 }
 
-function extractRawPathPart(href: string): string {
+function splitRawHref(href: string): { path: string; suffix: string } {
   const queryIndex = href.indexOf("?");
   const hashIndex = href.indexOf("#");
-  if (queryIndex === -1 && hashIndex === -1) return href;
-  if (queryIndex === -1) return href.slice(0, hashIndex);
-  if (hashIndex === -1) return href.slice(0, queryIndex);
-  return href.slice(0, Math.min(queryIndex, hashIndex));
+  let splitIndex = -1;
+  if (queryIndex !== -1 && hashIndex !== -1) {
+    splitIndex = Math.min(queryIndex, hashIndex);
+  } else if (queryIndex !== -1) {
+    splitIndex = queryIndex;
+  } else if (hashIndex !== -1) {
+    splitIndex = hashIndex;
+  }
+  if (splitIndex === -1) {
+    return { path: href, suffix: "" };
+  }
+  return {
+    path: href.slice(0, splitIndex),
+    suffix: href.slice(splitIndex),
+  };
 }
 
-// 仅当 href 是安全的根相对路径且命中构建期 public/ 真实文件清单（PUBLIC_ASSET_PATHS）时返回 true；
-// 不因路径含点（如 /products/sample.v2）误判，保留查询参数与锚点，拒绝外链、协议相对地址及路径穿越。
-export function isPublicStaticAssetHref(href: string): boolean {
-  if (
-    !href.startsWith("/") ||
-    href.startsWith("//") ||
-    hasUnsafePathChar(href)
-  ) {
-    return false;
-  }
-
-  const rawPath = extractRawPathPart(href);
-  const rawSegments = rawPath.split("/");
-  for (const segment of rawSegments) {
+function hasUnsafeRawPathSegments(rawPath: string): boolean {
+  for (const segment of rawPath.split("/")) {
     if (segment === "." || segment === "..") {
-      return false;
+      return true;
     }
     try {
       const decoded = decodeURIComponent(segment);
@@ -86,25 +85,46 @@ export function isPublicStaticAssetHref(href: string): boolean {
         decoded.includes("/") ||
         decoded.includes("\\")
       ) {
-        return false;
+        return true;
       }
     } catch {
-      return false;
+      return true;
     }
+  }
+  return false;
+}
+
+// 解析指向 public/ 真实静态资源的根相对链接，用于决定是否绕过 next-intl locale 前缀：
+// 命中构建期 PUBLIC_ASSET_PATHS 清单时返回规范化 manifest 路径并保留原 query 与 hash，
+// 使渲染出的 href 与 middleware.ts 的精确匹配一致；不因路径含点（如 /products/sample.v2）误判。
+export function resolvePublicStaticAssetHref(href: string): string | null {
+  if (
+    !href.startsWith("/") ||
+    href.startsWith("//") ||
+    hasUnsafePathChar(href)
+  ) {
+    return null;
+  }
+
+  const { path: rawPath, suffix } = splitRawHref(href);
+  if (hasUnsafeRawPathSegments(rawPath)) {
+    return null;
   }
 
   try {
     const parsed = new URL(href, SYNTHETIC_ORIGIN);
     if (parsed.origin !== SYNTHETIC_ORIGIN) {
-      return false;
+      return null;
     }
     const manifestPath = parsed.pathname
       .split("/")
       .map((segment) => encodeURIComponent(decodeURIComponent(segment)))
       .join("/");
-    return getPublicAssetPaths().has(manifestPath);
+    return getPublicAssetPaths().has(manifestPath)
+      ? `${manifestPath}${suffix}`
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

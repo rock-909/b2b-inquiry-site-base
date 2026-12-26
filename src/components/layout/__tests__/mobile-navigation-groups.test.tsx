@@ -130,11 +130,14 @@ describe("MobileNavigationLinks with sub-items", () => {
     ]);
   });
 
-  it("bypasses locale prefix only for verified public static downloads in mobile secondary menus", () => {
+  it("bypasses locale prefix and emits canonical manifest hrefs only for verified public static downloads in mobile secondary menus", () => {
     mockLocalePrefix.current = "/es";
     vi.stubEnv(
       "PUBLIC_ASSET_PATHS",
-      JSON.stringify(["/downloads/catalog.pdf", "/downloads/specs.pdf"]),
+      JSON.stringify([
+        "/downloads/catalog.pdf",
+        "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf",
+      ]),
     );
     mockNavigation.items = [
       {
@@ -146,14 +149,19 @@ describe("MobileNavigationLinks with sub-items", () => {
             messageKey: "siteDescription",
             links: [
               {
-                key: "catalog",
-                href: "/downloads/catalog.pdf",
+                key: "catalog-encoded",
+                href: "/downloads/%63atalog.pdf?v=2#page=3",
                 messageKey: "home",
               },
               {
-                key: "specs",
-                href: "/downloads/specs.pdf?v=2#page=3",
+                key: "non-ascii-lowercase",
+                href: "/downloads/cat%c3%a1logo-%e8%b5%84%e6%96%99.pdf?lang=es#p2",
                 messageKey: "contactSales",
+              },
+              {
+                key: "non-ascii-raw",
+                href: "/downloads/catálogo-资料.pdf?lang=es#p3",
+                messageKey: "home",
               },
               {
                 key: "privacy",
@@ -195,13 +203,19 @@ describe("MobileNavigationLinks with sub-items", () => {
 
     expect(links).toEqual([
       {
-        href: "/downloads/catalog.pdf",
+        href: "/downloads/catalog.pdf?v=2#page=3",
         target: null,
         rel: null,
         current: null,
       },
       {
-        href: "/downloads/specs.pdf?v=2#page=3",
+        href: "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p2",
+        target: null,
+        rel: null,
+        current: null,
+      },
+      {
+        href: "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf?lang=es#p3",
         target: null,
         rel: null,
         current: null,
