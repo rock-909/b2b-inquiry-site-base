@@ -301,3 +301,142 @@ for (const path of ["/contact"] as const) {
     await expectAccessibleServerFieldErrors(page, path);
   });
 }
+
+test.describe("client-side pre-submit validation in en-US browser on /es/contact", () => {
+  test.use({ locale: "en-US" });
+
+  test("shows Spanish inline errors with 0 requests for empty fields and malformed email", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    const submissions: unknown[] = [];
+
+    await acceptCookieBannerIfVisible(page);
+    await page.route("**/api/inquiry", async (route) => {
+      submissions.push(route.request().postDataJSON());
+      await route.fulfill(
+        checkedInquiryStub({
+          status: 200,
+          body: { success: true, data: { referenceId: "unexpected" } },
+        }),
+      );
+    });
+
+    await page.goto("/es/contact");
+    const form = page.getByTestId("inquiry-form");
+    await form.scrollIntoViewIfNeeded();
+    const fullName = form.locator('input[name="fullName"]');
+    const email = form.locator('input[name="email"]');
+    const submit = form.getByRole("button", { name: "Enviar consulta" });
+    await expect(submit).toBeEnabled({ timeout: 15_000 });
+
+    // 空字段提交：不触发英文浏览器原生气泡，0 次网络请求，展示西语摘要与内联错误。
+    await submit.click();
+    expect(submissions).toHaveLength(0);
+    await expect(
+      form.getByText("Revisa los campos resaltados e inténtalo de nuevo."),
+    ).toBeVisible();
+    await expect(
+      form.getByText("El nombre completo es obligatorio"),
+    ).toBeVisible();
+    await expect(
+      form.getByText("La dirección de correo es obligatoria"),
+    ).toBeVisible();
+    await expect(fullName).toHaveAttribute("aria-invalid", "true");
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(fullName).toBeFocused();
+    await expect(submit).toBeEnabled();
+
+    // 非法邮箱提交：同样 0 次网络请求，焦点移到邮箱字段，草稿与提交按钮保持可用。
+    await fullName.fill("Alex Rivera");
+    await email.fill("not-an-email");
+    await submit.click();
+    expect(submissions).toHaveLength(0);
+    await expect(
+      form.getByText("Introduce una dirección de correo válida"),
+    ).toBeVisible();
+    await expect(fullName).not.toHaveAttribute("aria-invalid", "true");
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(email).toBeFocused();
+    await expect(fullName).toHaveValue("Alex Rivera");
+    await expect(email).toHaveValue("not-an-email");
+    await expect(submit).toBeEnabled();
+    expect(pageErrors).toEqual([]);
+  });
+});
+
+test("blocks whitespace-only name, dotless email, and formula-prefixed emails client-side without resetting Turnstile, then submits cleanly once fixed", async ({
+  page,
+}) => {
+  const selectors = buildCanarySelectors();
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const submissions: unknown[] = [];
+
+  await acceptCookieBannerIfVisible(page);
+  await page.route("**/api/inquiry", async (route) => {
+    submissions.push(route.request().postDataJSON());
+    await route.fulfill(
+      checkedInquiryStub({
+        status: 200,
+        body: {
+          success: true,
+          data: { referenceId: "e2e-client-valid-ref" },
+        },
+      }),
+    );
+  });
+
+  await page.goto("/contact");
+  const form = page.getByTestId("inquiry-form");
+  await form.scrollIntoViewIfNeeded();
+  const fullName = form.locator('input[name="fullName"]');
+  const email = form.locator('input[name="email"]');
+  const message = form.locator('textarea[name="message"]');
+  const submit = form.getByRole("button", { name: selectors.submitLabel });
+  await expect(submit).toBeEnabled({ timeout: 15_000 });
+
+  await message.fill("Synthetic inquiry draft");
+
+  // 空白姓名：HTML5 原生 required 会放行，但客户端校验必须在发请求前拦截。
+  await fullName.fill("   ");
+  await email.fill("alex@example.com");
+  await submit.click();
+  expect(submissions).toHaveLength(0);
+  await expect(form.getByText("Full name is required")).toBeVisible();
+  await expect(fullName).toHaveAttribute("aria-invalid", "true");
+  await expect(fullName).toHaveValue("   ");
+  await expect(message).toHaveValue("Synthetic inquiry draft");
+  await expect(submit).toBeEnabled();
+
+  // 无点号域名与表格公式前缀邮箱：均在本地拦截，0 次请求，Turnstile 不重置。
+  await fullName.fill("Alex Rivera");
+  for (const invalidEmail of [
+    "buyer@localhost",
+    "=lead@example.com",
+    "+lead@example.com",
+    "-lead@example.com",
+  ]) {
+    await email.fill(invalidEmail);
+    await submit.click();
+    expect(submissions).toHaveLength(0);
+    await expect(
+      form.getByText("Please enter a valid email address"),
+    ).toBeVisible();
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(email).toHaveValue(invalidEmail);
+    await expect(submit).toBeEnabled();
+  }
+
+  // 修正为合法合成数据后，直接复用当前有效 Turnstile 令牌完成唯一一次提交。
+  await email.fill("alex@example.com");
+  await submit.click();
+  expect(submissions).toHaveLength(1);
+  await expect(form.getByText(selectors.successPrefix)).toBeVisible();
+  await expect(form.getByText(/e2e-client-valid-ref/)).toBeVisible();
+  await expect(fullName).toHaveValue("");
+  await expect(email).toHaveValue("");
+  await expect(message).toHaveValue("");
+  expect(pageErrors).toEqual([]);
+});

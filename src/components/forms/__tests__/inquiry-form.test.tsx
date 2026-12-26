@@ -9,10 +9,15 @@ import {
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InquiryForm } from "@/components/forms/inquiry-form";
+import { createInquiryFormCopy } from "@/components/forms/inquiry-form-copy";
 import { InquiryFormStaticFallback } from "@/components/forms/inquiry-form-static-fallback";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import { getSourceMessages } from "@/lib/i18n/load-messages";
 import { createTestInquiryFormCopy } from "@/test/inquiry-test-messages";
-import { turnstileLabelsSpy } from "@/test/inquiry-turnstile-mock";
+import {
+  turnstileLabelsSpy,
+  turnstileWidgetResetSpy,
+} from "@/test/inquiry-turnstile-mock";
 import {
   getFormControls,
   renderInquiryForm,
@@ -260,8 +265,8 @@ describe("InquiryForm contract", () => {
 
     fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
     fireEvent.change(fullName, { target: { value: "Ada Buyer" } });
-    fireEvent.change(email, { target: { value: "not-an-email" } });
-    fireEvent.change(message, { target: { value: "x".repeat(2001) } });
+    fireEvent.change(email, { target: { value: "ada@example.com" } });
+    fireEvent.change(message, { target: { value: "Valid synthetic message" } });
 
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(
@@ -540,6 +545,210 @@ describe("InquiryForm contract", () => {
       .getByText(copy.errors.fieldSummary)
       .closest('[data-slot="status-callout"]');
     await waitFor(() => expect(document.activeElement).toBe(summaryCallout));
+  });
+
+  it("declares noValidate on the form while keeping semantic input attributes", () => {
+    const { container } = renderInquiryForm();
+    const { form, fullName, email, message } = getFormControls(container);
+
+    expect(form).toHaveAttribute("novalidate");
+    expect(fullName).toHaveAttribute("required");
+    expect(email).toHaveAttribute("required");
+    expect(email).toHaveAttribute("type", "email");
+    expect(email).toHaveAttribute("inputmode", "email");
+    expect(message).toHaveAttribute("maxlength", "2000");
+  });
+
+  it.each([
+    {
+      label: "empty required fields",
+      fullName: "",
+      email: "",
+      expectedFullNameError: "errors.fullName.required" as const,
+      expectedEmailError: "errors.email.required" as const,
+      expectedFocusField: "fullName" as const,
+    },
+    {
+      label: "whitespace-only fullName",
+      fullName: "   ",
+      email: "alex@example.com",
+      expectedFullNameError: "errors.fullName.required" as const,
+      expectedEmailError: null,
+      expectedFocusField: "fullName" as const,
+    },
+    {
+      label: "malformed email",
+      fullName: "Alex Rivera",
+      email: "not-an-email",
+      expectedFullNameError: null,
+      expectedEmailError: "errors.email.invalid" as const,
+      expectedFocusField: "email" as const,
+    },
+    {
+      label: "dotless domain email",
+      fullName: "Alex Rivera",
+      email: "buyer@localhost",
+      expectedFullNameError: null,
+      expectedEmailError: "errors.email.invalid" as const,
+      expectedFocusField: "email" as const,
+    },
+    {
+      label: "equals-prefixed email",
+      fullName: "Alex Rivera",
+      email: "=lead@example.com",
+      expectedFullNameError: null,
+      expectedEmailError: "errors.email.invalid" as const,
+      expectedFocusField: "email" as const,
+    },
+    {
+      label: "plus-prefixed email",
+      fullName: "Alex Rivera",
+      email: "+lead@example.com",
+      expectedFullNameError: null,
+      expectedEmailError: "errors.email.invalid" as const,
+      expectedFocusField: "email" as const,
+    },
+    {
+      label: "minus-prefixed email",
+      fullName: "Alex Rivera",
+      email: "-lead@example.com",
+      expectedFullNameError: null,
+      expectedEmailError: "errors.email.invalid" as const,
+      expectedFocusField: "email" as const,
+    },
+  ])(
+    "blocks $label client-side with 0 POST requests and 0 Turnstile resets",
+    async ({
+      fullName: fullNameValue,
+      email: emailValue,
+      expectedFullNameError,
+      expectedEmailError,
+      expectedFocusField,
+    }) => {
+      const { container, copy } = renderInquiryForm();
+      const { fullName, email, message, form } = getFormControls(container);
+
+      fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+      fireEvent.change(fullName, { target: { value: fullNameValue } });
+      fireEvent.change(email, { target: { value: emailValue } });
+      fireEvent.change(message, { target: { value: "Keep draft intact" } });
+
+      const submitButton = within(form).getByRole("button", {
+        name: copy.submit,
+      });
+      expect(submitButton).toBeEnabled();
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      // 本地拦截不得发网络请求，也不得重置尚未消耗的 Turnstile 令牌。
+      expect(fetch).not.toHaveBeenCalled();
+      expect(turnstileWidgetResetSpy).not.toHaveBeenCalled();
+      expect(submitButton).toBeEnabled();
+
+      // 草稿内容必须原样保留。
+      expect(fullName).toHaveValue(fullNameValue);
+      expect(email).toHaveValue(emailValue);
+      expect(message).toHaveValue("Keep draft intact");
+
+      // 展示站内本地化错误摘要与字段级无障碍绑定。
+      expect(screen.getByText(copy.errors.fieldSummary)).toBeInTheDocument();
+      if (expectedFullNameError) {
+        expect(fullName).toHaveAttribute("aria-invalid", "true");
+        expect(fullName).toHaveAttribute(
+          "aria-describedby",
+          "inquiry-full-name-error",
+        );
+        expect(
+          document.getElementById("inquiry-full-name-error"),
+        ).toHaveTextContent(copy.errors.fields[expectedFullNameError]);
+      } else {
+        expect(fullName).not.toHaveAttribute("aria-invalid");
+      }
+
+      if (expectedEmailError) {
+        expect(email).toHaveAttribute("aria-invalid", "true");
+        expect(email).toHaveAttribute(
+          "aria-describedby",
+          "inquiry-email-error",
+        );
+        expect(
+          document.getElementById("inquiry-email-error"),
+        ).toHaveTextContent(copy.errors.fields[expectedEmailError]);
+      } else {
+        expect(email).not.toHaveAttribute("aria-invalid");
+      }
+
+      const expectedFocusControl =
+        expectedFocusField === "fullName" ? fullName : email;
+      await waitFor(() =>
+        expect(document.activeElement).toBe(expectedFocusControl),
+      );
+    },
+  );
+
+  it("renders Spanish inline errors when locale copy is es and lets the buyer resubmit with the same Turnstile token", async () => {
+    const esMessages = getSourceMessages("es");
+    const esFormMessages = (
+      esMessages.inquiry as { form: Record<string, unknown> }
+    ).form;
+    const readEsMessage = (keyPath: string): string => {
+      const value = keyPath.split(".").reduce<unknown>((current, key) => {
+        if (typeof current !== "object" || current === null) return undefined;
+        return (current as Record<string, unknown>)[key];
+      }, esFormMessages);
+      if (typeof value !== "string") {
+        throw new Error(`Missing es inquiry message: ${keyPath}`);
+      }
+      return value;
+    };
+    const copy = createInquiryFormCopy(
+      readEsMessage,
+      "sales@example.invalid",
+      readEsMessage("privacyNotice"),
+    );
+    const fallback = <InquiryFormStaticFallback copy={copy} />;
+    const { container } = render(
+      <InquiryForm copy={copy} fallback={fallback} />,
+    );
+    const form = within(container).getByTestId("inquiry-form");
+    const fullName = within(form).getByLabelText(copy.fullName);
+    const email = within(form).getByLabelText(copy.email);
+
+    fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+    fireEvent.change(fullName, { target: { value: "   " } });
+    fireEvent.change(email, { target: { value: "not-an-email" } });
+
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(turnstileWidgetResetSpy).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Revisa los campos resaltados e inténtalo de nuevo."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("El nombre completo es obligatorio"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Introduce una dirección de correo válida"),
+    ).toBeInTheDocument();
+
+    // 修正输入后直接复用现有 Turnstile 令牌完成一次提交。
+    fireEvent.change(fullName, { target: { value: "Alex Rivera" } });
+    fireEvent.change(email, { target: { value: "alex@example.com" } });
+
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+    await screen.findByText(
+      `${copy.success} ${copy.referenceLabel}: inq-ref-1`,
+    );
   });
 });
 
