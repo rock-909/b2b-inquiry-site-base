@@ -1,12 +1,12 @@
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
 import {
   createInquiryFormCopy,
   type InquiryFormCopy,
 } from "@/components/forms/inquiry-form-copy";
+import type { Locale } from "@/types/content.types";
 
 type JsonObject = Record<string, unknown>;
-
-const enMessages = getSourceMessages("en");
 
 function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,26 +25,35 @@ function getNestedString(messages: JsonObject, keyPath: string): string {
   return value;
 }
 
-function getInquiryFormMessages(): JsonObject {
-  if (!isJsonObject(enMessages.inquiry)) {
+function getInquiryFormMessages(
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): JsonObject {
+  const sourceMessages = getSourceMessages(locale);
+  if (!isJsonObject(sourceMessages.inquiry)) {
     throw new Error("Missing inquiry messages");
   }
 
-  if (!isJsonObject(enMessages.inquiry.form)) {
+  if (!isJsonObject(sourceMessages.inquiry.form)) {
     throw new Error("Missing inquiry.form messages");
   }
 
-  return enMessages.inquiry.form;
+  return sourceMessages.inquiry.form;
 }
 
-export function getInquiryFormMessage(keyPath: string): string {
-  return getNestedString(getInquiryFormMessages(), keyPath);
+export function getInquiryFormMessage(
+  keyPath: string,
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): string {
+  return getNestedString(getInquiryFormMessages(locale), keyPath);
 }
 
-export function createTestInquiryFormCopy(): InquiryFormCopy {
+export function createTestInquiryFormCopy(
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): InquiryFormCopy {
+  const translate = (keyPath: string) => getInquiryFormMessage(keyPath, locale);
   return createInquiryFormCopy(
-    getInquiryFormMessage,
+    translate,
     "sales@example.invalid",
-    getInquiryFormMessage("privacyNotice"),
+    translate("privacyNotice"),
   );
 }
