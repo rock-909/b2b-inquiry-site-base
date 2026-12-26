@@ -341,3 +341,278 @@ describe("template placeholder files", () => {
     },
   );
 });
+
+describe("default home and contact template copy guard", () => {
+  const strictEnv: NodeJS.ProcessEnv = {
+    ...createValidProductionEnv(),
+    APP_ENV: "production",
+    PUBLIC_LAUNCH_STRICT: "true",
+  };
+
+  function createIsolatedSiteInput(
+    files: Record<string, string>,
+    locales?: readonly string[],
+  ) {
+    const input = createReadyInput();
+    for (const [file, content] of Object.entries(files)) {
+      const filePath = path.join(input.rootDir, file);
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- 写入本测试刚创建的临时目录
+      mkdirSync(path.dirname(filePath), { recursive: true });
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- 同上
+      writeFileSync(filePath, content);
+    }
+    return locales ? { ...input, locales } : input;
+  }
+
+  function createLocalesConfigSource(locales: readonly string[]) {
+    return `export const LOCALES_CONFIG = Object.freeze({ locales: Object.freeze(${JSON.stringify(locales)} as const), defaultLocale: ${JSON.stringify(locales[0])} as const } as const);\n`;
+  }
+
+  it.each([
+    {
+      label: "en default home.title",
+      locale: "en",
+      file: "messages/base/en/messages.json",
+      field: "home.title",
+      content: JSON.stringify({
+        home: {
+          title: "B2B inquiry site",
+          description: "Industrial valves made to order.",
+        },
+      }),
+    },
+    {
+      label: "en default home.title with extra whitespace and case change",
+      locale: "en",
+      file: "messages/base/en/messages.json",
+      field: "home.title",
+      content: JSON.stringify({
+        home: {
+          title: "  b2b   inquiry site  ",
+          description: "Industrial valves made to order.",
+        },
+      }),
+    },
+    {
+      label: "es default home.title",
+      locale: "es",
+      file: "messages/base/es/messages.json",
+      field: "home.title",
+      content: JSON.stringify({
+        home: {
+          title: "Sitio de consultas B2B",
+          description: "Válvulas industriales a medida.",
+        },
+      }),
+    },
+    {
+      label: "en default home.description",
+      locale: "en",
+      file: "messages/base/en/messages.json",
+      field: "home.description",
+      content: JSON.stringify({
+        home: {
+          title: "Acme Industrial Valves",
+          description:
+            "A starting point for a business website. Visit the contact page to prepare an inquiry.",
+        },
+      }),
+    },
+    {
+      label: "es default home.description",
+      locale: "es",
+      file: "messages/base/es/messages.json",
+      field: "home.description",
+      content: JSON.stringify({
+        home: {
+          title: "Válvulas Industriales Acme",
+          description:
+            "Un punto de partida para un sitio web empresarial. Visita la página de contacto para preparar una consulta.",
+        },
+      }),
+    },
+    {
+      label: "en unready contact page body copy",
+      locale: "en",
+      file: "src/content/pages/en/contact.ts",
+      field: "default.content",
+      content:
+        'export default { slug: "contact", content: "Use the **[inquiry form](/contact#inquiry)** below. This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
+    },
+    {
+      label: "es unready contact page body copy",
+      locale: "es",
+      file: "src/content/pages/es/contact.ts",
+      field: "default.content",
+      content:
+        'export default { slug: "contact", content: "Utiliza el **[formulario de consulta](/contact#inquiry)**. Este sitio de referencia no está listo para recibir consultas comerciales hasta que su responsable configure el envío y los datos de contacto." };\n',
+    },
+  ])(
+    "blocks $label for enabled locale $locale and reports locale and field path",
+    ({ locale, file, field, content }) => {
+      const result = validateProductionConfig(
+        strictEnv,
+        createIsolatedSiteInput({ [file]: content }, [locale]),
+      );
+
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain(file);
+      expect(result.errors[0]).toContain(`locale: ${locale}`);
+      expect(result.errors[0]).toContain(field);
+      expect(result.errors.every(isSentinelBlocker)).toBe(true);
+    },
+  );
+
+  it("allows normal business copy and reasonably similar copy without false positives", () => {
+    const result = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        {
+          "messages/base/en/messages.json": JSON.stringify({
+            home: {
+              title: "Acme B2B inquiry site",
+              description:
+                "A trusted starting point for industrial valve procurement and global quotes.",
+            },
+          }),
+          "messages/base/es/messages.json": JSON.stringify({
+            home: {
+              title: "Sitio de consultas B2B de Aceros Norte",
+              description:
+                "Un punto de partida para cotizaciones industriales y pedidos mayoristas.",
+            },
+          }),
+          "src/content/pages/en/contact.ts":
+            '// Previously: This reference site is not ready to receive business inquiries\nexport default { slug: "contact", content: "Use the inquiry form below. This site is ready to receive business inquiries from global distributors." };\n',
+          "src/content/pages/es/contact.ts":
+            'export default { slug: "contact", content: "Utiliza el formulario de consulta. Este sitio está listo para recibir consultas comerciales de distribuidores." };\n',
+        },
+        ["en", "es"],
+      ),
+    );
+
+    expect(result.errors).toEqual([]);
+  });
+
+  // 从站点根目录的 locales-config.ts 读取启用语言：未启用语言的残余模板文件不能误报。
+  it("ignores residual template files in disabled locales for single-locale sites", () => {
+    const enOnlyResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["en"]),
+        "messages/base/en/messages.json": JSON.stringify({
+          home: {
+            title: "Acme Industrial Valves",
+            description: "Precision valves and fluid control systems.",
+          },
+        }),
+        "src/content/pages/en/contact.ts":
+          'export default { slug: "contact", content: "Contact our engineering desk for quotations." };\n',
+        "messages/base/es/messages.json": JSON.stringify({
+          home: {
+            metadata: {
+              description:
+                "Un sitio de referencia de consultas B2B no destinado a producción.",
+            },
+            title: "Sitio de consultas B2B",
+            description:
+              "Un punto de partida para un sitio web empresarial. Visita la página de contacto para preparar una consulta.",
+          },
+        }),
+        "src/content/pages/es/contact.ts":
+          'export default { slug: "contact", content: "Este sitio de referencia no está listo para recibir consultas comerciales." };\n',
+      }),
+    );
+
+    expect(enOnlyResult.errors).toEqual([]);
+
+    const esOnlyResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["es"]),
+        "messages/base/es/messages.json": JSON.stringify({
+          home: {
+            title: "Válvulas Industriales Acme",
+            description: "Válvulas de precisión para industria pesada.",
+          },
+        }),
+        "src/content/pages/es/contact.ts":
+          'export default { slug: "contact", content: "Contacta con nuestro equipo técnico para presupuestos." };\n',
+        "messages/base/en/messages.json": JSON.stringify({
+          home: {
+            title: "B2B inquiry site",
+            description: "A starting point for a business website.",
+          },
+        }),
+        "src/content/pages/en/contact.ts":
+          'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries." };\n',
+      }),
+    );
+
+    expect(esOnlyResult.errors).toEqual([]);
+  });
+
+  it("does not require en or es to exist when a site enables another locale", () => {
+    const result = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["fr"]),
+        "messages/base/fr/messages.json": JSON.stringify({
+          home: {
+            title: "Vannes Industrielles Acme",
+            description: "Solutions de contrôle de fluides pour l'industrie.",
+          },
+        }),
+        "src/content/pages/fr/contact.ts":
+          'export default { slug: "contact", content: "Contactez notre équipe commerciale." };\n',
+      }),
+    );
+
+    expect(result.errors).toEqual([]);
+  });
+
+  it("preserves default dev mode and non-strict mode without blocking errors", () => {
+    const defaultTemplateFiles = {
+      "messages/base/en/messages.json": JSON.stringify({
+        home: {
+          title: "B2B inquiry site",
+          description:
+            "A starting point for a business website. Visit the contact page to prepare an inquiry.",
+        },
+      }),
+      "src/content/pages/en/contact.ts":
+        'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries." };\n',
+    };
+
+    const devResult = validateProductionConfig(
+      { NODE_ENV: "development" },
+      createIsolatedSiteInput(defaultTemplateFiles, ["en"]),
+    );
+    expect(devResult.errors).toEqual([]);
+    expect(devResult.warnings).toEqual([]);
+
+    const nonStrictPreviewResult = validateProductionConfig(
+      { NODE_ENV: "production", APP_ENV: "preview" },
+      createIsolatedSiteInput(defaultTemplateFiles, ["en"]),
+    );
+    expect(nonStrictPreviewResult.errors).toEqual([]);
+    expect(nonStrictPreviewResult.warnings).toEqual([]);
+
+    const warningOnlyResult = validateProductionConfig(
+      {
+        NODE_ENV: "production",
+        APP_ENV: "preview",
+        VALIDATE_PUBLIC_LAUNCH_CONTENT: "true",
+      },
+      createIsolatedSiteInput(defaultTemplateFiles, ["en"]),
+    );
+    expect(warningOnlyResult.errors).toEqual([]);
+    expect(warningOnlyResult.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("home.title"),
+        expect.stringContaining("home.description"),
+        expect.stringContaining("default.content"),
+      ]),
+    );
+  });
+});
