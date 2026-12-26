@@ -13,6 +13,7 @@ import { useLocale } from "next-intl";
 import { InquiryFormFields } from "@/components/forms/inquiry-form-fields";
 import type { InquiryFormCopy } from "@/components/forms/inquiry-form-copy";
 import { InquiryFormStatus } from "@/components/forms/inquiry-form-status";
+import { validateInquiryFormData } from "@/components/forms/inquiry-client-validation";
 import { createInquiryPayload } from "@/components/forms/inquiry-payload";
 import {
   decodeInquirySubmitState,
@@ -431,7 +432,18 @@ function InquiryFormLive({ copy }: { copy: InquiryFormCopy }) {
       return;
     }
 
-    submit(new FormData(event.currentTarget)).catch(() => undefined);
+    const formData = new FormData(event.currentTarget);
+    const clientFieldDetails = validateInquiryFormData(formData);
+    if (clientFieldDetails.length > 0) {
+      setDisplayState({
+        status: "error",
+        errorKind: "field",
+        fieldDetails: clientFieldDetails,
+      });
+      return;
+    }
+
+    submit(formData).catch(() => undefined);
   };
 
   const ariaLabel = copy.contactAriaLabel;
@@ -449,6 +461,7 @@ function InquiryFormLive({ copy }: { copy: InquiryFormCopy }) {
         data-analytics-event="contact_submit"
         data-lead-path="api-inquiry"
         data-testid="inquiry-form"
+        noValidate
         onInput={(event) => saveInquiryDraft(event.currentTarget)}
         onSubmit={handleSubmit}
       >

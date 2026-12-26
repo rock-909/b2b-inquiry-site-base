@@ -31,11 +31,11 @@ function getInquiryFormMessages(
   const messages = getSourceMessages(locale);
 
   if (!isJsonObject(messages.inquiry)) {
-    throw new Error("Missing inquiry messages");
+    throw new Error(`Missing inquiry messages for locale: ${locale}`);
   }
 
   if (!isJsonObject(messages.inquiry.form)) {
-    throw new Error("Missing inquiry.form messages");
+    throw new Error(`Missing inquiry.form messages for locale: ${locale}`);
   }
 
   return messages.inquiry.form;

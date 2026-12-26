@@ -1,7 +1,7 @@
 import { render, within } from "@testing-library/react";
 import { InquiryForm } from "@/components/forms/inquiry-form";
-import { InquiryFormStaticFallback } from "@/components/forms/inquiry-form-static-fallback";
 import type { InquiryFormCopy } from "@/components/forms/inquiry-form-copy";
+import { InquiryFormStaticFallback } from "@/components/forms/inquiry-form-static-fallback";
 import { createTestInquiryFormCopy } from "@/test/inquiry-test-messages";
 import type { Locale } from "@/types/content.types";
 
@@ -20,24 +20,17 @@ export function renderInquiryForm(options?: {
   return { copy, ...utils };
 }
 
-function startsWithLabel(prefix: string) {
-  const normalizedPrefix = prefix.toLowerCase();
-  return (content: string) =>
-    content.trim().toLowerCase().startsWith(normalizedPrefix);
-}
-
 export function getFormControls(
   container: HTMLElement,
-  copy: Pick<
-    InquiryFormCopy,
-    "fullName" | "email" | "message"
-  > = createTestInquiryFormCopy(),
+  copy: InquiryFormCopy = createTestInquiryFormCopy(),
 ) {
   const form = within(container).getByTestId("inquiry-form");
   return {
     form,
-    fullName: within(form).getByLabelText(startsWithLabel(copy.fullName)),
-    email: within(form).getByLabelText(startsWithLabel(copy.email)),
-    message: within(form).getByLabelText(startsWithLabel(copy.message)),
+    fullName: within(form).getByLabelText(copy.fullName, { exact: true }),
+    email: within(form).getByLabelText(copy.email, { exact: true }),
+    message: within(form).getByLabelText(`${copy.message} (${copy.optional})`, {
+      exact: true,
+    }),
   };
 }
