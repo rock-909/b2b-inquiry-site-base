@@ -15,9 +15,23 @@ import { Button } from "@/components/ui/button";
 const CSS_VAR_BANNER_HEIGHT = "--cookie-banner-height";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
 const SHORT_VIEWPORT_MEDIA_QUERY = "(max-height: 480px)";
+// 允许长文案或大字号下按钮在卡片宽度内自然换行，不裁切、不缩小字号。
+const WRAPPABLE_BUTTON_CLASS =
+  "h-auto min-h-[var(--button-height-sm)] min-w-0 max-w-full shrink py-1 text-center whitespace-normal [overflow-wrap:anywhere]";
+// 拒绝与允许保持完全一致的按钮样式与伸缩规则：宽度足够时并排，不足时自动折成单列等宽。
+const EQUAL_ACTION_BUTTON_CLASS = `${WRAPPABLE_BUTTON_CLASS} flex-[1_0_auto]`;
 
 export interface CookieBannerHandle {
   reveal: () => void;
+}
+
+interface CookieBannerProps {
+  ref?: Ref<CookieBannerHandle>;
+  /** 服务端输出时隐藏，html[data-consent-pending] 可在首帧让它显示。 */
+  hidden?: boolean;
+  onAccept: () => void;
+  onReject: () => void;
+  onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
 }
 
 function useBannerHeightCssVar(bannerRef: RefObject<HTMLDivElement | null>) {
@@ -52,14 +66,7 @@ export function CookieBanner({
   onAccept,
   onReject,
   onSave,
-}: {
-  ref?: Ref<CookieBannerHandle>;
-  /** 服务端输出时隐藏，html[data-consent-pending] 可在首帧让它显示。 */
-  hidden?: boolean;
-  onAccept: () => void;
-  onReject: () => void;
-  onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
-}) {
+}: CookieBannerProps) {
   const t = useTranslations("cookie");
   const [analytics, setAnalytics] = useState(false);
   const [advertising, setAdvertising] = useState(false);
@@ -95,7 +102,7 @@ export function CookieBanner({
       // 在 body 的文档流里贴住窗口底部：短页面上卡片自己的盒子把页脚托在它上方，
       // 首帧就占好位置，不再由脚本量高后给页脚加内边距。sm 起 -mt-5/mb-5 抵消，
       // 占位仍等于卡片高度，卡片离窗口底 20px、上沿盖住页脚底部 20px 的留白。
-      className="sticky bottom-0 z-40 shrink-0 border-t border-border bg-popover text-popover-foreground shadow-lg animate-in [animation-duration:200ms] [animation-timing-function:var(--ease-out-strong)] fade-in-0 slide-in-from-bottom-2 sm:bottom-5 sm:-mt-5 sm:mr-5 sm:mb-5 sm:w-[30rem] sm:self-end sm:rounded-[var(--card-radius)] sm:border lg:mr-0 lg:ml-5 lg:self-start"
+      className="sticky bottom-0 z-40 shrink-0 border-t border-border bg-popover text-popover-foreground shadow-lg animate-in [animation-duration:200ms] [animation-timing-function:var(--ease-out-strong)] fade-in-0 slide-in-from-bottom-2 sm:bottom-5 sm:-mt-5 sm:mr-5 sm:mb-5 sm:w-[30rem] sm:max-w-[calc(100%-2.5rem)] sm:self-end sm:rounded-[var(--card-radius)] sm:border lg:mr-0 lg:ml-5 lg:self-start"
     >
       <div className="flex flex-col gap-2 p-3 sm:gap-3 sm:p-4">
         <p className="text-[13px] leading-5 text-muted-foreground">
@@ -129,31 +136,46 @@ export function CookieBanner({
                 {t("advertising")}
               </label>
             </div>
-            <Button variant="outline" size="sm" onClick={save}>
+            <Button
+              variant="outline"
+              size="sm"
+              className={WRAPPABLE_BUTTON_CLASS}
+              onClick={save}
+            >
               {t("saveChoices")}
             </Button>
           </div>
         ) : null}
         {/* 拒绝与允许同级同样式（GDPR 要求拒绝和同意一样容易）；分类选择收进「自定义」。 */}
         {/* 手机上「自定义」是行首的文字链接，与两个按钮同一行，卡片少占一行；sm 起恢复描边按钮。 */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:flex-nowrap sm:justify-between">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:justify-between">
           <Button
             ref={firstActionRef}
             variant="outline"
             size="sm"
-            className="max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground"
+            className={`${WRAPPABLE_BUTTON_CLASS} max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground`}
             aria-controls={CATEGORY_PANEL_ID}
             aria-expanded={customizing}
             onClick={() => setCustomizing((open) => !open)}
           >
             {t("customize")}
           </Button>
-          {/* 两列等宽且不窄于较长的按钮文字；一行放不下时整组换到下一行。 */}
-          <div className="grid flex-1 grid-cols-[1fr_1fr] gap-2 sm:flex-none">
-            <Button variant="outline" size="sm" onClick={onReject}>
+          {/* 宽度充足时拒绝与允许并排等比伸缩；窄屏或大字号放不下时自然折成单列满宽，避免横向溢出。 */}
+          <div className="flex max-w-full grow flex-wrap gap-2 sm:grow-0">
+            <Button
+              variant="outline"
+              size="sm"
+              className={EQUAL_ACTION_BUTTON_CLASS}
+              onClick={onReject}
+            >
               {t("rejectAll")}
             </Button>
-            <Button variant="outline" size="sm" onClick={onAccept}>
+            <Button
+              variant="outline"
+              size="sm"
+              className={EQUAL_ACTION_BUTTON_CLASS}
+              onClick={onAccept}
+            >
               {t("acceptAll")}
             </Button>
           </div>

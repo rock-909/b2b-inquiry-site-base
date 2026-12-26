@@ -32,6 +32,10 @@ describe("CookieBanner", () => {
     const accept = screen.getByRole("button", { name: t("cookie.acceptAll") });
     const reject = screen.getByRole("button", { name: t("cookie.rejectAll") });
     expect(accept.className).toBe(reject.className);
+    // 按钮组需支持窄屏/大字号下自然折行，禁止用 overflow-hidden 裁切按钮文案。
+    expect(accept.parentElement?.className).toContain("flex-wrap");
+    expect(accept.className).toContain("whitespace-normal");
+    expect(accept.className).not.toContain("overflow-hidden");
 
     click(t("cookie.acceptAll"));
     click(t("cookie.rejectAll"));
