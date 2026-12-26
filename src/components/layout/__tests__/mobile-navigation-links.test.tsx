@@ -11,7 +11,7 @@
  * closing, keyboard) and the toggle button live in mobile-navigation.test.tsx.
  */
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useTranslations } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,10 +58,6 @@ vi.mock("@/i18n/routing", () => ({
 const messages = getFlatMessages();
 const HOME_LABEL = lookupMessage(messages, "navigation.home");
 const CTA_LABEL = lookupMessage(messages, "navigation.contactSales");
-const CONTACT_LABEL = lookupMessage(
-  messages,
-  "footer.sections.navigation.contact",
-);
 
 function getExpectedNavigationLinks(items: readonly SiteNavigationItem[]) {
   return items.flatMap((item) => {
@@ -107,11 +103,16 @@ describe("MobileNavigationLinks", () => {
     // renderToStaticMarkup proves the list works with no client runtime and
     // exposes no interactive drawer state (aria-expanded lives on the button).
     const html = renderToStaticMarkup(<MobileNavigationLinks />);
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const nav = within(container).getByRole("navigation");
+    const links = within(nav).getAllByRole("link");
 
-    expect(html).toContain(HOME_LABEL);
-    expect(html).toContain(CTA_LABEL);
-    expect(html).toContain('href="/"');
-    expect(html).not.toContain("aria-expanded");
+    expect(links[0]).toHaveAccessibleName(HOME_LABEL);
+    expect(links[0]).toHaveAttribute("href", "/");
+    expect(links.at(-1)).toHaveAccessibleName(CTA_LABEL);
+    expect(links.at(-1)).toHaveAttribute("href", "/contact");
+    expect(container.querySelector("[aria-expanded]")).toBeNull();
   });
 
   it("uses the accessibility mobile navigation label on the nav landmark", () => {
@@ -147,8 +148,8 @@ describe("MobileNavigationLinks", () => {
     expect(links[0]).toHaveAttribute("href", "/");
     // The link list is exactly the flattened nav links plus a single contact CTA.
     expect(links).toHaveLength(expectedLinks.length + 1);
-    // "Contact" is only ever the CTA, never a standalone nav item.
-    expect(screen.queryByRole("link", { name: CONTACT_LABEL })).toBeNull();
+    // "/contact" is only ever the trailing CTA, never a standalone nav item.
+    expect(linkHrefs.slice(0, -1)).not.toContain("/contact");
     expect(linkHrefs.filter((href) => href === "/contact")).toHaveLength(1);
   });
 
@@ -197,7 +198,7 @@ describe("MobileNavigationLinks", () => {
       languageLabel,
     );
     expect(
-      container.querySelector(`ul[aria-label="${siteDescriptionLabel}"]`),
+      screen.getByRole("list", { name: siteDescriptionLabel }),
     ).toBeInTheDocument();
 
     const links = screen.getAllByRole("link");
