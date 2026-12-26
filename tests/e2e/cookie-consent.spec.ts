@@ -2,7 +2,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
-import { DEFAULT_LOCALE, getLocaleMessages } from "./site-page-cases";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+} from "./site-page-cases";
+
+const CONTACT_PATH = localizePath(DEFAULT_LOCALE, "/contact");
 
 // 横幅只在构建时配置了 GA 才渲染；E2E 构建用假 ID 打开它。
 test.use({ viewport: { width: 390, height: 844 } });
@@ -56,9 +62,9 @@ test.describe("on a small phone", () => {
       await page.keyboard.press("Tab");
       const stop = await page.evaluate(() => {
         const element = document.activeElement;
-        // 焦点进入同意卡片，说明页面里的停点已经走完。
+        // 焦点进入同意卡片，说明页面里的停点已经走完（不能用泛化的 [role="region"]，以免被顶部语言建议条提前截断）。
         if (!(element instanceof HTMLElement)) return null;
-        if (element.closest('[role="region"]')) return null;
+        if (element.closest("[data-cookie-banner]")) return null;
         const rect = element.getBoundingClientRect();
         const hit = document.elementFromPoint(
           rect.left + rect.width / 2,
@@ -337,4 +343,429 @@ test.describe("home page streamed in two chunks split after the footer", () => {
     const total = shifts.reduce((sum, shift) => sum + shift.value, 0);
     expect(total, JSON.stringify(shifts)).toBeLessThan(0.01);
   });
+});
+
+async function assertShortViewportTabTraversal(
+  page: import("@playwright/test").Page,
+) {
+  const obscuredStops: string[] = [];
+  let reachedMain = false;
+  let reachedFooter = false;
+  let reachedBanner = false;
+
+  for (let press = 0; press < 80; press += 1) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || focused === document.body) {
+        return null;
+      }
+      const rects = Array.from(focused.getClientRects());
+      const boxes =
+        rects.length > 0 ? rects : [focused.getBoundingClientRect()];
+      const unoccluded = boxes.some((rect) => {
+        const left = Math.max(rect.left, 0);
+        const right = Math.min(rect.right, window.innerWidth);
+        const top = Math.max(rect.top, 0);
+        const bottom = Math.min(rect.bottom, window.innerHeight);
+        if (right - left < 1 || bottom - top < 1) return false;
+        const hit = document.elementFromPoint(
+          (left + right) / 2,
+          (top + bottom) / 2,
+        );
+        return hit !== null && focused.contains(hit);
+      });
+      return {
+        inMain: focused.closest("main") !== null,
+        inFooter: focused.closest("footer") !== null,
+        inBanner: focused.closest("[data-cookie-banner]") !== null,
+        name: `${focused.tagName} ${focused.getAttribute("aria-label") || focused.getAttribute("name") || focused.textContent?.trim() || ""}`,
+        unoccluded,
+      };
+    });
+    if (!stop) continue;
+    if (stop.inMain) reachedMain = true;
+    if (stop.inFooter) reachedFooter = true;
+    if (stop.inBanner) reachedBanner = true;
+    if (!stop.unoccluded) obscuredStops.push(stop.name);
+    if (reachedBanner && !stop.inBanner) break;
+  }
+
+  expect(reachedMain).toBe(true);
+  expect(reachedFooter).toBe(true);
+  expect(reachedBanner).toBe(true);
+  expect(obscuredStops).toEqual([]);
+}
+
+test.describe("short-viewport usability and normal-height preservation", () => {
+  for (const viewport of [
+    // 640x360 等效 1280x720 下 200% 缩放；568x320 为低高度横屏手机。
+    { name: "640x360 (200% zoom equivalent)", width: 640, height: 360 },
+    { name: "568x320 (short landscape mobile)", width: 568, height: 320 },
+  ] as const) {
+    test(`unsticks header and cookie banner at ${viewport.name} so preferences, form, and Tab focus stay unoccluded`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await page.goto(CONTACT_PATH);
+      const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+      const banner = page.getByRole("region", { name: cookie.title });
+      await expect(banner).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: theme.switchToSystem }),
+      ).toBeEnabled();
+
+      // 首访不抢焦：初始加载后焦点不应落入同意卡片。
+      const initialFocusInBanner = await page.evaluate(
+        () => document.activeElement?.closest("[data-cookie-banner]") !== null,
+      );
+      expect(initialFocusInBanner).toBe(false);
+
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            getComputedStyle(document.documentElement)
+              .getPropertyValue("--cookie-banner-height")
+              .trim(),
+          ),
+        )
+        .toBe("0px");
+
+      const layout = await page.evaluate(() => {
+        const html = getComputedStyle(document.documentElement);
+        const header = getComputedStyle(document.querySelector("header")!);
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const bannerStyle = getComputedStyle(bannerEl);
+        return {
+          headerPosition: header.position,
+          bannerPosition: bannerStyle.position,
+          bannerOverflowY: bannerStyle.overflowY,
+          bannerMarginTop: bannerStyle.marginTop,
+          scrollPaddingTop: html.scrollPaddingTop,
+          scrollPaddingBottom: html.scrollPaddingBottom,
+          hasHorizontalOverflow:
+            document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+
+      expect(layout.headerPosition).toBe("relative");
+      expect(layout.bannerPosition).toBe("static");
+      expect(layout.bannerOverflowY).toBe("visible");
+      expect(layout.bannerMarginTop).toBe("0px");
+      expect(layout.scrollPaddingTop).toBe("0px");
+      expect(layout.scrollPaddingBottom).toBe("0px");
+      expect(layout.hasHorizontalOverflow).toBe(false);
+
+      // 展开偏好设置并验证所有控件可见、可到达，且无嵌套滚动陷阱。
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      const analyticsCheckbox = banner.getByRole("checkbox", {
+        name: cookie.analytics,
+      });
+      const advertisingCheckbox = banner.getByRole("checkbox", {
+        name: cookie.advertising,
+      });
+      await expect(analyticsCheckbox).toBeVisible();
+      await expect(advertisingCheckbox).toBeVisible();
+
+      const expandedMetrics = await page.evaluate(() => {
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const bannerStyle = getComputedStyle(bannerEl);
+        return {
+          overflowY: bannerStyle.overflowY,
+          hasNestedScrollTrap:
+            bannerEl.scrollHeight > bannerEl.clientHeight + 1,
+          hasHorizontalOverflow:
+            document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(expandedMetrics.overflowY).toBe("visible");
+      expect(expandedMetrics.hasNestedScrollTrap).toBe(false);
+      expect(expandedMetrics.hasHorizontalOverflow).toBe(false);
+
+      const controls = [
+        banner.getByRole("link", { name: cookie.learnMore }),
+        analyticsCheckbox,
+        advertisingCheckbox,
+        banner.getByRole("button", { name: cookie.saveChoices }),
+        banner.getByRole("button", { name: cookie.customize }),
+        banner.getByRole("button", { name: cookie.rejectAll }),
+        banner.getByRole("button", { name: cookie.acceptAll }),
+      ];
+      for (const control of controls) {
+        await control.focus();
+        const visibleInViewport = await control.evaluate((element) => {
+          const rects = Array.from(element.getClientRects());
+          const boxes =
+            rects.length > 0 ? rects : [element.getBoundingClientRect()];
+          return boxes.some((rect) => {
+            const left = Math.max(rect.left, 0);
+            const right = Math.min(rect.right, window.innerWidth);
+            const top = Math.max(rect.top, 0);
+            const bottom = Math.min(rect.bottom, window.innerHeight);
+            if (right - left < 1 || bottom - top < 1) return false;
+            const hit = document.elementFromPoint(
+              (left + right) / 2,
+              (top + bottom) / 2,
+            );
+            return hit !== null && element.contains(hit);
+          });
+        });
+        expect(visibleInViewport).toBe(true);
+      }
+
+      // 首访按 Tab 依次经过页头、主表单、页脚与同意卡片：
+      // 每个获焦控件都必须落在视窗内并通过中心命中测试。
+      await page.goto(CONTACT_PATH);
+      await expect(banner).toBeVisible();
+      await assertShortViewportTabTraversal(page);
+
+      // 切换开关、保存同意、验证持久化，并在两种状态下从页脚重开。
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      await banner.getByRole("checkbox", { name: cookie.analytics }).check();
+      await banner.getByRole("button", { name: cookie.saveChoices }).click();
+      await expect(banner).toBeHidden();
+
+      const storedConsent = await page.evaluate(() =>
+        JSON.parse(window.localStorage.getItem("cookie-consent") ?? "null"),
+      );
+      expect(storedConsent?.consent).toEqual({
+        necessary: true,
+        analytics: true,
+        advertising: false,
+      });
+
+      await page.getByRole("button", { name: cookie.settings }).click();
+      await expect(banner).toBeVisible();
+    });
+
+    for (const activation of ["Enter", "click"] as const) {
+      test(`reveals and focuses cookie controls when reopened via ${activation} at ${viewport.name} (unselected and saved)`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({
+          width: viewport.width,
+          height: viewport.height,
+        });
+        await page.goto(CONTACT_PATH);
+        const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+        const banner = page.getByRole("region", { name: cookie.title });
+        const settingsButton = page.getByRole("button", {
+          name: cookie.settings,
+        });
+        const customizeButton = banner.getByRole("button", {
+          name: cookie.customize,
+        });
+        await expect(banner).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: theme.switchToSystem }),
+        ).toBeEnabled();
+
+        // 首访不抢焦：初始加载后焦点不应落入同意卡片。
+        const initialFocusInBanner = await page.evaluate(
+          () =>
+            document.activeElement?.closest("[data-cookie-banner]") !== null,
+        );
+        expect(initialFocusInBanner).toBe(false);
+
+        const positionSettingsAtViewportBottom = async (
+          expectBannerOffscreenBelow: boolean,
+        ) => {
+          const state = await settingsButton.evaluate((button, checkBanner) => {
+            const buttonRect = button.getBoundingClientRect();
+            const targetScrollY =
+              window.scrollY + buttonRect.bottom - window.innerHeight + 8;
+            window.scrollTo(0, Math.max(0, targetScrollY));
+            const afterButton = button.getBoundingClientRect();
+            const buttonInViewport =
+              afterButton.top >= 0 && afterButton.bottom <= window.innerHeight;
+            const hit = buttonInViewport
+              ? document.elementFromPoint(
+                  afterButton.left + afterButton.width / 2,
+                  afterButton.top + afterButton.height / 2,
+                )
+              : null;
+            const bannerEl = document.querySelector<HTMLElement>(
+              "[data-cookie-banner]",
+            );
+            const bannerOffscreenBelow =
+              checkBanner && bannerEl !== null
+                ? bannerEl.getBoundingClientRect().top >= window.innerHeight
+                : null;
+            return {
+              buttonInViewport,
+              buttonHitSelf: hit !== null && button.contains(hit),
+              bannerOffscreenBelow,
+            };
+          }, expectBannerOffscreenBelow);
+          expect(state.buttonInViewport).toBe(true);
+          expect(state.buttonHitSelf).toBe(true);
+          if (expectBannerOffscreenBelow) {
+            expect(state.bannerOffscreenBelow).toBe(true);
+          }
+        };
+
+        const activateSettingsButton = async () => {
+          if (activation === "Enter") {
+            await settingsButton.evaluate((button) => {
+              (button as HTMLElement).focus({ preventScroll: true });
+            });
+            await page.keyboard.press("Enter");
+            return;
+          }
+          // 鼠标点击：页脚按钮已在视窗下缘且可命中，直接点击触发重开。
+          await settingsButton.click();
+        };
+
+        const assertFocusedCustomizeInViewportAndOperable = async () => {
+          await expect(customizeButton).toBeFocused();
+          const state = await customizeButton.evaluate((element) => {
+            const rect = element.getBoundingClientRect();
+            const left = Math.max(rect.left, 0);
+            const right = Math.min(rect.right, window.innerWidth);
+            const top = Math.max(rect.top, 0);
+            const bottom = Math.min(rect.bottom, window.innerHeight);
+            const inViewport =
+              rect.top >= 0 &&
+              rect.bottom <= window.innerHeight &&
+              right - left >= 1 &&
+              bottom - top >= 1;
+            const hit = inViewport
+              ? document.elementFromPoint(
+                  (left + right) / 2,
+                  (top + bottom) / 2,
+                )
+              : null;
+            return {
+              inViewport,
+              hitSelf: hit !== null && element.contains(hit),
+            };
+          });
+          expect(state.inViewport).toBe(true);
+          expect(state.hitSelf).toBe(true);
+
+          // 获焦后按对应方式激活「自定义」，验证分类偏好复选框展开且可见。
+          if (activation === "Enter") {
+            await page.keyboard.press("Enter");
+          } else {
+            await customizeButton.click();
+          }
+          await expect(
+            banner.getByRole("checkbox", { name: cookie.analytics }),
+          ).toBeVisible();
+        };
+
+        // 场景 1：首次未选，把页脚「Cookie settings」滚到视窗下缘、卡片仍在屏外时触发重开。
+        await positionSettingsAtViewportBottom(true);
+        await activateSettingsButton();
+        await assertFocusedCustomizeInViewportAndOperable();
+
+        // 场景 2：已有选择后重开，把页脚「Cookie settings」滚到视窗下缘时触发重开。
+        await banner.getByRole("button", { name: cookie.acceptAll }).click();
+        await expect(banner).toBeHidden();
+
+        await positionSettingsAtViewportBottom(false);
+        await activateSettingsButton();
+        await expect(banner).toBeVisible();
+        await assertFocusedCustomizeInViewportAndOperable();
+      });
+    }
+  }
+
+  for (const viewport of [
+    { name: "narrow mobile (320px)", width: 320, minHeight: 568 },
+    { name: "normal desktop (1280px)", width: 1280, minHeight: 800 },
+  ] as const) {
+    test(`preserves sticky header and cookie banner layout when space is sufficient on ${viewport.name}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.minHeight,
+      });
+      await page.goto(CONTACT_PATH);
+      const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+      const banner = page.getByRole("region", { name: cookie.title });
+      await expect(banner).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: theme.switchToSystem }),
+      ).toBeEnabled();
+
+      // 按当前站点实际文案渲染后的页头与卡片高度动态确定足以保持粘性布局的最小视口高度，
+      // 避免派生站配置更长说明文案时因正确回落文档流而在固定 568px/800px 高度误红。
+      const requiredStickyHeight = await page.evaluate(() => {
+        const root = document.documentElement;
+        const header = document.querySelector<HTMLElement>("body > header");
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const headerHeight = header ? header.getBoundingClientRect().height : 0;
+        const bannerHeight = bannerEl.getBoundingClientRect().height;
+        const bottomOffset =
+          Number.parseFloat(getComputedStyle(bannerEl).marginBottom) || 0;
+        const rootFontSize =
+          Number.parseFloat(getComputedStyle(root).fontSize) || 16;
+        return Math.ceil(
+          headerHeight + bannerHeight + bottomOffset + rootFontSize * 12 + 32,
+        );
+      });
+      const targetHeight = Math.max(viewport.minHeight, requiredStickyHeight);
+      if (targetHeight > viewport.minHeight) {
+        await page.setViewportSize({
+          width: viewport.width,
+          height: targetHeight,
+        });
+      }
+
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Number.parseFloat(
+              getComputedStyle(document.documentElement).getPropertyValue(
+                "--cookie-banner-height",
+              ),
+            ),
+          ),
+        )
+        .toBeGreaterThan(0);
+
+      const layout = await page.evaluate(() => {
+        const html = getComputedStyle(document.documentElement);
+        const header = getComputedStyle(document.querySelector("header")!);
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const bannerStyle = getComputedStyle(bannerEl);
+        return {
+          headerPosition: header.position,
+          bannerPosition: bannerStyle.position,
+          scrollPaddingTop: Number.parseFloat(html.scrollPaddingTop),
+          scrollPaddingBottom: Number.parseFloat(html.scrollPaddingBottom),
+          hasHorizontalOverflow:
+            document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+
+      expect(layout.headerPosition).toBe("sticky");
+      expect(layout.bannerPosition).toBe("sticky");
+      expect(layout.scrollPaddingTop).toBeGreaterThan(0);
+      expect(layout.scrollPaddingBottom).toBeGreaterThan(0);
+      expect(layout.hasHorizontalOverflow).toBe(false);
+
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      await expect(
+        banner.getByRole("checkbox", { name: cookie.analytics }),
+      ).toBeVisible();
+      const overflowAfterExpand = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      );
+      expect(overflowAfterExpand).toBe(false);
+    });
+  }
 });

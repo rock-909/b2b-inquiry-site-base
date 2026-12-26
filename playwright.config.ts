@@ -61,10 +61,22 @@ const firefoxBlockGa = {
   },
 };
 
+// Live-mode Turnstile recovery builds into its own isolated distDir
+// (`.next-e2e-turnstile`) and runs serially in one dedicated project so
+// multi-browser matrix projects never overwrite or delete its build.
+const AIRTABLE_CANARY_SPEC = /post-deploy-form\.spec\.ts$/u;
+const TURNSTILE_LIVE_SPEC = /turnstile-recovery\.spec\.ts$/u;
+// Playwright project-level `testIgnore` overrides top-level `testIgnore`, so
+// ordinary projects must explicitly retain the Airtable canary exclusion.
+const standardProjectTestIgnore = isAirtableCanary
+  ? [TURNSTILE_LIVE_SPEC]
+  : [AIRTABLE_CANARY_SPEC, TURNSTILE_LIVE_SPEC];
+
 // 全量覆盖任务才打开扩展浏览器矩阵，常规 CI 只跑 Chromium。
 const baseProjects = [
   {
     name: "chromium",
+    testIgnore: standardProjectTestIgnore,
     use: { ...devices["Desktop Chrome"], ...chromiumBlockGa },
   },
 ];
@@ -72,27 +84,38 @@ const baseProjects = [
 const extendedProjects = [
   {
     name: "firefox",
+    testIgnore: standardProjectTestIgnore,
     use: { ...devices["Desktop Firefox"], ...firefoxBlockGa },
   },
   {
     name: "webkit",
+    testIgnore: standardProjectTestIgnore,
     use: { ...devices["Desktop Safari"] },
   },
   {
     name: "Mobile Chrome",
+    testIgnore: standardProjectTestIgnore,
     use: { ...devices["Pixel 5"], ...chromiumBlockGa },
   },
   {
     name: "Mobile Safari",
+    testIgnore: standardProjectTestIgnore,
     use: { ...devices["iPhone 12"] },
   },
 ];
+
+const turnstileLiveProject = {
+  name: "turnstile-live",
+  testMatch: TURNSTILE_LIVE_SPEC,
+  fullyParallel: false,
+  use: { ...devices["Desktop Chrome"], ...chromiumBlockGa },
+};
 
 export default defineConfig({
   // 不写 testMatch：testDir 下所有 *.spec.ts 一律跑。之前是一份 5 条的白名单，
   // 结果 14 个用例文件里有 9 个从来没被执行过——新写的 e2e 不加进白名单就等于没写。
   testDir: "./tests/e2e",
-  ...(isAirtableCanary ? {} : { testIgnore: /post-deploy-form\.spec\.ts$/u }),
+  ...(isAirtableCanary ? {} : { testIgnore: AIRTABLE_CANARY_SPEC }),
   /* Run tests in files in parallel */
   fullyParallel: true,
   /* Fail the build on CI if you accidentally left test.only in the source code. */
@@ -139,8 +162,8 @@ export default defineConfig({
 
   /* Configure projects for major browsers */
   projects: isFullCoverage
-    ? [...baseProjects, ...extendedProjects]
-    : baseProjects,
+    ? [...baseProjects, ...extendedProjects, turnstileLiveProject]
+    : [...baseProjects, turnstileLiveProject],
 
   /* Run your local dev server before starting the tests */
   // 外部 URL 由调用方负责，不启动本地服务器。

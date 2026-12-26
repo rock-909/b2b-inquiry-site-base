@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { routing } from "@/i18n/routing";
-import { getFlatMessages } from "@/test/i18n-messages";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import CatchAllNotFound, {
   generateMetadata,
   generateStaticParams,
@@ -18,10 +18,13 @@ describe("CatchAllNotFound", () => {
   });
 
   it("renders recovery content without throwing to a client boundary", async () => {
+    const locale = routing.defaultLocale;
+    const messages = getFlatMessages(locale);
+
     render(
       await CatchAllNotFound({
         params: Promise.resolve({
-          locale: "en",
+          locale,
           rest: ["__not-found-placeholder"],
         }),
       }),
@@ -29,10 +32,15 @@ describe("CatchAllNotFound", () => {
 
     expect(screen.getByText("404", { exact: true })).toBeVisible();
     expect(
-      screen.getByRole("heading", { level: 1, name: "Page not found" }),
+      screen.getByRole("heading", {
+        level: 1,
+        name: lookupMessage(messages, "errors.notFound.title"),
+      }),
     ).toBeVisible();
     expect(
-      screen.getByRole("link", { name: "Back to homepage" }),
+      screen.getByRole("link", {
+        name: lookupMessage(messages, "errors.notFound.goHome"),
+      }),
     ).toHaveAttribute("href", "/");
   });
 

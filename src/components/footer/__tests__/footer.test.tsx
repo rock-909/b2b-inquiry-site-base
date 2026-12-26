@@ -1,23 +1,41 @@
 import { render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { Footer } from "../footer";
+
+const messages = getFlatMessages();
+const SOCIAL_COLUMN_TITLE = lookupMessage(messages, "footer.columns.social");
+const FOOTER_NAVIGATION_LABEL = lookupMessage(
+  messages,
+  "accessibility.footerNavigation",
+);
+const COOKIE_SETTINGS_LABEL = lookupMessage(messages, "cookie.settings");
 
 describe("Footer", () => {
   const template = structuredClone(SINGLE_SITE_CONFIG);
+
+  beforeEach(() => {
+    delete SINGLE_SITE_CONFIG.company;
+    SINGLE_SITE_CONFIG.contact = { email: "" };
+    SINGLE_SITE_CONFIG.social = { linkedin: "", twitter: "" };
+  });
+
   afterEach(() => {
+    delete SINGLE_SITE_CONFIG.company;
     Object.assign(SINGLE_SITE_CONFIG, structuredClone(template));
   });
 
   it("shows only the site name and copyright when no company facts are configured", () => {
+    SINGLE_SITE_CONFIG.name = "Neutral Fixture Site";
     const { container } = render(<Footer />);
     expect(
-      screen.getByText(`© ${new Date().getFullYear()} ${template.name}`),
+      screen.getByText(`© ${new Date().getFullYear()} Neutral Fixture Site`),
     ).toBeInTheDocument();
     expect(container.querySelector("address")).toBeNull();
     expect(
-      screen.queryByRole("heading", { name: "Connect" }),
+      screen.queryByRole("heading", { name: SOCIAL_COLUMN_TITLE }),
     ).not.toBeInTheDocument();
   });
 
@@ -53,7 +71,7 @@ describe("Footer", () => {
     ]);
     expect(address).toHaveTextContent("Calle Mayor 1, Valencia, ES");
     expect(
-      screen.getByRole("heading", { name: "Connect" }),
+      screen.getByRole("heading", { name: SOCIAL_COLUMN_TITLE }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "LinkedIn" }).getAttribute("href"),
@@ -62,7 +80,9 @@ describe("Footer", () => {
 
   it("keeps core links and theme control without placeholder contact details", () => {
     render(<Footer themeToggleSlot={<button>Toggle Theme</button>} />);
-    const nav = screen.getByRole("navigation", { name: /footer navigation/i });
+    const nav = screen.getByRole("navigation", {
+      name: FOOTER_NAVIGATION_LABEL,
+    });
     const hrefs = within(nav)
       .getAllByRole("link")
       .map((link) => link.getAttribute("href"));
@@ -88,14 +108,14 @@ describe("Footer", () => {
   it("offers cookie settings only when analytics is configured", () => {
     const { unmount } = render(<Footer />);
     expect(
-      screen.queryByRole("button", { name: "Cookie settings" }),
+      screen.queryByRole("button", { name: COOKIE_SETTINGS_LABEL }),
     ).not.toBeInTheDocument();
     unmount();
 
     vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TEST");
     render(<Footer />);
     expect(
-      screen.getByRole("button", { name: "Cookie settings" }),
+      screen.getByRole("button", { name: COOKIE_SETTINGS_LABEL }),
     ).toBeInTheDocument();
     vi.unstubAllEnvs();
   });

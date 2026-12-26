@@ -13,8 +13,9 @@ import { getPublicRuntimeEnvString } from "@/lib/public-runtime-env";
 import { formatCompanyAddress, whatsappHref } from "@/lib/site-contact";
 
 const FOOTER_LINK =
-  "rounded-sm text-sm text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground";
-const COLUMN_TITLE = "text-sm font-medium text-foreground";
+  "max-w-full rounded-sm text-sm text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground [overflow-wrap:anywhere]";
+const COLUMN_TITLE =
+  "text-sm font-medium text-foreground [overflow-wrap:anywhere]";
 
 // lucide 不含品牌图标；路径来自 simple-icons（CC0）。
 function WhatsAppIcon({ className }: { className?: string }) {
@@ -94,9 +95,9 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
                   </a>
                 ))}
                 {address ? (
-                  <p className="flex items-start gap-2 py-1 text-sm text-muted-foreground">
+                  <p className="flex items-start gap-2 py-1 text-sm [overflow-wrap:anywhere] text-muted-foreground">
                     <MapPin className="mt-0.5 size-4 shrink-0" />
-                    {address}
+                    <span className="min-w-0">{address}</span>
                   </p>
                 ) : null}
               </address>
@@ -104,10 +105,10 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
           </div>
           <nav
             aria-label={t("accessibility.footerNavigation")}
-            className="grid grid-cols-2 gap-x-16 gap-y-8 sm:grid-cols-3"
+            className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-8 sm:grid-cols-2 md:grid-cols-3 lg:gap-x-16"
           >
             {SINGLE_SITE_FOOTER_COLUMNS.map((column) => (
-              <div key={column.key}>
+              <div key={column.key} className="min-w-0">
                 <h2 className={COLUMN_TITLE}>
                   {t(`footer.columns.${column.key}`)}
                 </h2>
@@ -133,7 +134,7 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
               </div>
             ))}
             {socialLinks.length ? (
-              <div>
+              <div className="min-w-0">
                 <h2 className={COLUMN_TITLE}>{t("footer.columns.social")}</h2>
                 <ul className="mt-3 space-y-1">
                   {socialLinks.map(({ key, href, label }) => (
@@ -152,7 +153,7 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
           </nav>
         </div>
         <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6">
-          <p className="text-sm text-muted-foreground">
+          <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-muted-foreground">
             © {year} {brandName}
           </p>
           {themeToggleSlot}

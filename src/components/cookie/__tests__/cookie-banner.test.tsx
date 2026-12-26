@@ -1,6 +1,10 @@
+import { createRef } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { CookieBanner } from "@/components/cookie/cookie-banner";
+import {
+  CookieBanner,
+  type CookieBannerHandle,
+} from "@/components/cookie/cookie-banner";
 import { createMockTranslations } from "@/test/utils";
 
 // 文案取自真实消息包：断言的是每个 key 落在了哪个控件上。
@@ -89,5 +93,293 @@ describe("CookieBanner", () => {
       analytics: false,
       advertising: true,
     });
+  });
+
+  it("publishes --cookie-banner-height only while sticky and updates on short-viewport media changes", () => {
+    const listeners = new Set<() => void>();
+    vi.mocked(window.matchMedia).mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn((_event: string, listener: EventListener) => {
+        if (typeof listener === "function") {
+          listeners.add(listener as () => void);
+        }
+      }),
+      removeEventListener: vi.fn((_event: string, listener: EventListener) => {
+        if (typeof listener === "function") {
+          listeners.delete(listener as () => void);
+        }
+      }),
+      dispatchEvent: vi.fn(),
+    }));
+
+    let computedPosition = "sticky";
+    const originalGetComputedStyle = window.getComputedStyle;
+    const styleSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((element, pseudo) => {
+        const style = originalGetComputedStyle(element, pseudo);
+        if (element.hasAttribute("data-cookie-banner")) {
+          return new Proxy(style, {
+            get(target, prop) {
+              if (prop === "position") return computedPosition;
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        return style;
+      });
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function mockGetBoundingClientRect(
+        this: HTMLElement,
+      ) {
+        if (this.hasAttribute("data-cookie-banner")) {
+          return {
+            width: 480,
+            height: 180,
+            top: 0,
+            right: 480,
+            bottom: 180,
+            left: 0,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          };
+        }
+        return {
+          width: 0,
+          height: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      });
+
+    try {
+      const { unmount } = render(
+        <CookieBanner onAccept={vi.fn()} onReject={vi.fn()} onSave={vi.fn()} />,
+      );
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("180px");
+
+      computedPosition = "static";
+      for (const listener of listeners) {
+        listener();
+      }
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+
+      computedPosition = "sticky";
+      for (const listener of listeners) {
+        listener();
+      }
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("180px");
+
+      unmount();
+      expect(listeners.size).toBe(0);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+    } finally {
+      styleSpy.mockRestore();
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("does not steal focus on first render, and reveals + focuses Customize on explicit reveal()", () => {
+    const scrollIntoView = vi.fn();
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+
+    try {
+      const handleRef = createRef<CookieBannerHandle>();
+      const handlers = {
+        onAccept: vi.fn(),
+        onReject: vi.fn(),
+        onSave: vi.fn(),
+      };
+      render(<CookieBanner ref={handleRef} {...handlers} />);
+      const customize = screen.getByRole("button", {
+        name: t("cookie.customize"),
+      });
+
+      // 首访不主动滚屏或抢焦。
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(customize).not.toHaveFocus();
+
+      // 首次从页脚重开时滚入视窗并将焦点移至首个操作按钮。
+      handleRef.current?.reveal();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: "nearest",
+        inline: "nearest",
+      });
+      expect(customize).toHaveFocus();
+
+      // 卡片已挂载时再次点击页脚重开，仍会重新显露并移焦。
+      customize.blur();
+      handleRef.current?.reveal();
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(customize).toHaveFocus();
+    } finally {
+      Element.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  it("toggles data-cookie-banner-flow dynamically when remaining usable content height is insufficient and cleans up on unmount", () => {
+    const header = document.createElement("header");
+    document.body.prepend(header);
+
+    const originalInnerHeight = window.innerHeight;
+    let viewportHeight = 568;
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      get: () => viewportHeight,
+    });
+
+    const originalGetComputedStyle = window.getComputedStyle;
+    const styleSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((element, pseudo) => {
+        const style = originalGetComputedStyle(element, pseudo);
+        if (element === document.documentElement) {
+          return new Proxy(style, {
+            get(target, prop) {
+              if (prop === "fontSize") return "24px";
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        if (element.hasAttribute("data-cookie-banner")) {
+          return new Proxy(style, {
+            get(target, prop) {
+              if (prop === "position") {
+                return document.documentElement.hasAttribute(
+                  "data-cookie-banner-flow",
+                )
+                  ? "static"
+                  : "sticky";
+              }
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        return style;
+      });
+
+    const bannerHeight = 566;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function mockRect(this: HTMLElement) {
+        const height =
+          this === header
+            ? 97
+            : this.hasAttribute("data-cookie-banner")
+              ? bannerHeight
+              : 0;
+        return {
+          width: 320,
+          height,
+          top: 0,
+          right: 320,
+          bottom: height,
+          left: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      });
+
+    try {
+      const { unmount } = render(
+        <CookieBanner onAccept={vi.fn()} onReject={vi.fn()} onSave={vi.fn()} />,
+      );
+
+      // 97 + 566 > 568：高度溢出，自动切入文档流并清零粘性高度变量。
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(true);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+
+      // 刚好等于两块高度和（663px，剩余 0px）或仅留细缝（760px，剩余 97px < 24px * 12 = 288px）：
+      // 均应保持普通文档流，不能把正文与询盘表单夹成细缝。
+      for (const tightHeight of [663, 760]) {
+        viewportHeight = tightHeight;
+        fireEvent(window, new Event("resize"));
+        expect(
+          document.documentElement.hasAttribute("data-cookie-banner-flow"),
+        ).toBe(true);
+        expect(
+          document.documentElement.style.getPropertyValue(
+            "--cookie-banner-height",
+          ),
+        ).toBe("0px");
+      }
+
+      // 视口拉高至 960（剩余 297px >= 288px）后留出足够正文/焦点空间，自动恢复粘性布局与高度变量。
+      viewportHeight = 960;
+      fireEvent(window, new Event("resize"));
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(false);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("566px");
+
+      // 再次缩回边界高度进入文档流，随后卸载卡片应清理状态标记。
+      viewportHeight = 663;
+      fireEvent(window, new Event("resize"));
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(true);
+
+      unmount();
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(false);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: originalInnerHeight,
+      });
+      styleSpy.mockRestore();
+      rectSpy.mockRestore();
+      header.remove();
+    }
   });
 });

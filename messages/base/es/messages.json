@@ -125,18 +125,21 @@
       "contactAriaLabel": "Consulta de contacto",
       "turnstile": {
         "unavailable": "La verificación de seguridad no está disponible temporalmente.",
-        "loadFailed": "No se ha podido cargar la verificación de seguridad. Recarga la página o inténtalo de nuevo más tarde.",
+        "loadFailed": "La verificación de seguridad no se completó. Puedes volver a intentarlo aquí sin perder tu mensaje.",
+        "retry": "Reintentar verificación",
         "devBypass": "Modo de desarrollo: verificación Turnstile omitida",
         "testMode": "Protección contra bots desactivada en modo de prueba",
         "expired": "La verificación de seguridad ha caducado. Complétala de nuevo.",
         "rescueBeforeEmail": "Escríbenos por correo: ",
         "rescueAfterEmail": "Incluye tus requisitos y datos de contacto.",
+        "rescueFallback": "Si la verificación sigue sin cargarse, inténtalo de nuevo en unos instantes o contáctanos por otro canal disponible.",
         "rescueSubject": "Consulta"
       },
       "errors": {
         "fieldSummary": "Revisa los campos resaltados e inténtalo de nuevo.",
         "securitySummary": "La verificación de seguridad no se ha completado. Inténtalo de nuevo.",
         "serverSummary": "No hemos podido enviar tu consulta ahora. Inténtalo de nuevo en unos instantes.",
+        "unknownSummary": "No pudimos confirmar si tu consulta se envió. Tus datos siguen en el formulario. Volver a enviarla puede crear una consulta duplicada.",
         "fullName": {
           "required": "El nombre completo es obligatorio",
           "invalid": "El nombre completo contiene caracteres no válidos",

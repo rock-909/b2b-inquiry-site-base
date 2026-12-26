@@ -11,11 +11,14 @@
  * closing, keyboard) and the toggle button live in mobile-navigation.test.tsx.
  */
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useTranslations } from "next-intl";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SINGLE_SITE_NAVIGATION } from "@/config/single-site-navigation";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  SINGLE_SITE_NAVIGATION,
+  type SiteNavigationItem,
+} from "@/config/single-site-navigation";
 import { MobileNavigationLinks } from "@/components/layout/mobile-navigation";
 import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { createMockUseTranslations } from "@/test/utils";
@@ -34,12 +37,15 @@ function stringifyMockHref(href: MockLinkHref): string {
   return `${href.pathname}${query}`;
 }
 
-vi.mock("next-intl", () => ({
-  useTranslations: vi.fn(),
-  useLocale: vi.fn(() => "en"),
-  NextIntlClientProvider: ({ children }: { children: React.ReactNode }) =>
-    children,
-}));
+vi.mock("next-intl", async () => {
+  const { LOCALES_CONFIG } = await import("@/config/paths/locales-config");
+  return {
+    useTranslations: vi.fn(),
+    useLocale: vi.fn(() => LOCALES_CONFIG.defaultLocale),
+    NextIntlClientProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+  };
+});
 
 vi.mock("@/i18n/routing", () => ({
   Link: ({ children, href, className, prefetch: _prefetch, ...props }: any) => (
@@ -50,12 +56,33 @@ vi.mock("@/i18n/routing", () => ({
 }));
 
 const messages = getFlatMessages();
-const EXPECTED_ITEM_LABELS = SINGLE_SITE_NAVIGATION.map((item) =>
-  lookupMessage(messages, `navigation.${item.messageKey}`),
-);
+const HOME_LABEL = lookupMessage(messages, "navigation.home");
 const CTA_LABEL = lookupMessage(messages, "navigation.contactSales");
 
+function getExpectedNavigationLinks(items: readonly SiteNavigationItem[]) {
+  return items.flatMap((item) => {
+    if (item.groups) {
+      return item.groups.flatMap((group) =>
+        group.links.map((link) => ({
+          label: `${lookupMessage(messages, `navigation.${link.messageKey}`)}${
+            link.external ? "↗" : ""
+          }`,
+          href: link.href,
+        })),
+      );
+    }
+    return [
+      {
+        label: lookupMessage(messages, `navigation.${item.messageKey}`),
+        href: item.href,
+      },
+    ];
+  });
+}
+
 describe("MobileNavigationLinks", () => {
+  const originalNavigation = [...SINGLE_SITE_NAVIGATION];
+
   beforeEach(() => {
     vi.clearAllMocks();
     (useTranslations as ReturnType<typeof vi.fn>).mockImplementation(
@@ -63,15 +90,29 @@ describe("MobileNavigationLinks", () => {
     );
   });
 
+  afterEach(() => {
+    const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+    mutableNavigation.splice(
+      0,
+      mutableNavigation.length,
+      ...originalNavigation,
+    );
+  });
+
   it("renders a server-safe link list for the no-JS fallback", () => {
     // renderToStaticMarkup proves the list works with no client runtime and
     // exposes no interactive drawer state (aria-expanded lives on the button).
     const html = renderToStaticMarkup(<MobileNavigationLinks />);
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const nav = within(container).getByRole("navigation");
+    const links = within(nav).getAllByRole("link");
 
-    expect(html).toContain("Home");
-    expect(html).toContain("Start an inquiry");
-    expect(html).toContain('href="/"');
-    expect(html).not.toContain("aria-expanded");
+    expect(links[0]).toHaveAccessibleName(HOME_LABEL);
+    expect(links[0]).toHaveAttribute("href", "/");
+    expect(links.at(-1)).toHaveAccessibleName(CTA_LABEL);
+    expect(links.at(-1)).toHaveAttribute("href", "/contact");
+    expect(container.querySelector("[aria-expanded]")).toBeNull();
   });
 
   it("uses the accessibility mobile navigation label on the nav landmark", () => {
@@ -91,18 +132,97 @@ describe("MobileNavigationLinks", () => {
   it("renders every navigation item plus the CTA in order", () => {
     render(<MobileNavigationLinks />);
 
-    const linkTexts = screen
-      .getAllByRole("link")
-      .map((link) => link.textContent?.trim());
+    const expectedLinks = getExpectedNavigationLinks(SINGLE_SITE_NAVIGATION);
+    const links = screen.getAllByRole("link");
+    const linkTexts = links.map((link) => link.textContent?.trim());
+    const linkHrefs = links.map((link) => link.getAttribute("href"));
 
-    expect(linkTexts).toEqual([...EXPECTED_ITEM_LABELS, CTA_LABEL]);
-    expect(screen.getAllByRole("link")[0]).toHaveAttribute("href", "/");
-    // The link list is exactly the nav items plus a single contact CTA.
-    expect(screen.getAllByRole("link")).toHaveLength(
-      SINGLE_SITE_NAVIGATION.length + 1,
+    expect(linkTexts).toEqual([
+      ...expectedLinks.map((item) => item.label),
+      CTA_LABEL,
+    ]);
+    expect(linkHrefs).toEqual([
+      ...expectedLinks.map((item) => item.href),
+      "/contact",
+    ]);
+    expect(links[0]).toHaveAttribute("href", "/");
+    // The link list is exactly the flattened nav links plus a single contact CTA.
+    expect(links).toHaveLength(expectedLinks.length + 1);
+    // "/contact" is only ever the trailing CTA, never a standalone nav item.
+    expect(linkHrefs.slice(0, -1)).not.toContain("/contact");
+    expect(linkHrefs.filter((href) => href === "/contact")).toHaveLength(1);
+  });
+
+  it("renders grouped submenu disclosures, internal and external sub-links, and active state", () => {
+    const homeLabel = lookupMessage(messages, "navigation.home");
+    const languageLabel = lookupMessage(messages, "navigation.language");
+    const siteDescriptionLabel = lookupMessage(
+      messages,
+      "navigation.siteDescription",
     );
-    // "Contact" is only ever the CTA, never a standalone nav item.
-    expect(screen.queryByRole("link", { name: "Contact" })).toBeNull();
+    const groupedFixture: readonly SiteNavigationItem[] = [
+      { key: "home", href: "/", messageKey: "home" },
+      {
+        key: "resources",
+        messageKey: "language",
+        groups: [
+          {
+            key: "overview",
+            messageKey: "siteDescription",
+            links: [
+              {
+                key: "terms",
+                href: "/terms",
+                messageKey: "language",
+              },
+              {
+                key: "catalog",
+                href: "https://acme.example/catalog",
+                messageKey: "siteDescription",
+                external: true,
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+    mutableNavigation.splice(0, mutableNavigation.length, ...groupedFixture);
+
+    const { container } = render(
+      <MobileNavigationLinks currentPathname="/terms" />,
+    );
+
+    expect(container.querySelector("details > summary")).toHaveTextContent(
+      languageLabel,
+    );
+    expect(
+      screen.getByRole("list", { name: siteDescriptionLabel }),
+    ).toBeInTheDocument();
+
+    const links = screen.getAllByRole("link");
+    expect(links.map((link) => link.textContent?.trim())).toEqual([
+      homeLabel,
+      languageLabel,
+      `${siteDescriptionLabel}↗`,
+      CTA_LABEL,
+    ]);
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/",
+      "/terms",
+      "https://acme.example/catalog",
+      "/contact",
+    ]);
+    expect(
+      screen.getByRole("link", { name: languageLabel, current: "page" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(
+      screen.getByRole("link", { name: siteDescriptionLabel }),
+    ).toHaveAttribute("target", "_blank");
+    expect(
+      screen.getByRole("link", { name: siteDescriptionLabel }),
+    ).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   it("points the CTA at the inquiry form", () => {
@@ -117,7 +237,7 @@ describe("MobileNavigationLinks", () => {
     render(<MobileNavigationLinks currentPathname="/" />);
 
     expect(
-      screen.getByRole("link", { name: "Home", current: "page" }),
+      screen.getByRole("link", { name: HOME_LABEL, current: "page" }),
     ).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: CTA_LABEL })).not.toHaveAttribute(
       "aria-current",

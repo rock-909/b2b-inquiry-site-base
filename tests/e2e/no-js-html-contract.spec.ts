@@ -8,6 +8,9 @@ import { DEFAULT_LOCALE, getLocaleMessages } from "./site-page-cases";
 const messages = getLocaleMessages(DEFAULT_LOCALE);
 const site = {
   skipLabel: messages.accessibility.skipToContent,
+  mainNavigationLabel: messages.accessibility.mainNavigation,
+  openMenuLabel: messages.accessibility.openMenu,
+  mobileNavigationLabel: messages.accessibility.mobileNavigation,
   homeHeading: messages.home.title,
   contactHeading: getStaticPage("contact", DEFAULT_LOCALE).metadata.title,
   noJsExplanation: messages.inquiry.form.noJsExplanation,
@@ -85,12 +88,15 @@ test.describe("No-JS HTML contract (default locale)", () => {
       waitUntil: "domcontentloaded",
     });
 
-    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.locator("html")).toHaveAttribute("lang", DEFAULT_LOCALE);
     await expect(
       page.getByRole("link", { name: site.skipLabel }),
     ).toBeVisible();
     await expect(
-      page.getByRole("navigation", { name: /main navigation/i }),
+      page.getByRole("banner").getByRole("navigation", {
+        name: site.mainNavigationLabel,
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { level: 1, name: site.homeHeading }),
@@ -115,7 +121,7 @@ test.describe("No-JS HTML contract (default locale)", () => {
     await expect(trigger).toBeVisible();
     await expect(trigger).not.toHaveAttribute("aria-label");
     await expect(trigger).not.toHaveAttribute("aria-haspopup");
-    await expect(trigger).toHaveAccessibleName(/open navigation menu/i);
+    await expect(trigger).toHaveAccessibleName(site.openMenuLabel);
 
     await trigger.click();
 
@@ -124,7 +130,10 @@ test.describe("No-JS HTML contract (default locale)", () => {
     );
     await expect(fallbackPanel).toBeVisible();
     await expect(
-      page.getByRole("navigation", { name: /mobile navigation menu/i }),
+      fallbackPanel.getByRole("navigation", {
+        name: site.mobileNavigationLabel,
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       fallbackPanel.getByTestId("mobile-language-fallback"),
@@ -142,12 +151,15 @@ test.describe("No-JS HTML contract (default locale)", () => {
       waitUntil: "domcontentloaded",
     });
 
-    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.locator("html")).toHaveAttribute("lang", DEFAULT_LOCALE);
     await expect(
       page.getByRole("link", { name: site.skipLabel }),
     ).toBeVisible();
     await expect(
-      page.getByRole("navigation", { name: /main navigation/i }),
+      page.getByRole("banner").getByRole("navigation", {
+        name: site.mainNavigationLabel,
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { level: 1, name: site.contactHeading }),

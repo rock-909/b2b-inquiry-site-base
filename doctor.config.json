@@ -1,7 +1,12 @@
 {
   "$schema": "https://react.doctor/schema/config.json",
   "ignore": {
-    "files": [".open-next/**", ".next/**", ".next-lighthouse/**"],
+    "files": [
+      ".open-next/**",
+      ".next/**",
+      ".next-lighthouse/**",
+      ".next-e2e-turnstile/**"
+    ],
     "overrides": [
       {
         "files": ["src/lib/content/legal-page.ts"],
