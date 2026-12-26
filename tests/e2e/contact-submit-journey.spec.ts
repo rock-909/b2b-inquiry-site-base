@@ -11,14 +11,20 @@ import {
 import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { acceptCookieBannerIfVisible } from "./test-environment-setup";
 
-const formTranslator = createTranslator({
-  locale: DEFAULT_LOCALE,
-  messages: getLocaleMessages(DEFAULT_LOCALE) as Messages,
-  namespace: "inquiry.form",
-  onError: (error) => {
-    throw error;
-  },
-});
+function createFormTranslator(locale: Parameters<typeof getLocaleMessages>[0]) {
+  return createTranslator({
+    locale,
+    messages: getLocaleMessages(locale) as Messages,
+    namespace: "inquiry.form",
+    onError: (error) => {
+      throw error;
+    },
+  });
+}
+
+type ContactFormTranslator = ReturnType<typeof createFormTranslator>;
+
+const formTranslator = createFormTranslator(DEFAULT_LOCALE);
 const defaultContactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
 const fullNameLabel = formTranslator("fullName");
 const emailLabel = formTranslator("email");
@@ -323,27 +329,28 @@ function getMismatchedBrowserLocale(locale: string): string {
   return locale === "en" ? "es-ES" : "en-US";
 }
 
-type ContactFormMessages = ReturnType<
-  typeof getLocaleMessages
->["inquiry"]["form"];
-
 async function expectEmptyFieldsBlocked(
   form: ReturnType<Page["getByTestId"]>,
-  formMessages: ContactFormMessages,
+  translateForm: ContactFormTranslator,
   submissions: unknown[],
 ) {
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
-  const submit = form.getByRole("button", { name: formMessages.submit });
+  const submit = form.getByRole("button", {
+    name: translateForm("submit"),
+    exact: true,
+  });
 
   await submit.click();
   expect(submissions).toHaveLength(0);
-  await expect(form.getByText(formMessages.errors.fieldSummary)).toBeVisible();
   await expect(
-    form.getByText(formMessages.errors.fullName.required),
+    form.getByText(translateForm("errors.fieldSummary"), { exact: true }),
   ).toBeVisible();
   await expect(
-    form.getByText(formMessages.errors.email.required),
+    form.getByText(translateForm("errors.fullName.required"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    form.getByText(translateForm("errors.email.required"), { exact: true }),
   ).toBeVisible();
   await expect(fullName).toHaveAttribute("aria-invalid", "true");
   await expect(email).toHaveAttribute("aria-invalid", "true");
@@ -353,18 +360,23 @@ async function expectEmptyFieldsBlocked(
 
 async function expectInvalidEmailBlocked(
   form: ReturnType<Page["getByTestId"]>,
-  formMessages: ContactFormMessages,
+  translateForm: ContactFormTranslator,
   invalidEmail: string,
   submissions: unknown[],
 ) {
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
-  const submit = form.getByRole("button", { name: formMessages.submit });
+  const submit = form.getByRole("button", {
+    name: translateForm("submit"),
+    exact: true,
+  });
 
   await email.fill(invalidEmail);
   await submit.click();
   expect(submissions).toHaveLength(0);
-  await expect(form.getByText(formMessages.errors.email.invalid)).toBeVisible();
+  await expect(
+    form.getByText(translateForm("errors.email.invalid"), { exact: true }),
+  ).toBeVisible();
   await expect(fullName).not.toHaveAttribute("aria-invalid", "true");
   await expect(email).toHaveAttribute("aria-invalid", "true");
   await expect(email).toBeFocused();
@@ -383,7 +395,7 @@ if (SECOND_LOCALE !== undefined) {
     test(`shows ${secondLocale} inline errors with 0 requests for empty fields and malformed email`, async ({
       page,
     }) => {
-      const formMessages = getLocaleMessages(secondLocale).inquiry.form;
+      const secondFormTranslator = createFormTranslator(secondLocale);
       const pageErrors: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
       const submissions: unknown[] = [];
@@ -403,17 +415,20 @@ if (SECOND_LOCALE !== undefined) {
       const form = page.getByTestId("inquiry-form");
       await form.scrollIntoViewIfNeeded();
       const fullName = form.locator('input[name="fullName"]');
-      const submit = form.getByRole("button", { name: formMessages.submit });
+      const submit = form.getByRole("button", {
+        name: secondFormTranslator("submit"),
+        exact: true,
+      });
       await expect(submit).toBeEnabled({ timeout: 15_000 });
 
       // 空字段提交：不触发浏览器原生语言气泡，0 次网络请求，展示当前站点语种摘要与内联错误。
-      await expectEmptyFieldsBlocked(form, formMessages, submissions);
+      await expectEmptyFieldsBlocked(form, secondFormTranslator, submissions);
 
       // 非法邮箱提交：同样 0 次网络请求，焦点移到邮箱字段，草稿与提交按钮保持可用。
       await fullName.fill("Alex Rivera");
       await expectInvalidEmailBlocked(
         form,
-        formMessages,
+        secondFormTranslator,
         "not-an-email",
         submissions,
       );
@@ -426,7 +441,6 @@ if (SECOND_LOCALE !== undefined) {
 test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed inputs client-side without resetting Turnstile, then submits cleanly once fixed", async ({
   page,
 }) => {
-  const formMessages = getLocaleMessages(DEFAULT_LOCALE).inquiry.form;
   const contactPath = localizePath(DEFAULT_LOCALE, "/contact");
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -452,11 +466,14 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
   const message = form.locator('textarea[name="message"]');
-  const submit = form.getByRole("button", { name: formMessages.submit });
+  const submit = form.getByRole("button", {
+    name: submitLabel,
+    exact: true,
+  });
   await expect(submit).toBeEnabled({ timeout: 15_000 });
 
   // 空字段提交：单语种站点也完整覆盖空值前置校验、摘要与首个错误字段聚焦。
-  await expectEmptyFieldsBlocked(form, formMessages, submissions);
+  await expectEmptyFieldsBlocked(form, formTranslator, submissions);
 
   await message.fill("Synthetic inquiry draft");
 
@@ -466,7 +483,7 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   await submit.click();
   expect(submissions).toHaveLength(0);
   await expect(
-    form.getByText(formMessages.errors.fullName.required),
+    form.getByText(formTranslator("errors.fullName.required"), { exact: true }),
   ).toBeVisible();
   await expect(fullName).toHaveAttribute("aria-invalid", "true");
   await expect(fullName).toBeFocused();
@@ -485,7 +502,7 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   ]) {
     await expectInvalidEmailBlocked(
       form,
-      formMessages,
+      formTranslator,
       invalidEmail,
       submissions,
     );
@@ -495,7 +512,7 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   await email.fill("alex@example.com");
   await submit.click();
   expect(submissions).toHaveLength(1);
-  await expect(form.getByText(formMessages.success.slice(0, 40))).toBeVisible();
+  await expect(form.getByText(successPrefix)).toBeVisible();
   await expect(form.getByText(/e2e-client-valid-ref/)).toBeVisible();
   await expect(fullName).toHaveValue("");
   await expect(email).toHaveValue("");
