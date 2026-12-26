@@ -90,4 +90,117 @@ describe("CookieBanner", () => {
       advertising: true,
     });
   });
+
+  it("publishes --cookie-banner-height only while sticky and updates on short-viewport media changes", () => {
+    const listeners = new Set<() => void>();
+    vi.mocked(window.matchMedia).mockImplementation((query) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn((_event: string, listener: EventListener) => {
+        if (typeof listener === "function") {
+          listeners.add(listener as () => void);
+        }
+      }),
+      removeEventListener: vi.fn((_event: string, listener: EventListener) => {
+        if (typeof listener === "function") {
+          listeners.delete(listener as () => void);
+        }
+      }),
+      dispatchEvent: vi.fn(),
+    }));
+
+    let computedPosition = "sticky";
+    const originalGetComputedStyle = window.getComputedStyle;
+    const styleSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((element, pseudo) => {
+        const style = originalGetComputedStyle(element, pseudo);
+        if (element.hasAttribute("data-cookie-banner")) {
+          return new Proxy(style, {
+            get(target, prop) {
+              if (prop === "position") return computedPosition;
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        return style;
+      });
+
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function mockGetBoundingClientRect(
+        this: HTMLElement,
+      ) {
+        if (this.hasAttribute("data-cookie-banner")) {
+          return {
+            width: 480,
+            height: 180,
+            top: 0,
+            right: 480,
+            bottom: 180,
+            left: 0,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          };
+        }
+        return {
+          width: 0,
+          height: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      });
+
+    try {
+      const { unmount } = render(
+        <CookieBanner onAccept={vi.fn()} onReject={vi.fn()} onSave={vi.fn()} />,
+      );
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("180px");
+
+      computedPosition = "static";
+      for (const listener of listeners) {
+        listener();
+      }
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+
+      computedPosition = "sticky";
+      for (const listener of listeners) {
+        listener();
+      }
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("180px");
+
+      unmount();
+      expect(listeners.size).toBe(0);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+    } finally {
+      styleSpy.mockRestore();
+      rectSpy.mockRestore();
+    }
+  });
 });

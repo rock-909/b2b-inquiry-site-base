@@ -338,3 +338,264 @@ test.describe("home page streamed in two chunks split after the footer", () => {
     expect(total, JSON.stringify(shifts)).toBeLessThan(0.01);
   });
 });
+
+async function assertShortViewportTabTraversal(
+  page: import("@playwright/test").Page,
+) {
+  const obscuredStops: string[] = [];
+  let reachedMain = false;
+  let reachedFooter = false;
+  let reachedBanner = false;
+
+  for (let press = 0; press < 80; press += 1) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || focused === document.body) {
+        return null;
+      }
+      const rects = Array.from(focused.getClientRects());
+      const boxes =
+        rects.length > 0 ? rects : [focused.getBoundingClientRect()];
+      const unoccluded = boxes.some((rect) => {
+        const left = Math.max(rect.left, 0);
+        const right = Math.min(rect.right, window.innerWidth);
+        const top = Math.max(rect.top, 0);
+        const bottom = Math.min(rect.bottom, window.innerHeight);
+        if (right - left < 1 || bottom - top < 1) return false;
+        const hit = document.elementFromPoint(
+          (left + right) / 2,
+          (top + bottom) / 2,
+        );
+        return hit !== null && focused.contains(hit);
+      });
+      return {
+        inMain: focused.closest("main") !== null,
+        inFooter: focused.closest("footer") !== null,
+        inBanner: focused.closest("[data-cookie-banner]") !== null,
+        name: `${focused.tagName} ${focused.getAttribute("aria-label") || focused.getAttribute("name") || focused.textContent?.trim() || ""}`,
+        unoccluded,
+      };
+    });
+    if (!stop) continue;
+    if (stop.inMain) reachedMain = true;
+    if (stop.inFooter) reachedFooter = true;
+    if (stop.inBanner) reachedBanner = true;
+    if (!stop.unoccluded) obscuredStops.push(stop.name);
+    if (reachedBanner && !stop.inBanner) break;
+  }
+
+  expect(reachedMain).toBe(true);
+  expect(reachedFooter).toBe(true);
+  expect(reachedBanner).toBe(true);
+  expect(obscuredStops).toEqual([]);
+}
+
+test.describe("short-viewport usability and normal-height preservation", () => {
+  for (const viewport of [
+    // 640x360 is 1280x720 at 200% zoom equivalent; 568x320 is short landscape mobile.
+    { name: "640x360 (200% zoom equivalent)", width: 640, height: 360 },
+    { name: "568x320 (short landscape mobile)", width: 568, height: 320 },
+  ] as const) {
+    test(`unsticks header and cookie banner at ${viewport.name} so preferences, form, and Tab focus stay unoccluded`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await page.goto("/contact");
+      const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+      const banner = page.getByRole("region", { name: cookie.title });
+      await expect(banner).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: theme.switchToSystem }),
+      ).toBeEnabled();
+
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            getComputedStyle(document.documentElement)
+              .getPropertyValue("--cookie-banner-height")
+              .trim(),
+          ),
+        )
+        .toBe("0px");
+
+      const layout = await page.evaluate(() => {
+        const html = getComputedStyle(document.documentElement);
+        const header = getComputedStyle(document.querySelector("header")!);
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const bannerStyle = getComputedStyle(bannerEl);
+        return {
+          headerPosition: header.position,
+          bannerPosition: bannerStyle.position,
+          bannerOverflowY: bannerStyle.overflowY,
+          bannerMarginTop: bannerStyle.marginTop,
+          scrollPaddingTop: html.scrollPaddingTop,
+          scrollPaddingBottom: html.scrollPaddingBottom,
+          hasHorizontalOverflow:
+            document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+
+      expect(layout.headerPosition).toBe("relative");
+      expect(layout.bannerPosition).toBe("static");
+      expect(layout.bannerOverflowY).toBe("visible");
+      expect(layout.bannerMarginTop).toBe("0px");
+      expect(layout.scrollPaddingTop).toBe("0px");
+      expect(layout.scrollPaddingBottom).toBe("0px");
+      expect(layout.hasHorizontalOverflow).toBe(false);
+
+      // Expand preferences and verify all controls stay reachable, visible, and free of scroll traps.
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      const analyticsCheckbox = banner.getByRole("checkbox", {
+        name: cookie.analytics,
+      });
+      const advertisingCheckbox = banner.getByRole("checkbox", {
+        name: cookie.advertising,
+      });
+      await expect(analyticsCheckbox).toBeVisible();
+      await expect(advertisingCheckbox).toBeVisible();
+
+      const expandedMetrics = await page.evaluate(() => {
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const bannerStyle = getComputedStyle(bannerEl);
+        return {
+          overflowY: bannerStyle.overflowY,
+          hasNestedScrollTrap:
+            bannerEl.scrollHeight > bannerEl.clientHeight + 1,
+          hasHorizontalOverflow:
+            document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      expect(expandedMetrics.overflowY).toBe("visible");
+      expect(expandedMetrics.hasNestedScrollTrap).toBe(false);
+      expect(expandedMetrics.hasHorizontalOverflow).toBe(false);
+
+      const controls = [
+        banner.getByRole("link", { name: cookie.learnMore }),
+        analyticsCheckbox,
+        advertisingCheckbox,
+        banner.getByRole("button", { name: cookie.saveChoices }),
+        banner.getByRole("button", { name: cookie.customize }),
+        banner.getByRole("button", { name: cookie.rejectAll }),
+        banner.getByRole("button", { name: cookie.acceptAll }),
+      ];
+      for (const control of controls) {
+        await control.focus();
+        const visibleInViewport = await control.evaluate((element) => {
+          const rects = Array.from(element.getClientRects());
+          const boxes =
+            rects.length > 0 ? rects : [element.getBoundingClientRect()];
+          return boxes.some((rect) => {
+            const left = Math.max(rect.left, 0);
+            const right = Math.min(rect.right, window.innerWidth);
+            const top = Math.max(rect.top, 0);
+            const bottom = Math.min(rect.bottom, window.innerHeight);
+            if (right - left < 1 || bottom - top < 1) return false;
+            const hit = document.elementFromPoint(
+              (left + right) / 2,
+              (top + bottom) / 2,
+            );
+            return hit !== null && element.contains(hit);
+          });
+        });
+        expect(visibleInViewport).toBe(true);
+      }
+
+      // First-visit Tab navigation through header, main form, footer, and cookie banner:
+      // every focused element must intersect the viewport and pass center hit-testing.
+      await page.goto("/contact");
+      await expect(banner).toBeVisible();
+      await assertShortViewportTabTraversal(page);
+
+      // Toggle switches, save consent, verify persistence, and reopen via footer settings event.
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      await banner.getByRole("checkbox", { name: cookie.analytics }).check();
+      await banner.getByRole("button", { name: cookie.saveChoices }).click();
+      await expect(banner).toBeHidden();
+
+      const storedConsent = await page.evaluate(() =>
+        JSON.parse(window.localStorage.getItem("cookie-consent") ?? "null"),
+      );
+      expect(storedConsent?.consent).toEqual({
+        necessary: true,
+        analytics: true,
+        advertising: false,
+      });
+
+      await page.getByRole("button", { name: cookie.settings }).click();
+      await expect(banner).toBeVisible();
+    });
+  }
+
+  for (const viewport of [
+    { name: "320x568 (narrow mobile)", width: 320, height: 568 },
+    { name: "1280x800 (normal desktop)", width: 1280, height: 800 },
+  ] as const) {
+    test(`preserves sticky header and cookie banner layout at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: viewport.height,
+      });
+      await page.goto("/contact");
+      const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
+      const banner = page.getByRole("region", { name: cookie.title });
+      await expect(banner).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: theme.switchToSystem }),
+      ).toBeEnabled();
+
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Number.parseFloat(
+              getComputedStyle(document.documentElement).getPropertyValue(
+                "--cookie-banner-height",
+              ),
+            ),
+          ),
+        )
+        .toBeGreaterThan(0);
+
+      const layout = await page.evaluate(() => {
+        const html = getComputedStyle(document.documentElement);
+        const header = getComputedStyle(document.querySelector("header")!);
+        const bannerEl = document.querySelector<HTMLElement>(
+          "[data-cookie-banner]",
+        )!;
+        const bannerStyle = getComputedStyle(bannerEl);
+        return {
+          headerPosition: header.position,
+          bannerPosition: bannerStyle.position,
+          scrollPaddingTop: Number.parseFloat(html.scrollPaddingTop),
+          scrollPaddingBottom: Number.parseFloat(html.scrollPaddingBottom),
+          hasHorizontalOverflow:
+            document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+
+      expect(layout.headerPosition).toBe("sticky");
+      expect(layout.bannerPosition).toBe("sticky");
+      expect(layout.scrollPaddingTop).toBeGreaterThan(0);
+      expect(layout.scrollPaddingBottom).toBeGreaterThan(0);
+      expect(layout.hasHorizontalOverflow).toBe(false);
+
+      await banner.getByRole("button", { name: cookie.customize }).click();
+      await expect(
+        banner.getByRole("checkbox", { name: cookie.analytics }),
+      ).toBeVisible();
+      const overflowAfterExpand = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth,
+      );
+      expect(overflowAfterExpand).toBe(false);
+    });
+  }
+});

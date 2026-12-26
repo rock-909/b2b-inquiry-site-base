@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 const CSS_VAR_BANNER_HEIGHT = "--cookie-banner-height";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
+const SHORT_VIEWPORT_MEDIA_QUERY = "(max-height: 480px)";
 
 export function CookieBanner({
   hidden = false,
@@ -31,17 +32,21 @@ export function CookieBanner({
     if (!banner) return undefined;
 
     const updateHeight = () => {
+      const isSticky = getComputedStyle(banner).position === "sticky";
       document.documentElement.style.setProperty(
         CSS_VAR_BANNER_HEIGHT,
-        `${banner.getBoundingClientRect().height}px`,
+        isSticky ? `${banner.getBoundingClientRect().height}px` : "0px",
       );
     };
     updateHeight();
 
     const observer = new ResizeObserver(updateHeight);
     observer.observe(banner);
+    const shortViewport = window.matchMedia(SHORT_VIEWPORT_MEDIA_QUERY);
+    shortViewport.addEventListener("change", updateHeight);
     return () => {
       observer.disconnect();
+      shortViewport.removeEventListener("change", updateHeight);
       document.documentElement.style.setProperty(CSS_VAR_BANNER_HEIGHT, "0px");
     };
   }, []);
