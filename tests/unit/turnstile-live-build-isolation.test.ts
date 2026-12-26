@@ -314,33 +314,78 @@ describe("turnstile live build concurrency isolation", () => {
     expect(hasPathEntry(handle.buildRoot)).toBe(false);
   });
 
-  // 洁净检出夹具中显式缺失可选 next-env.d.ts 时，隔离构建根仍可正常准备且不创建该文件，同时排除 .git 条目。
+  // 洁净检出夹具中显式缺失可选 next-env.d.ts 时，隔离构建根仍可正常准备且不创建该文件，
+  // 修改隔离副本不污染源夹具，排除 .git 条目，并在 cleanup 后彻底清理隔离目录。
   it("prepares an isolated build root when optional next-env.d.ts is absent in a clean checkout fixture", async () => {
     const fixtureRoot = mkdtempSync(
       join(tmpdir(), "b2b-turnstile-next-env-absent-"),
     );
-    createdDirs.push(fixtureRoot);
-    const originalTsconfig = '{"include": ["src/**/*.ts"]}\n';
-    mkdirSync(join(fixtureRoot, ".git"), { recursive: true });
-    writeFileSync(join(fixtureRoot, "tsconfig.json"), originalTsconfig, "utf8");
-    expect(hasPathEntry(join(fixtureRoot, "next-env.d.ts"))).toBe(false);
+    let handle:
+      | Awaited<ReturnType<typeof prepareTurnstileLiveBuild>>
+      | undefined;
+    try {
+      const originalPackageJson = '{"name": "turnstile-clean-fixture"}\n';
+      const originalTsconfig = '{"include": ["src/**/*.ts"]}\n';
+      mkdirSync(join(fixtureRoot, ".git"), { recursive: true });
+      writeFileSync(
+        join(fixtureRoot, "package.json"),
+        originalPackageJson,
+        "utf8",
+      );
+      writeFileSync(
+        join(fixtureRoot, "tsconfig.json"),
+        originalTsconfig,
+        "utf8",
+      );
+      expect(() =>
+        readFileSync(join(fixtureRoot, "next-env.d.ts"), "utf8"),
+      ).toThrow(/ENOENT/u);
 
-    const handle = await prepareTurnstileLiveBuild({
-      repoRoot: fixtureRoot,
-      runBuild: ({ buildRoot }) => {
-        const copiedTsconfigStat = lstatSync(join(buildRoot, "tsconfig.json"));
-        expect(copiedTsconfigStat.isSymbolicLink()).toBe(false);
-        expect(copiedTsconfigStat.isFile()).toBe(true);
-        expect(readFileSync(join(buildRoot, "tsconfig.json"), "utf8")).toBe(
-          originalTsconfig,
-        );
-        expect(hasPathEntry(join(buildRoot, "next-env.d.ts"))).toBe(false);
-        expect(hasPathEntry(join(buildRoot, ".git"))).toBe(false);
-      },
-    });
+      handle = await prepareTurnstileLiveBuild({
+        repoRoot: fixtureRoot,
+        runBuild: ({ buildRoot }) => {
+          const copiedPackageJsonPath = join(buildRoot, "package.json");
+          const copiedPackageJsonStat = lstatSync(copiedPackageJsonPath);
+          expect(copiedPackageJsonStat.isSymbolicLink()).toBe(false);
+          expect(copiedPackageJsonStat.isFile()).toBe(true);
+          expect(readFileSync(copiedPackageJsonPath, "utf8")).toBe(
+            originalPackageJson,
+          );
 
-    handle.cleanup();
-    expect(hasPathEntry(handle.buildRoot)).toBe(false);
+          const copiedTsconfigPath = join(buildRoot, "tsconfig.json");
+          const copiedTsconfigStat = lstatSync(copiedTsconfigPath);
+          expect(copiedTsconfigStat.isSymbolicLink()).toBe(false);
+          expect(copiedTsconfigStat.isFile()).toBe(true);
+          expect(readFileSync(copiedTsconfigPath, "utf8")).toBe(
+            originalTsconfig,
+          );
+
+          // 修改隔离构建根内的 tsconfig.json 副本不得污染源夹具。
+          writeFileSync(
+            copiedTsconfigPath,
+            '{"mutatedInIsolatedRoot": true}\n',
+            "utf8",
+          );
+
+          expect(() =>
+            readFileSync(join(buildRoot, "next-env.d.ts"), "utf8"),
+          ).toThrow(/ENOENT/u);
+          expect(hasPathEntry(join(buildRoot, ".git"))).toBe(false);
+        },
+      });
+
+      expect(readFileSync(join(fixtureRoot, "tsconfig.json"), "utf8")).toBe(
+        originalTsconfig,
+      );
+      handle.cleanup();
+      expect(() =>
+        readFileSync(join(handle.buildRoot, "tsconfig.json"), "utf8"),
+      ).toThrow(/ENOENT/u);
+      expect(hasPathEntry(handle.buildRoot)).toBe(false);
+    } finally {
+      handle?.cleanup();
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
   });
 
   // 在真实仓库根准备隔离构建根时：以私有常规文件复制冻结锁文件与配置、排除 .git 目录项本身，
