@@ -247,4 +247,116 @@ describe("CookieBanner", () => {
       Element.prototype.scrollIntoView = originalScrollIntoView;
     }
   });
+
+  it("toggles data-cookie-banner-flow dynamically when header and banner exceed viewport height and cleans up on unmount", () => {
+    const header = document.createElement("header");
+    document.body.prepend(header);
+
+    const originalInnerHeight = window.innerHeight;
+    let viewportHeight = 568;
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      get: () => viewportHeight,
+    });
+
+    const originalGetComputedStyle = window.getComputedStyle;
+    const styleSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((element, pseudo) => {
+        const style = originalGetComputedStyle(element, pseudo);
+        if (element.hasAttribute("data-cookie-banner")) {
+          return new Proxy(style, {
+            get(target, prop) {
+              if (prop === "position") {
+                return document.documentElement.hasAttribute(
+                  "data-cookie-banner-flow",
+                )
+                  ? "static"
+                  : "sticky";
+              }
+              const value = Reflect.get(target, prop);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+        }
+        return style;
+      });
+
+    let bannerHeight = 566;
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function mockRect(this: HTMLElement) {
+        const height =
+          this === header
+            ? 97
+            : this.hasAttribute("data-cookie-banner")
+              ? bannerHeight
+              : 0;
+        return {
+          width: 320,
+          height,
+          top: 0,
+          right: 320,
+          bottom: height,
+          left: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      });
+
+    try {
+      const { unmount } = render(
+        <CookieBanner onAccept={vi.fn()} onReject={vi.fn()} onSave={vi.fn()} />,
+      );
+
+      // 97 + 566 > 568：可用高度不足，自动切入文档流并清零粘性高度变量。
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(true);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+
+      // 视口拉高至 760 后可共存，自动恢复粘性布局与高度变量。
+      viewportHeight = 760;
+      fireEvent(window, new Event("resize"));
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(false);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("566px");
+
+      // 再次缩回 568 进入文档流，随后卸载卡片应清理状态标记。
+      viewportHeight = 568;
+      bannerHeight = 566;
+      fireEvent(window, new Event("resize"));
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(true);
+
+      unmount();
+      expect(
+        document.documentElement.hasAttribute("data-cookie-banner-flow"),
+      ).toBe(false);
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--cookie-banner-height",
+        ),
+      ).toBe("0px");
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: originalInnerHeight,
+      });
+      styleSpy.mockRestore();
+      rectSpy.mockRestore();
+      header.remove();
+    }
+  });
 });

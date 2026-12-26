@@ -13,7 +13,9 @@ import { Link } from "@/i18n/routing";
 import { Button } from "@/components/ui/button";
 
 const CSS_VAR_BANNER_HEIGHT = "--cookie-banner-height";
+const FLOW_LAYOUT_DATASET_KEY = "cookieBannerFlow";
 const CATEGORY_PANEL_ID = "cookie-category-choices";
+const HEADER_SELECTOR = "body > header";
 const SHORT_VIEWPORT_MEDIA_QUERY = "(max-height: 480px)";
 // 允许长文案或大字号下按钮在卡片宽度内自然换行，不裁切、不缩小字号。
 const WRAPPABLE_BUTTON_CLASS =
@@ -34,30 +36,136 @@ interface CookieBannerProps {
   onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
 }
 
-function useBannerHeightCssVar(bannerRef: RefObject<HTMLDivElement | null>) {
+// 根据当前视口高度、页头实际高度与卡片实际内容高度动态决定是否回落到正常文档流，
+// 避免在任意语言、字号或展开状态下被粘性页头遮挡。
+function syncBannerLayout(
+  banner: HTMLDivElement,
+  scrollOnFlowTransition: boolean,
+) {
+  const root = document.documentElement;
+  const header = document.querySelector<HTMLElement>(HEADER_SELECTOR);
+  const headerHeight = header ? header.getBoundingClientRect().height : 0;
+  const bannerHeight = banner.getBoundingClientRect().height;
+  const bottomOffset =
+    Number.parseFloat(getComputedStyle(banner).marginBottom) || 0;
+  const needsFlowLayout =
+    bannerHeight > 0 &&
+    headerHeight + bannerHeight + bottomOffset > window.innerHeight;
+  const wasSticky = getComputedStyle(banner).position === "sticky";
+
+  if (needsFlowLayout) {
+    root.dataset[FLOW_LAYOUT_DATASET_KEY] = "";
+  } else {
+    delete root.dataset[FLOW_LAYOUT_DATASET_KEY];
+  }
+
+  const isSticky =
+    !needsFlowLayout && getComputedStyle(banner).position === "sticky";
+  root.style.setProperty(
+    CSS_VAR_BANNER_HEIGHT,
+    isSticky ? `${bannerHeight}px` : "0px",
+  );
+
+  // 用户展开卡片导致其从粘性态切入文档流时，主动滚动显露卡片顶部，避免卡片跳出当前视野。
+  if (
+    needsFlowLayout &&
+    wasSticky &&
+    (scrollOnFlowTransition || banner.contains(document.activeElement))
+  ) {
+    banner.scrollIntoView?.({ block: "start", inline: "nearest" });
+  }
+}
+
+function useBannerLayout(
+  bannerRef: RefObject<HTMLDivElement | null>,
+  pendingFlowScrollRef: RefObject<boolean>,
+) {
   useEffect(() => {
     const banner = bannerRef.current;
     if (!banner) return undefined;
 
-    const updateHeight = () => {
-      const isSticky = getComputedStyle(banner).position === "sticky";
-      document.documentElement.style.setProperty(
-        CSS_VAR_BANNER_HEIGHT,
-        isSticky ? `${banner.getBoundingClientRect().height}px` : "0px",
-      );
+    const updateLayout = () => {
+      const shouldScroll = pendingFlowScrollRef.current;
+      pendingFlowScrollRef.current = false;
+      syncBannerLayout(banner, shouldScroll);
     };
-    updateHeight();
+    updateLayout();
 
-    const observer = new ResizeObserver(updateHeight);
+    const observer = new ResizeObserver(updateLayout);
     observer.observe(banner);
+    const header = document.querySelector<HTMLElement>(HEADER_SELECTOR);
+    if (header) {
+      observer.observe(header);
+    }
     const shortViewport = window.matchMedia(SHORT_VIEWPORT_MEDIA_QUERY);
-    shortViewport.addEventListener("change", updateHeight);
+    shortViewport.addEventListener("change", updateLayout);
+    window.addEventListener("resize", updateLayout);
     return () => {
       observer.disconnect();
-      shortViewport.removeEventListener("change", updateHeight);
+      shortViewport.removeEventListener("change", updateLayout);
+      window.removeEventListener("resize", updateLayout);
+      delete document.documentElement.dataset[FLOW_LAYOUT_DATASET_KEY];
       document.documentElement.style.setProperty(CSS_VAR_BANNER_HEIGHT, "0px");
     };
-  }, [bannerRef]);
+  }, [bannerRef, pendingFlowScrollRef]);
+}
+
+interface CookieCategoryPanelProps {
+  analytics: boolean;
+  advertising: boolean;
+  analyticsLabel: string;
+  advertisingLabel: string;
+  saveChoicesLabel: string;
+  onAnalyticsChange: (checked: boolean) => void;
+  onAdvertisingChange: (checked: boolean) => void;
+  onSave: () => void;
+}
+
+function CookieCategoryPanel({
+  analytics,
+  advertising,
+  analyticsLabel,
+  advertisingLabel,
+  saveChoicesLabel,
+  onAnalyticsChange,
+  onAdvertisingChange,
+  onSave,
+}: CookieCategoryPanelProps) {
+  return (
+    <div
+      id={CATEGORY_PANEL_ID}
+      className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-1"
+    >
+      <div className="flex flex-wrap gap-x-5">
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={analytics}
+            onChange={(event) => onAnalyticsChange(event.target.checked)}
+            className="size-4 accent-[var(--foreground)]"
+          />
+          {analyticsLabel}
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={advertising}
+            onChange={(event) => onAdvertisingChange(event.target.checked)}
+            className="size-4 accent-[var(--foreground)]"
+          />
+          {advertisingLabel}
+        </label>
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className={WRAPPABLE_BUTTON_CLASS}
+        onClick={onSave}
+      >
+        {saveChoicesLabel}
+      </Button>
+    </div>
+  );
 }
 
 export function CookieBanner({
@@ -73,16 +181,18 @@ export function CookieBanner({
   const [customizing, setCustomizing] = useState(false);
   const bannerRef = useRef<HTMLDivElement>(null);
   const firstActionRef = useRef<HTMLButtonElement>(null);
+  const pendingFlowScrollRef = useRef(false);
 
-  useBannerHeightCssVar(bannerRef);
+  useBannerLayout(bannerRef, pendingFlowScrollRef);
 
-  // 短视窗下卡片位于页脚后的普通文档流中，仅在页脚主动重开时滚动显露并移焦，首访不抢焦。
+  // 短视窗或可用高度不足时卡片位于页脚后的普通文档流中，仅在页脚主动重开时滚动显露并移焦，首访不抢焦。
   useImperativeHandle(
     ref,
     () => ({
       reveal: () => {
         const banner = bannerRef.current;
         if (!banner || banner.hidden) return;
+        syncBannerLayout(banner, false);
         banner.scrollIntoView?.({ block: "nearest", inline: "nearest" });
         firstActionRef.current?.focus();
       },
@@ -91,6 +201,11 @@ export function CookieBanner({
   );
 
   const save = () => onSave({ analytics, advertising });
+  const toggleCustomizing = () => {
+    const nextOpen = !customizing;
+    pendingFlowScrollRef.current = nextOpen;
+    setCustomizing(nextOpen);
+  };
 
   return (
     <div
@@ -112,39 +227,16 @@ export function CookieBanner({
           </Link>
         </p>
         {customizing ? (
-          <div
-            id={CATEGORY_PANEL_ID}
-            className="flex flex-wrap items-center justify-between gap-x-2 border-t border-border pt-1"
-          >
-            <div className="flex flex-wrap gap-x-5">
-              <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={analytics}
-                  onChange={(event) => setAnalytics(event.target.checked)}
-                  className="size-4 accent-[var(--foreground)]"
-                />
-                {t("analytics")}
-              </label>
-              <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={advertising}
-                  onChange={(event) => setAdvertising(event.target.checked)}
-                  className="size-4 accent-[var(--foreground)]"
-                />
-                {t("advertising")}
-              </label>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              className={WRAPPABLE_BUTTON_CLASS}
-              onClick={save}
-            >
-              {t("saveChoices")}
-            </Button>
-          </div>
+          <CookieCategoryPanel
+            analytics={analytics}
+            advertising={advertising}
+            analyticsLabel={t("analytics")}
+            advertisingLabel={t("advertising")}
+            saveChoicesLabel={t("saveChoices")}
+            onAnalyticsChange={setAnalytics}
+            onAdvertisingChange={setAdvertising}
+            onSave={save}
+          />
         ) : null}
         {/* 拒绝与允许同级同样式（GDPR 要求拒绝和同意一样容易）；分类选择收进「自定义」。 */}
         {/* 手机上「自定义」是行首的文字链接，与两个按钮同一行，卡片少占一行；sm 起恢复描边按钮。 */}
@@ -156,7 +248,7 @@ export function CookieBanner({
             className={`${WRAPPABLE_BUTTON_CLASS} max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground`}
             aria-controls={CATEGORY_PANEL_ID}
             aria-expanded={customizing}
-            onClick={() => setCustomizing((open) => !open)}
+            onClick={toggleCustomizing}
           >
             {t("customize")}
           </Button>

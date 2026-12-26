@@ -295,8 +295,9 @@
   }
 }
 
-/* 低高度视口（横屏手机、200%/400% 缩放等）：页头与同意卡片回落到正常文档流，
-   避免顶部和底部粘性区域夹住正文与表单，并清除对应的滚动留白（WCAG 2.4.11）。
+/* 低高度视口（横屏手机、200%/400% 缩放等），或页头与同意卡片实际高度之和超出当前视口高度时：
+   页头与同意卡片回落到正常文档流，避免顶部和底部粘性区域相互重叠或夹住正文与表单，
+   并清除对应的滚动留白（WCAG 2.4.11）。
    页头保持 position: relative 以维持桌面二级菜单面板（top-full）的定位包含块。 */
 @media (max-height: 480px) {
   html {
@@ -315,4 +316,21 @@
     max-height: none;
     overflow-y: visible;
   }
+}
+
+html[data-cookie-banner-flow] {
+  scroll-padding-top: 0;
+  scroll-padding-bottom: 0;
+}
+
+html[data-cookie-banner-flow] body > header {
+  position: relative;
+  top: auto;
+}
+
+html[data-cookie-banner-flow] [data-cookie-banner] {
+  position: static;
+  margin-top: 0;
+  max-height: none;
+  overflow-y: visible;
 }
