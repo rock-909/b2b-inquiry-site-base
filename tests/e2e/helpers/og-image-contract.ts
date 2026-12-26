@@ -69,17 +69,28 @@ function formatOriginPathSearch(url: URL): string {
   return `${url.origin}${url.pathname}${url.search}`;
 }
 
+const BUILT_IN_WEBSERVER_ORIGIN = "http://localhost:3000";
+
+interface ResolveConfiguredSiteOriginOptions {
+  readonly hasExplicitEnvBaseUrl?: boolean;
+  readonly usesBuiltInWebServer?: boolean;
+}
+
 /**
- * Resolve the expected site origin for relative metadata URLs without trusting
- * rendered DOM elements (such as link[rel="canonical"]).
+ * Resolve the expected public site origin for relative metadata URLs without
+ * trusting rendered DOM elements (such as link[rel="canonical"]).
+ *
+ * When Playwright manages its built-in webServer (neither STAGING_URL nor
+ * PLAYWRIGHT_BASE_URL is set), playwright.config.ts overrides
+ * NEXT_PUBLIC_SITE_URL and NEXT_PUBLIC_BASE_URL to http://localhost:3000 for
+ * the built server process, regardless of any parent-process env values.
+ * When targeting an external/standalone server, honor the explicit configured
+ * site origin (falling back to actualServerOrigin only for unset sentinels).
  */
 export function resolveConfiguredSiteOrigin(
   configuredBaseUrl: string,
   actualServerOrigin: string,
-  hasExplicitEnvBaseUrl: boolean = Boolean(
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    process.env.NEXT_PUBLIC_BASE_URL?.trim(),
-  ),
+  options: ResolveConfiguredSiteOriginOptions = {},
 ): string {
   const parsedServer = new URL(actualServerOrigin);
   if (!isHttpProtocol(parsedServer.protocol)) {
@@ -95,9 +106,26 @@ export function resolveConfiguredSiteOrigin(
     );
   }
 
+  const usesBuiltInWebServer =
+    options.usesBuiltInWebServer ??
+    !(
+      process.env.STAGING_URL?.trim() || process.env.PLAYWRIGHT_BASE_URL?.trim()
+    );
+
+  if (usesBuiltInWebServer) {
+    return BUILT_IN_WEBSERVER_ORIGIN;
+  }
+
+  const hasExplicitEnvBaseUrl =
+    options.hasExplicitEnvBaseUrl ??
+    Boolean(
+      process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
+      process.env.NEXT_PUBLIC_BASE_URL?.trim(),
+    );
+
   if (
     !hasExplicitEnvBaseUrl &&
-    (parsedConfigured.origin === "http://localhost:3000" ||
+    (parsedConfigured.origin === BUILT_IN_WEBSERVER_ORIGIN ||
       parsedConfigured.origin === "https://example.invalid")
   ) {
     return parsedServer.origin;

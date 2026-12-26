@@ -144,33 +144,78 @@ describe("og-image-contract helper", () => {
   });
 
   describe("resolveConfiguredSiteOrigin", () => {
-    it("uses explicit configured site origin and falls back to actual local server origin only for unset default sentinels", () => {
+    it("returns the built-in webServer origin even when parent process exports a public NEXT_PUBLIC_SITE_URL", () => {
+      expect(
+        resolveConfiguredSiteOrigin(
+          "https://brand.example",
+          "http://localhost:3000",
+          {
+            usesBuiltInWebServer: true,
+            hasExplicitEnvBaseUrl: true,
+          },
+        ),
+      ).toBe("http://localhost:3000");
+      expect(
+        resolveConfiguredSiteOrigin(
+          "https://brand.example",
+          "http://localhost:3000",
+          {
+            usesBuiltInWebServer: true,
+            hasExplicitEnvBaseUrl: false,
+          },
+        ),
+      ).toBe("http://localhost:3000");
+    });
+
+    it("uses explicit configured site origin for external servers and falls back to actual server origin only for unset default sentinels", () => {
       expect(
         resolveConfiguredSiteOrigin(
           "https://acme.example",
           "http://127.0.0.1:4123",
-          false,
+          {
+            usesBuiltInWebServer: false,
+            hasExplicitEnvBaseUrl: false,
+          },
         ),
       ).toBe("https://acme.example");
       expect(
         resolveConfiguredSiteOrigin(
+          "https://brand.example",
+          "http://127.0.0.1:4123",
+          {
+            usesBuiltInWebServer: false,
+            hasExplicitEnvBaseUrl: true,
+          },
+        ),
+      ).toBe("https://brand.example");
+      expect(
+        resolveConfiguredSiteOrigin(
           "http://localhost:3000",
           "http://127.0.0.1:4123",
-          true,
+          {
+            usesBuiltInWebServer: false,
+            hasExplicitEnvBaseUrl: true,
+          },
         ),
       ).toBe("http://localhost:3000");
       expect(
         resolveConfiguredSiteOrigin(
           "http://localhost:3000",
           "http://127.0.0.1:4123",
-          false,
+          {
+            usesBuiltInWebServer: false,
+            hasExplicitEnvBaseUrl: false,
+          },
         ),
       ).toBe("http://127.0.0.1:4123");
       expect(
         resolveConfiguredSiteOrigin(
           "https://example.invalid",
           "http://127.0.0.1:4123",
-          false,
+          {
+            usesBuiltInWebServer: false,
+            hasExplicitEnvBaseUrl: false,
+          },
         ),
       ).toBe("http://127.0.0.1:4123");
     });
