@@ -7,6 +7,8 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type FocusEvent,
+  type KeyboardEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -33,32 +35,52 @@ const loadHeaderLanguageMenu = () =>
 
 type IslandState<P> = { Component: ComponentType<P> } | { error: unknown };
 
+function startIslandLoad<P extends object>(
+  load: () => Promise<ComponentType<P>>,
+): Promise<IslandState<P>> {
+  return load().then(
+    (Component): IslandState<P> => ({ Component }),
+    (error: unknown): IslandState<P> => ({ error }),
+  );
+}
+
 // 激活时才 import()，加载完成后用 state 渲染。不使用 React.lazy/Suspense：
 // 提交 Suspense fallback 会触发约 300 ms 的重试节流，让首次打开固定变慢。
 // 加载失败在渲染期重新抛出，由外层 LazyIslandBoundary 退回静态兜底。
 function ActivatedIsland<P extends object>({
+  active = true,
+  keepPending = false,
   load,
   pending,
   props,
 }: {
+  active?: boolean;
+  keepPending?: boolean;
   load: () => Promise<ComponentType<P>>;
   pending: ReactNode;
   props: P;
 }) {
-  // 在首次渲染时就发起 import()，不等 effect 提交后再开始。
-  const [pendingIsland] = useState(() =>
-    load().then(
-      (Component): IslandState<P> => ({ Component }),
-      (error: unknown): IslandState<P> => ({ error }),
-    ),
-  );
+  // 在激活后的首次渲染时就发起 import()，不等 effect 提交后再开始。
+  const [pendingIsland, setPendingIsland] = useState<Promise<
+    IslandState<P>
+  > | null>(() => (active ? startIslandLoad(load) : null));
+  if (active && pendingIsland === null) {
+    setPendingIsland(startIslandLoad(load));
+  }
   const [island, setIsland] = useState<IslandState<P> | null>(null);
 
   useEffect(() => {
-    pendingIsland.then(setIsland);
+    if (!pendingIsland) return undefined;
+    let cancelled = false;
+    pendingIsland.then((result) => {
+      if (!cancelled) setIsland(result);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [pendingIsland]);
 
-  if (!island) return pending;
+  if (!island || keepPending) return pending;
   if ("error" in island) throw island.error;
   return <island.Component {...props} />;
 }
@@ -80,14 +102,18 @@ interface LanguageToggleTriggerProps {
   ariaLabel: string;
   isLoading?: boolean;
   locale: ConfiguredLocale;
+  onBlur?: (event: FocusEvent<HTMLButtonElement>) => void;
   onClick?: () => void;
+  onKeyDown?: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }
 
 function LanguageToggleTrigger({
   ariaLabel,
   isLoading = false,
   locale,
+  onBlur,
   onClick,
+  onKeyDown,
 }: LanguageToggleTriggerProps) {
   return (
     <button
@@ -101,7 +127,9 @@ function LanguageToggleTrigger({
         "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 text-sm font-medium text-muted-foreground",
         "transition-colors duration-150 ease-out hover:text-foreground data-[popup-open]:text-foreground",
       )}
+      onBlur={onBlur}
       onClick={onClick}
+      onKeyDown={onKeyDown}
     >
       <Globe aria-hidden="true" className="size-4" />
       <span data-testid="language-current-label" translate="no">
@@ -205,9 +233,11 @@ export function LanguageToggleIsland({
   locale,
 }: LanguageToggleIslandProps) {
   const pathname = usePathname();
-  const [activationPathname, setActivationPathname] = useState<string | null>(
-    null,
-  );
+  const [activation, setActivation] = useState<{
+    pathname: string;
+    open: boolean;
+    keepTrigger: boolean;
+  } | null>(null);
   const nativeDetails = useRef<HTMLDetailsElement>(null);
   const subscribeToNativeMenu = useCallback((onChange: () => void) => {
     const details = nativeDetails.current;
@@ -243,14 +273,45 @@ export function LanguageToggleIsland({
     );
   }
 
-  const isActivated = activationPathname !== null;
-  const isActivationCurrent = activationPathname === pathname;
+  const isActivated = activation !== null;
+  const shouldInitialOpen =
+    activation !== null && activation.open && activation.pathname === pathname;
+  const keepTriggerMounted =
+    activation !== null && activation.keepTrigger && !shouldInitialOpen;
+  const activate = () =>
+    setActivation({ pathname, open: true, keepTrigger: false });
   const fallback = (
     <LanguageToggleTrigger
       ariaLabel={ariaLabel}
-      isLoading={isActivated && isActivationCurrent}
+      isLoading={isActivated && shouldInitialOpen}
       locale={locale}
-      onClick={() => setActivationPathname(pathname)}
+      onBlur={(event) => {
+        if (!event.currentTarget.isConnected) return;
+        if (document.activeElement === event.currentTarget) return;
+        // 焦点真正离开触发按钮时取消自动展开，并允许在空闲时替换为真实菜单，避免抢焦。
+        if (shouldInitialOpen || keepTriggerMounted) {
+          setActivation((current) =>
+            current && (current.open || current.keepTrigger)
+              ? { ...current, open: false, keepTrigger: false }
+              : current,
+          );
+        }
+      }}
+      onClick={activate}
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          activate();
+        } else if (event.key === "Escape" && shouldInitialOpen) {
+          // 加载期间按 Escape 取消自动展开，但按钮仍持焦时不替换节点，避免分块就绪后焦点跌落到 body。
+          setActivation((current) =>
+            current?.open
+              ? { ...current, open: false, keepTrigger: true }
+              : current,
+          );
+        }
+      }}
     />
   );
 
@@ -259,28 +320,24 @@ export function LanguageToggleIsland({
       className="inline-flex min-w-[6.25rem] shrink-0 justify-end"
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") {
-          setActivationPathname(pathname);
+          activate();
         }
       }}
     >
-      {isActivated ? (
-        <LazyIslandBoundary
-          fallback={
-            <LanguageToggleStaticFallback
-              ariaLabel={ariaLabel}
-              locale={locale}
-            />
-          }
-        >
-          <ActivatedIsland
-            load={loadHeaderLanguageMenu}
-            pending={fallback}
-            props={{ initialOpen: isActivationCurrent, locale }}
-          />
-        </LazyIslandBoundary>
-      ) : (
-        fallback
-      )}
+      {/* 保持边界和 ActivatedIsland 位置稳定，首次激活加载分块时不卸载触发按钮，避免焦点跌落到 body。 */}
+      <LazyIslandBoundary
+        fallback={
+          <LanguageToggleStaticFallback ariaLabel={ariaLabel} locale={locale} />
+        }
+      >
+        <ActivatedIsland
+          active={isActivated}
+          keepPending={keepTriggerMounted}
+          load={loadHeaderLanguageMenu}
+          pending={fallback}
+          props={{ initialOpen: shouldInitialOpen, locale }}
+        />
+      </LazyIslandBoundary>
     </div>
   );
 }
