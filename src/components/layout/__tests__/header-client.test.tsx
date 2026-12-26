@@ -7,6 +7,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
+import {
+  DEFAULT_LOCALE,
+  LOCALES_CONFIG as TWO_LOCALES_CONFIG,
+} from "@/test/two-locales";
 import { LanguageToggleIsland, MobileNavigationIsland } from "../header-client";
 
 vi.hoisted(() => vi.resetModules());
@@ -197,10 +202,21 @@ describe("MobileNavigationIsland", () => {
   });
 });
 
+const DEFAULT_LOCALE_DISPLAY_NAME =
+  TWO_LOCALES_CONFIG.displayNames[TWO_LOCALES_CONFIG.defaultLocale];
+const LANGUAGE_TOGGLE_ARIA_LABEL = lookupMessage(
+  getFlatMessages(DEFAULT_LOCALE),
+  "accessibility.language",
+  { language: DEFAULT_LOCALE_DISPLAY_NAME },
+);
+
 describe("LanguageToggleIsland", () => {
   it("server-renders native language choices before hydration", () => {
     const html = renderToStaticMarkup(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
     );
     const container = document.createElement("div");
     container.innerHTML = html;
@@ -213,15 +229,20 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("renders the localized fallback trigger before loading the menu", () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     const trigger = screen.getByRole("button", {
-      name: "Languages: English",
+      name: LANGUAGE_TOGGLE_ARIA_LABEL,
     });
     expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByTestId("language-current-label")).toHaveTextContent(
-      "English",
+      DEFAULT_LOCALE_DISPLAY_NAME,
     );
     expect(
       screen.queryByTestId("header-language-menu"),
@@ -230,13 +251,19 @@ describe("LanguageToggleIsland", () => {
 
   it("loads the menu after user intent without claiming it opened on another route", async () => {
     const { rerender } = render(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
     );
 
     fireEvent.click(screen.getByTestId("language-toggle-button"));
     mockPathname.current = "/about";
     rerender(
-      <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
     );
 
     await act(async () => {
@@ -250,7 +277,12 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("activates the lazy menu when the command area is hovered", async () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     fireEvent.pointerEnter(screen.getByTestId("language-toggle-button"));
 
@@ -269,7 +301,10 @@ describe("LanguageToggleIsland", () => {
     async (key) => {
       const user = userEvent.setup();
       render(
-        <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />,
       );
 
       const trigger = screen.getByTestId("language-toggle-button");
@@ -293,7 +328,10 @@ describe("LanguageToggleIsland", () => {
     "opens the lazy menu on first %s key press and prevents default scrolling",
     async (key) => {
       render(
-        <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />,
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />,
       );
 
       const trigger = screen.getByTestId("language-toggle-button");
@@ -323,7 +361,12 @@ describe("LanguageToggleIsland", () => {
   );
 
   it("keeps focus on the same trigger button while the lazy menu chunk is loading", async () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     const trigger = screen.getByTestId("language-toggle-button");
     act(() => trigger.focus());
@@ -349,7 +392,10 @@ describe("LanguageToggleIsland", () => {
   it("does not auto-open or steal focus when focus moves away during lazy loading", async () => {
     render(
       <>
-        <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />
         <button type="button" data-testid="other-focusable">
           Other control
         </button>
@@ -377,7 +423,12 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("cancels pending auto-open on Escape while loading, keeps trigger focused after chunk resolves, and opens on next ArrowDown", async () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     const trigger = screen.getByTestId("language-toggle-button");
     act(() => trigger.focus());
@@ -410,7 +461,10 @@ describe("LanguageToggleIsland", () => {
   it("swaps to closed menu without stealing focus when user blurs after Escape cancellation", async () => {
     render(
       <>
-        <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />
+        <LanguageToggleIsland
+          ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+          locale={DEFAULT_LOCALE}
+        />
         <button type="button" data-testid="other-focusable">
           Other control
         </button>
@@ -442,7 +496,12 @@ describe("LanguageToggleIsland", () => {
   });
 
   it("preserves on-demand lazy loading before user interaction", async () => {
-    render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
+    render(
+      <LanguageToggleIsland
+        ariaLabel={LANGUAGE_TOGGLE_ARIA_LABEL}
+        locale={DEFAULT_LOCALE}
+      />,
+    );
 
     await act(async () => {
       await vi.dynamicImportSettled();

@@ -11,6 +11,13 @@ import {
 const SINGLE_LOCALE_REASON = "单语种站点不渲染语言切换";
 // 跳过时不会执行，回退值只为让类型收窄。
 const SECOND = SECOND_LOCALE ?? DEFAULT_LOCALE;
+const DEFAULT_CONTACT_PATH = localizePath(DEFAULT_LOCALE, "/contact");
+const DEFAULT_LANGUAGE_TRIGGER_NAME = getLocaleMessages(
+  DEFAULT_LOCALE,
+).accessibility.language.replace(
+  "{language}",
+  LOCALES_CONFIG.displayNames[DEFAULT_LOCALE],
+);
 
 for (const input of ["mouse", "keyboard"] as const) {
   test(`desktop language choice survives ${input} activation before JavaScript`, async ({
@@ -116,7 +123,7 @@ for (const key of ["Enter", "Space", "ArrowDown", "ArrowUp"] as const) {
   }) => {
     test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto("/contact");
+    await page.goto(DEFAULT_CONTACT_PATH);
     await page.waitForLoadState("networkidle");
 
     const trigger = page.locator(
@@ -141,7 +148,7 @@ test("desktop language switcher keeps focus during delayed chunk load and does n
 }) => {
   test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/contact");
+  await page.goto(DEFAULT_CONTACT_PATH);
   await page.waitForLoadState("networkidle");
 
   let releaseChunk!: () => void;
@@ -205,7 +212,7 @@ test("desktop language switcher keeps focus when Escape cancels delayed chunk lo
 }) => {
   test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/contact");
+  await page.goto(DEFAULT_CONTACT_PATH);
   await page.waitForLoadState("networkidle");
 
   let releaseChunk!: () => void;
@@ -280,7 +287,7 @@ test("desktop language switcher does not steal focus if user tabs away during de
 }) => {
   test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/contact");
+  await page.goto(DEFAULT_CONTACT_PATH);
   await page.waitForLoadState("networkidle");
 
   let releaseChunk!: () => void;
@@ -343,16 +350,31 @@ test("desktop language switcher opens on normal click activation", async ({
 }) => {
   test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/contact");
+  await page.goto(DEFAULT_CONTACT_PATH);
   await page.waitForLoadState("networkidle");
 
   const trigger = page.locator(
     "header button[data-testid='language-toggle-button']",
   );
   await expect(trigger).toBeVisible();
+  await expect(trigger).toHaveAccessibleName(DEFAULT_LANGUAGE_TRIGGER_NAME);
   await trigger.click();
   await expect(page.getByTestId("language-dropdown-content")).toBeVisible();
   await expect(page.getByTestId(`language-option-${SECOND}`)).toBeVisible();
+});
+
+test("desktop header omits language switcher in single-locale mode", async ({
+  page,
+}) => {
+  test.skip(SECOND_LOCALE !== undefined, "多语种站点渲染语言切换");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(DEFAULT_CONTACT_PATH);
+  await page.waitForLoadState("networkidle");
+
+  await expect(
+    page.locator("header [data-testid='language-toggle-button']"),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("language-dropdown-content")).toHaveCount(0);
 });
 
 for (const locale of LOCALES_CONFIG.locales) {
