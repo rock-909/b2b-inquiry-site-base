@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
-import { lookupMessage } from "@/test/i18n-messages";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { createMockTranslations } from "@/test/utils";
 
 /**
@@ -12,10 +13,21 @@ import { createMockTranslations } from "@/test/utils";
 describe("createMockTranslations 的取值语义", () => {
   it("真实 key 返回真实文案", () => {
     const t = createMockTranslations();
-    const real = getSourceMessages("en") as { navigation: { home: string } };
+    const actual = t("navigation.home");
+    const configuredHomeLabels = LOCALES_CONFIG.locales.map((locale) => {
+      const real = getSourceMessages(locale) as {
+        navigation: { home: string };
+      };
+      expect(lookupMessage(getFlatMessages(locale), "navigation.home")).toBe(
+        real.navigation.home,
+      );
+      return real.navigation.home;
+    });
 
-    expect(t("navigation.home")).toBe(real.navigation.home);
-    expect(t("navigation.home")).not.toBe("navigation.home");
+    expect(actual).toBe(getFlatMessages().get("navigation.home"));
+    expect(configuredHomeLabels).toContain(actual);
+    expect(actual.trim().length).toBeGreaterThan(0);
+    expect(actual).not.toBe("navigation.home");
   });
 
   // 生产 next-intl 返回存下来的值，空串也照返；不能因为空串是 falsy 就翻成

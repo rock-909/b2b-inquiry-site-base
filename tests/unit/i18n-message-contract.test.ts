@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
 import { INQUIRY_VALIDATION_DETAIL_KEYS } from "@/lib/api/inquiry-validation-details";
 import { createTestInquiryFormCopy } from "@/test/inquiry-test-messages";
 
 type JsonObject = Record<string, unknown>;
 
-const enMessages = getSourceMessages("en") as JsonObject & {
-  inquiry?: JsonObject;
-  contact?: JsonObject;
-};
+const configuredLocaleMessages = LOCALES_CONFIG.locales.map((locale) => ({
+  locale,
+  messages: getSourceMessages(locale) as JsonObject & {
+    inquiry?: JsonObject;
+    contact?: JsonObject;
+  },
+}));
 
 const CONTACT_PANEL_KEYS = ["contact.panel.contactTitle"] as const;
 
@@ -43,11 +47,13 @@ describe("real i18n runtime message contract", () => {
   });
 
   it("keeps contact fallback copy", () => {
-    for (const keyPath of CONTACT_PANEL_KEYS) {
-      const value = getMessageValue(enMessages, keyPath);
+    for (const { locale, messages } of configuredLocaleMessages) {
+      for (const keyPath of CONTACT_PANEL_KEYS) {
+        const value = getMessageValue(messages, keyPath);
 
-      expect(typeof value, keyPath).toBe("string");
-      expect(String(value).trim(), keyPath).not.toBe("");
+        expect(typeof value, `${locale}:${keyPath}`).toBe("string");
+        expect(String(value).trim(), `${locale}:${keyPath}`).not.toBe("");
+      }
     }
   });
 
@@ -56,18 +62,22 @@ describe("real i18n runtime message contract", () => {
       (detailKey) => detailKey !== "errors.generic",
     );
 
-    for (const detailKey of renderableDetails) {
-      const value = getMessageValue(enMessages, `inquiry.form.${detailKey}`);
+    for (const { locale, messages } of configuredLocaleMessages) {
+      for (const detailKey of renderableDetails) {
+        const value = getMessageValue(messages, `inquiry.form.${detailKey}`);
 
-      expect(typeof value, detailKey).toBe("string");
-      expect(String(value).trim(), detailKey).not.toBe("");
+        expect(typeof value, `${locale}:${detailKey}`).toBe("string");
+        expect(String(value).trim(), `${locale}:${detailKey}`).not.toBe("");
+      }
+
+      expect(
+        getMessageValue(messages, "inquiry.form.errors.generic"),
+        `${locale}:inquiry.form.errors.generic`,
+      ).toBeUndefined();
+      expect(
+        getMessageValue(messages, "inquiry.form.errors.fieldSummary"),
+        `${locale}:inquiry.form.errors.fieldSummary`,
+      ).toEqual(expect.any(String));
     }
-
-    expect(
-      getMessageValue(enMessages, "inquiry.form.errors.generic"),
-    ).toBeUndefined();
-    expect(
-      getMessageValue(enMessages, "inquiry.form.errors.fieldSummary"),
-    ).toEqual(expect.any(String));
   });
 });

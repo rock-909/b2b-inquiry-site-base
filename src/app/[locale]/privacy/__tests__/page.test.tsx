@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { generateMetadata as generatePrivacyMetadata } from "@/app/[locale]/privacy/page";
 import { generateMetadata as generateTermsMetadata } from "@/app/[locale]/terms/page";
 
@@ -59,11 +60,12 @@ describe.each(LEGAL_PAGES)(
     });
 
     it("builds metadata for its own route from the static page SEO fields", async () => {
-      await generateMetadata({ params: Promise.resolve({ locale: "en" }) });
+      const locale = LOCALES_CONFIG.defaultLocale;
+      await generateMetadata({ params: Promise.resolve({ locale }) });
 
-      expect(mockLoadLegalPage).toHaveBeenCalledWith(pageType, "en");
+      expect(mockLoadLegalPage).toHaveBeenCalledWith(pageType, locale);
       expect(mockGenerateMetadataForPath).toHaveBeenCalledWith({
-        locale: "en",
+        locale,
         pageType,
         path,
         config: {
