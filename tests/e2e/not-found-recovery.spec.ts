@@ -7,6 +7,7 @@ import {
   isExternalHttpUrl,
   resolveConfiguredSiteOrigin,
   resolveOgImageTarget,
+  resolveSameOriginAssetUrl,
 } from "./helpers/og-image-contract";
 import {
   DEFAULT_LOCALE,
@@ -98,6 +99,10 @@ test("real resources retain their response bodies and MIME types", async ({
   request,
   baseURL,
 }) => {
+  const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
+    .origin;
+  const configuredOgImage = SINGLE_SITE_CONFIG.brandAssets.ogImage;
+
   for (const [path, mime, marker] of [
     ["/.well-known/security.txt", "text/plain", "Contact:"],
     ["/robots.txt", "text/plain", "User-Agent:"],
@@ -105,15 +110,13 @@ test("real resources retain their response bodies and MIME types", async ({
     ["/icon.svg", "image/svg+xml", "<svg"],
     ["/api/health", "application/json", "status"],
   ]) {
-    const response = await request.get(path!);
+    const assetUrl = resolveSameOriginAssetUrl(path!, initialServerOrigin);
+    expect(new URL(assetUrl).origin).toBe(initialServerOrigin);
+    const response = await request.get(assetUrl, { maxRedirects: 0 });
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain(mime);
     expect(await response.text()).toContain(marker);
   }
-
-  const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
-    .origin;
-  const configuredOgImage = SINGLE_SITE_CONFIG.brandAssets.ogImage;
 
   const blockedExternalRequests: string[] = [];
   await page.context().route("**/*", async (route) => {
@@ -177,9 +180,17 @@ test("real resources retain their response bodies and MIME types", async ({
     ['link[rel="stylesheet"]', "href", "text/css"],
     ['script[src^="/_next/"]', "src", "javascript"],
   ]) {
-    const path = await page.locator(selector!).first().getAttribute(attribute!);
-    expect(path).toBeTruthy();
-    const response = await request.get(path!);
+    const rawAssetUrl = await page
+      .locator(selector!)
+      .first()
+      .getAttribute(attribute!);
+    expect(rawAssetUrl).toBeTruthy();
+    const assetUrl = resolveSameOriginAssetUrl(
+      rawAssetUrl!,
+      actualServerOrigin,
+    );
+    expect(new URL(assetUrl).origin).toBe(actualServerOrigin);
+    const response = await request.get(assetUrl, { maxRedirects: 0 });
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain(mime);
     expect((await response.body()).length).toBeGreaterThan(0);

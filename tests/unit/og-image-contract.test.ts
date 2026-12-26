@@ -6,6 +6,7 @@ import {
   normalizeMediaType,
   resolveConfiguredSiteOrigin,
   resolveOgImageTarget,
+  resolveSameOriginAssetUrl,
 } from "../e2e/helpers/og-image-contract";
 
 const VALID_PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -167,7 +168,7 @@ describe("og-image-contract helper", () => {
       ).toBe("http://localhost:3000");
     });
 
-    it("uses explicit configured site origin for external servers and falls back to actual server origin only for unset default sentinels", () => {
+    it("uses explicit configured site origin or https://example.invalid fallback for external servers (never loopback sample origin unless configured)", () => {
       expect(
         resolveConfiguredSiteOrigin(
           "https://acme.example",
@@ -207,7 +208,7 @@ describe("og-image-contract helper", () => {
             hasExplicitEnvBaseUrl: false,
           },
         ),
-      ).toBe("http://127.0.0.1:4123");
+      ).toBe("https://example.invalid");
       expect(
         resolveConfiguredSiteOrigin(
           "https://example.invalid",
@@ -217,7 +218,60 @@ describe("og-image-contract helper", () => {
             hasExplicitEnvBaseUrl: false,
           },
         ),
-      ).toBe("http://127.0.0.1:4123");
+      ).toBe("https://example.invalid");
+    });
+  });
+
+  describe("resolveSameOriginAssetUrl", () => {
+    it("resolves same-origin relative and absolute asset URLs while preserving query strings", () => {
+      expect(
+        resolveSameOriginAssetUrl(
+          "/_next/static/css/app.css?v=1",
+          "http://localhost:3000",
+        ),
+      ).toBe("http://localhost:3000/_next/static/css/app.css?v=1");
+      expect(
+        resolveSameOriginAssetUrl(
+          "http://127.0.0.1:4123/_next/static/chunks/main.js",
+          "http://127.0.0.1:4123",
+        ),
+      ).toBe("http://127.0.0.1:4123/_next/static/chunks/main.js");
+    });
+
+    it("rejects cross-origin, protocol-relative, non-HTTP(S), backslash-spoofed, and empty asset URLs", () => {
+      expect(() =>
+        resolveSameOriginAssetUrl(
+          "https://fonts.googleapis.com/css2?family=Inter",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Cross-origin asset URL/u);
+      expect(() =>
+        resolveSameOriginAssetUrl(
+          "//cdn.example.com/app.css",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Protocol-relative asset URL/u);
+      expect(() =>
+        resolveSameOriginAssetUrl(
+          "/\\evil.example/app.css",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Cross-origin asset URL/u);
+      expect(() =>
+        resolveSameOriginAssetUrl(
+          "data:text/css,body{}",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Unsupported asset URL protocol/u);
+      expect(() =>
+        resolveSameOriginAssetUrl(
+          "javascript:alert(1)",
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Unsupported asset URL protocol/u);
+      expect(() =>
+        resolveSameOriginAssetUrl("   ", "http://localhost:3000"),
+      ).toThrow(/must not be empty/u);
     });
   });
 

@@ -70,6 +70,7 @@ function formatOriginPathSearch(url: URL): string {
 }
 
 const BUILT_IN_WEBSERVER_ORIGIN = "http://localhost:3000";
+const PRODUCTION_FALLBACK_SITE_ORIGIN = "https://example.invalid";
 
 interface ResolveConfiguredSiteOriginOptions {
   readonly hasExplicitEnvBaseUrl?: boolean;
@@ -80,12 +81,16 @@ interface ResolveConfiguredSiteOriginOptions {
  * Resolve the expected public site origin for relative metadata URLs without
  * trusting rendered DOM elements (such as link[rel="canonical"]).
  *
- * When Playwright manages its built-in webServer (neither STAGING_URL nor
- * PLAYWRIGHT_BASE_URL is set), playwright.config.ts overrides
- * NEXT_PUBLIC_SITE_URL and NEXT_PUBLIC_BASE_URL to http://localhost:3000 for
- * the built server process, regardless of any parent-process env values.
- * When targeting an external/standalone server, honor the explicit configured
- * site origin (falling back to actualServerOrigin only for unset sentinels).
+ * Per playwright.config.ts:
+ * - Built-in webServer mode (neither STAGING_URL nor PLAYWRIGHT_BASE_URL is
+ *   set) overrides NEXT_PUBLIC_SITE_URL and NEXT_PUBLIC_BASE_URL to
+ *   http://localhost:3000 for the built server process, regardless of any
+ *   parent-process env values.
+ * - External/standalone server mode (STAGING_URL or PLAYWRIGHT_BASE_URL is
+ *   set) runs against a separately built server whose metadataBase comes from
+ *   either the explicitly configured public origin (NEXT_PUBLIC_SITE_URL /
+ *   SINGLE_SITE_CONFIG.baseUrl) or its genuine https://example.invalid
+ *   production fallback (never the loopback sample address unless configured).
  */
 export function resolveConfiguredSiteOrigin(
   configuredBaseUrl: string,
@@ -125,13 +130,59 @@ export function resolveConfiguredSiteOrigin(
 
   if (
     !hasExplicitEnvBaseUrl &&
-    (parsedConfigured.origin === BUILT_IN_WEBSERVER_ORIGIN ||
-      parsedConfigured.origin === "https://example.invalid")
+    parsedConfigured.origin === BUILT_IN_WEBSERVER_ORIGIN
   ) {
-    return parsedServer.origin;
+    return PRODUCTION_FALLBACK_SITE_ORIGIN;
   }
 
   return parsedConfigured.origin;
+}
+
+/**
+ * Resolve a DOM- or config-supplied asset URL against the local test server
+ * origin and reject any empty, protocol-relative, non-HTTP(S), or cross-origin
+ * URL before calling Playwright APIRequestContext (`request.get`), which
+ * bypasses browser `page.context().route(...)` interceptors.
+ */
+export function resolveSameOriginAssetUrl(
+  candidateUrl: string,
+  allowedOrigin: string,
+): string {
+  const trimmed = candidateUrl.trim();
+  if (trimmed.length === 0) {
+    throw new Error("Asset URL must not be empty.");
+  }
+  if (trimmed.startsWith("//")) {
+    throw new Error(
+      `Protocol-relative asset URL "${candidateUrl}" is not allowed.`,
+    );
+  }
+
+  const parsedAllowed = new URL(allowedOrigin);
+  if (!isHttpProtocol(parsedAllowed.protocol)) {
+    throw new Error(
+      `Expected an http(s) allowed origin, received "${allowedOrigin}".`,
+    );
+  }
+
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/iu.test(trimmed);
+  const resolved = hasScheme
+    ? new URL(trimmed)
+    : new URL(trimmed, parsedAllowed.origin);
+
+  if (!isHttpProtocol(resolved.protocol)) {
+    throw new Error(
+      `Unsupported asset URL protocol "${resolved.protocol}" in "${candidateUrl}".`,
+    );
+  }
+
+  if (resolved.origin !== parsedAllowed.origin) {
+    throw new Error(
+      `Cross-origin asset URL "${resolved.href}" is not allowed (expected origin "${parsedAllowed.origin}").`,
+    );
+  }
+
+  return formatOriginPathSearch(resolved);
 }
 
 /**
