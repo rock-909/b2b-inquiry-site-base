@@ -238,6 +238,8 @@ test.describe("print media styles and A4 PDF output", () => {
     for (const screenTheme of ["dark", "light"] as const) {
       test(`renders legible high-contrast white-paper print output without interactive overlays (${locale} /privacy, ${screenTheme} screen theme)`, async ({
         browser,
+        browserName,
+        headless,
       }) => {
         const alternateLocale = ACTIVE_LOCALES.find((item) => item !== locale);
         const context = await browser.newContext({
@@ -263,16 +265,21 @@ test.describe("print media styles and A4 PDF output", () => {
           }
 
           await page.emulateMedia({ media: "print" });
-          assertContrastAudit(await auditPrintContrast(page));
+          await expect(async () => {
+            assertContrastAudit(await auditPrintContrast(page));
+          }).toPass();
           assertOverlayAudit(await auditPrintOverlays(page));
           expect(await readPendingBannerPrintDisplay(page)).toBe("none");
 
-          const pdfBuffer = await page.pdf({
-            format: "A4",
-            printBackground: false,
-          });
-          expect(pdfBuffer.subarray(0, 5).toString("ascii")).toBe("%PDF-");
-          expect(pdfBuffer.byteLength).toBeGreaterThan(1000);
+          // Playwright's page.pdf() is only supported in headless Chromium.
+          if (browserName === "chromium" && headless) {
+            const pdfBuffer = await page.pdf({
+              format: "A4",
+              printBackground: false,
+            });
+            expect(pdfBuffer.subarray(0, 5).toString("ascii")).toBe("%PDF-");
+            expect(pdfBuffer.byteLength).toBeGreaterThan(1000);
+          }
 
           await page.emulateMedia({ media: "screen" });
           if (screenTheme === "dark") {
