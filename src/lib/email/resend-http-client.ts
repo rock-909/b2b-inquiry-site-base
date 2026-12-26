@@ -1,3 +1,9 @@
+import {
+  classifyHttpFailureKind,
+  isAbortOrTimeoutError,
+  type DeliveryFailureKind,
+} from "@/lib/lead-pipeline/delivery-error";
+
 export interface ResendEmailTag {
   name: string;
   value: string;
@@ -13,9 +19,18 @@ export interface ResendEmailPayload {
   tags: ResendEmailTag[];
 }
 
+interface ResendEmailSendError {
+  message: string;
+  kind?: Extract<
+    DeliveryFailureKind,
+    "http_4xx" | "provider_5xx" | "timeout" | "invalid_response"
+  >;
+  statusCode?: number;
+}
+
 export interface ResendEmailSendResult {
   data: { id: string } | null;
-  error: { message: string } | null;
+  error: ResendEmailSendError | null;
 }
 
 export interface ResendHttpEmailClientOptions {
@@ -38,12 +53,6 @@ function getSuccessData(payload: unknown): { id: string } | null {
 
   const id = payload.id.trim();
   return id.length > 0 ? { id } : null;
-}
-
-function isAbortError(error: unknown): boolean {
-  if (error === null || typeof error !== "object") return false;
-
-  return (error as { name?: unknown }).name === "AbortError";
 }
 
 async function parseJsonResponse(response: Response): Promise<unknown> {
@@ -106,6 +115,8 @@ export class ResendHttpEmailClient {
           data: null,
           error: {
             message: `Resend API request failed with status ${response.status}`,
+            kind: classifyHttpFailureKind(response.status),
+            statusCode: response.status,
           },
         };
       }
@@ -116,16 +127,21 @@ export class ResendHttpEmailClient {
           data: null,
           error: {
             message: "Resend success response is missing a message id",
+            kind: "invalid_response",
+            statusCode: response.status,
           },
         };
       }
 
       return { data, error: null };
     } catch (error) {
-      if (isAbortError(error)) {
+      if (isAbortOrTimeoutError(error, controller.signal)) {
         return {
           data: null,
-          error: { message: RESEND_TIMEOUT_ERROR_MESSAGE },
+          error: {
+            message: RESEND_TIMEOUT_ERROR_MESSAGE,
+            kind: "timeout",
+          },
         };
       }
       throw error;

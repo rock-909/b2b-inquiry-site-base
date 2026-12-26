@@ -89,6 +89,8 @@ describe("ResendHttpEmailClient", () => {
         data: null,
         error: {
           message: "Resend success response is missing a message id",
+          kind: "invalid_response",
+          statusCode: 200,
         },
       });
     },
@@ -117,7 +119,11 @@ describe("ResendHttpEmailClient", () => {
 
     expect(result).toEqual({
       data: null,
-      error: { message: "Resend API request failed with status 422" },
+      error: {
+        message: "Resend API request failed with status 422",
+        kind: "http_4xx",
+        statusCode: 422,
+      },
     });
   });
 
@@ -130,7 +136,11 @@ describe("ResendHttpEmailClient", () => {
 
     expect(result).toEqual({
       data: null,
-      error: { message: "Resend API request failed with status 503" },
+      error: {
+        message: "Resend API request failed with status 503",
+        kind: "provider_5xx",
+        statusCode: 503,
+      },
     });
   });
 
@@ -161,7 +171,7 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(resultPromise).resolves.toEqual({
       data: null,
-      error: { message: "Resend API request timed out" },
+      error: { message: "Resend API request timed out", kind: "timeout" },
     });
   });
 
@@ -207,7 +217,7 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(resultOrPending).resolves.toEqual({
       data: null,
-      error: { message: "Resend API request timed out" },
+      error: { message: "Resend API request timed out", kind: "timeout" },
     });
   });
 
@@ -240,7 +250,19 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(resultPromise).resolves.toEqual({
       data: null,
-      error: { message: "Resend API request timed out" },
+      error: { message: "Resend API request timed out", kind: "timeout" },
+    });
+  });
+
+  it("classifies TimeoutError rejections as timeout", async () => {
+    const fetchFn: typeof fetch = async () => {
+      throw new DOMException("Timed out", "TimeoutError");
+    };
+    const client = new ResendHttpEmailClient("test-api-key", fetchFn);
+
+    await expect(client.send(SAMPLE_PAYLOAD)).resolves.toEqual({
+      data: null,
+      error: { message: "Resend API request timed out", kind: "timeout" },
     });
   });
 });

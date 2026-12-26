@@ -26,6 +26,7 @@ export const API_ERROR_CODES = {
   // ============================================
   INQUIRY_VALIDATION_FAILED: "INQUIRY_VALIDATION_FAILED",
   INQUIRY_PROCESSING_ERROR: "INQUIRY_PROCESSING_ERROR",
+  INQUIRY_DELIVERY_UNCERTAIN: "INQUIRY_DELIVERY_UNCERTAIN",
 
   // ============================================
   // Turnstile Verification API

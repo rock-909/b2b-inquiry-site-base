@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "@/lib/logger";
+import { ChannelDeliveryError } from "../delivery-error";
 import { INQUIRY_LEAD_TYPE, inquiryLeadSchema } from "../lead-schema";
 import { processValidatedInquiry } from "../process-lead";
 
@@ -114,6 +115,82 @@ describe("processValidatedInquiry", () => {
       recordCreated: false,
       referenceId: expect.stringMatching(/^INQ-/),
       error: "PROCESSING_FAILED",
+    });
+  });
+
+  it("returns PROCESSING_FAILED only when both channels are provably rejected", async () => {
+    mockSendProductInquiryEmail.mockRejectedValueOnce(
+      new ChannelDeliveryError({
+        channel: "resend",
+        failureKind: "http_4xx",
+        message: "rejected",
+        statusCode: 422,
+      }),
+    );
+    mockCreateLead.mockRejectedValueOnce(
+      new ChannelDeliveryError({
+        channel: "airtable",
+        failureKind: "unconfigured",
+        message: "not configured",
+      }),
+    );
+
+    await expect(processValidatedInquiry(VALID_LEAD)).resolves.toMatchObject({
+      success: false,
+      emailSent: false,
+      recordCreated: false,
+      error: "PROCESSING_FAILED",
+    });
+  });
+
+  it.each([
+    ["timeout", "unconfigured"],
+    ["http_4xx", "network_error"],
+    ["provider_5xx", "http_4xx"],
+    ["invalid_response", "unconfigured"],
+    ["timeout", "timeout"],
+  ] as const)(
+    "returns DELIVERY_UNCERTAIN when neither channel is accepted and failures are (%s, %s)",
+    async (emailKind, airtableKind) => {
+      mockSendProductInquiryEmail.mockRejectedValueOnce(
+        new ChannelDeliveryError({
+          channel: "resend",
+          failureKind: emailKind,
+          message: "resend failure",
+        }),
+      );
+      mockCreateLead.mockRejectedValueOnce(
+        new ChannelDeliveryError({
+          channel: "airtable",
+          failureKind: airtableKind,
+          message: "airtable failure",
+        }),
+      );
+
+      await expect(processValidatedInquiry(VALID_LEAD)).resolves.toMatchObject({
+        success: false,
+        emailSent: false,
+        recordCreated: false,
+        referenceId: expect.stringMatching(/^INQ-/),
+        error: "DELIVERY_UNCERTAIN",
+      });
+    },
+  );
+
+  it("still succeeds when one channel is accepted and the other times out", async () => {
+    mockSendProductInquiryEmail.mockRejectedValueOnce(
+      new ChannelDeliveryError({
+        channel: "resend",
+        failureKind: "timeout",
+        message: "timed out",
+      }),
+    );
+    mockCreateLead.mockResolvedValueOnce({ id: "rec-ok" });
+
+    await expect(processValidatedInquiry(VALID_LEAD)).resolves.toMatchObject({
+      success: true,
+      emailSent: false,
+      recordCreated: true,
     });
   });
 });
