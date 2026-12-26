@@ -36,21 +36,27 @@ vi.mock("@/i18n/routing", () => ({
   usePathname: () => "/contact",
 }));
 
-// fixture 的 locale 联合与真实配置不同，在这里转换一次。
-const COPY = {
-  [DEFAULT_LOCALE]: {
-    label: "Language suggestion",
-    message: "This page is available in English.",
-    switchAction: "Switch to English",
-    dismiss: "Close",
-  },
-  [OTHER_LOCALE]: {
-    label: "Sprachvorschlag",
-    message: "Diese Seite gibt es auch auf Deutsch.",
-    switchAction: "Zu Deutsch wechseln",
-    dismiss: "Schließen",
-  },
-} as Record<ConfiguredLocale, LanguageSuggestionCopy>;
+// fixture 的 locale 联合与真实配置不同，用 Object.fromEntries 避免单语言下计算键同名报错。
+const COPY = Object.fromEntries<LanguageSuggestionCopy>([
+  [
+    DEFAULT_LOCALE,
+    {
+      label: "Language suggestion",
+      message: "This page is available in English.",
+      switchAction: "Switch to English",
+      dismiss: "Close",
+    },
+  ],
+  [
+    OTHER_LOCALE,
+    {
+      label: "Sprachvorschlag",
+      message: "Diese Seite gibt es auch auf Deutsch.",
+      switchAction: "Zu Deutsch wechseln",
+      dismiss: "Schließen",
+    },
+  ],
+]) as Record<ConfiguredLocale, LanguageSuggestionCopy>;
 
 function setBrowserLanguages(languages: string[]) {
   vi.spyOn(window.navigator, "languages", "get").mockReturnValue(languages);
@@ -190,5 +196,34 @@ describe("LanguageSuggestion", () => {
     expect(window.localStorage.getItem(PREFERRED_LOCALE_STORAGE_KEY)).toBe(
       "de",
     );
+  });
+
+  it("renders nothing when only one locale is configured", async () => {
+    vi.resetModules();
+    vi.doMock("@/config/paths/locales-config", () => ({
+      LOCALES_CONFIG: {
+        locales: ["en"] as const,
+        defaultLocale: "en",
+        localePrefix: "as-needed",
+        displayNames: { en: "English" },
+        timeZones: { en: "UTC" },
+      },
+    }));
+    try {
+      const { LanguageSuggestion: SingleLocaleSuggestion } =
+        await import("@/components/layout/language-suggestion");
+      setBrowserLanguages(["de"]);
+      const { container } = render(
+        <SingleLocaleSuggestion locale={DEFAULT_LOCALE} copy={COPY} />,
+      );
+
+      expect(container).toBeEmptyDOMElement();
+    } finally {
+      vi.doMock(
+        "@/config/paths/locales-config",
+        () => import("@/test/two-locales"),
+      );
+      vi.resetModules();
+    }
   });
 });
