@@ -7,7 +7,7 @@ import type { Locale } from "@/types/content.types";
 
 /**
  * 询盘表单的共用渲染装备。两个测试文件（表单契约、提交生命周期）共用同一套，
- * 别再复制一份取控件的正则——宽松的正则会同时命中多个控件。
+ * 标签名统一从当前生效文案派生，避免写死英文正则导致非英语派生站失败。
  */
 
 export function renderInquiryForm(options?: {
