@@ -28,19 +28,16 @@ function startsWithLabel(prefix: string) {
 
 export function getFormControls(
   container: HTMLElement,
-  copy?: Pick<InquiryFormCopy, "fullName" | "email" | "message">,
+  copy: Pick<
+    InquiryFormCopy,
+    "fullName" | "email" | "message"
+  > = createTestInquiryFormCopy(),
 ) {
   const form = within(container).getByTestId("inquiry-form");
   return {
     form,
-    fullName: within(form).getByLabelText(
-      copy ? startsWithLabel(copy.fullName) : /^Full name/i,
-    ),
-    email: within(form).getByLabelText(
-      copy ? startsWithLabel(copy.email) : /^Email address/i,
-    ),
-    message: within(form).getByLabelText(
-      copy ? startsWithLabel(copy.message) : /^Message/i,
-    ),
+    fullName: within(form).getByLabelText(startsWithLabel(copy.fullName)),
+    email: within(form).getByLabelText(startsWithLabel(copy.email)),
+    message: within(form).getByLabelText(startsWithLabel(copy.message)),
   };
 }
