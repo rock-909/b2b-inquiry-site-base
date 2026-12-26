@@ -213,4 +213,61 @@ describe("resend - sendInquiryEmail", () => {
       expect.objectContaining({ referenceId: "INQ-abc123-deadbeef" }),
     );
   });
+
+  it("classifies unconfigured, 4xx, 5xx, timeout, and network failures structurally", async () => {
+    const { ChannelDeliveryError } =
+      await import("@/lib/lead-pipeline/delivery-error");
+
+    const unconfiguredSend = await setupResendTest({
+      RESEND_API_KEY: undefined,
+    });
+    await expect(unconfiguredSend(validInquiryData)).rejects.toMatchObject({
+      name: "ChannelDeliveryError",
+      channel: "resend",
+      failureKind: "unconfigured",
+    });
+
+    const configuredSend = await setupResendTest();
+    mockResendSend.mockResolvedValueOnce({
+      data: null,
+      error: {
+        message: "Resend API request failed with status 422",
+        kind: "http_4xx",
+        statusCode: 422,
+      },
+    });
+    await expect(configuredSend(validInquiryData)).rejects.toMatchObject({
+      failureKind: "http_4xx",
+      statusCode: 422,
+    });
+
+    mockResendSend.mockResolvedValueOnce({
+      data: null,
+      error: {
+        message: "Resend API request failed with status 503",
+        kind: "provider_5xx",
+        statusCode: 503,
+      },
+    });
+    await expect(configuredSend(validInquiryData)).rejects.toMatchObject({
+      failureKind: "provider_5xx",
+      statusCode: 503,
+    });
+
+    mockResendSend.mockResolvedValueOnce({
+      data: null,
+      error: { message: "Resend API request timed out", kind: "timeout" },
+    });
+    await expect(configuredSend(validInquiryData)).rejects.toMatchObject({
+      failureKind: "timeout",
+    });
+
+    mockResendSend.mockRejectedValueOnce(new TypeError("fetch failed"));
+    const caught = await configuredSend(validInquiryData).catch((e) => e);
+    expect(caught).toBeInstanceOf(ChannelDeliveryError);
+    expect(caught).toMatchObject({
+      channel: "resend",
+      failureKind: "network_error",
+    });
+  });
 });

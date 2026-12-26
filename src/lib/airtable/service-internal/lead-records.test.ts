@@ -313,4 +313,58 @@ describe("createLeadRecord", () => {
       }),
     );
   });
+
+  it("classifies 4xx, 5xx, timeout, network, and invalid 2xx responses structurally", async () => {
+    mockAirtableResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      name: "ChannelDeliveryError",
+      channel: "airtable",
+      failureKind: "http_4xx",
+      statusCode: 422,
+    });
+
+    mockAirtableResponse({}, 503);
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "provider_5xx",
+      statusCode: 503,
+    });
+
+    mockAirtableResponse({ records: [{}] }, 200);
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "invalid_response",
+      statusCode: 200,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("fetch failed")),
+    );
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "network_error",
+    });
+
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_input, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason);
+          });
+        });
+      }),
+    );
+    const pending = createLeadRecord({
+      ...createParams(),
+      signal: controller.signal,
+    });
+    controller.abort(new DOMException("Timed out", "TimeoutError"));
+    await expect(pending).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "timeout",
+    });
+  });
 });

@@ -10,6 +10,12 @@ import { EMAIL_COPY } from "@/emails/email-copy";
 import { getRuntimeEnvString } from "@/lib/env";
 import { ResendHttpEmailClient } from "@/lib/email/resend-http-client";
 import { buildInquiryEmailContent } from "@/lib/email/runtime-email-content";
+import {
+  ChannelDeliveryError,
+  isAbortOrTimeoutError,
+  isChannelDeliveryError,
+  type DeliveryFailureKind,
+} from "@/lib/lead-pipeline/delivery-error";
 import type { ValidatedInquiry } from "@/lib/lead-pipeline/lead-schema";
 import { logger, sanitizeEmail } from "@/lib/logger";
 
@@ -19,6 +25,56 @@ function getInquiryTags(referenceId: string) {
     { name: "source", value: "website" },
     { name: "reference-id", value: referenceId },
   ];
+}
+
+function buildEmailContentOrThrow(
+  data: ValidatedInquiry,
+): ReturnType<typeof buildInquiryEmailContent> {
+  try {
+    return buildInquiryEmailContent(data);
+  } catch (error) {
+    logger.error("Failed to send inquiry email", {
+      referenceId: data.referenceId,
+      failureKind: "local_error",
+      error: error instanceof Error ? error.message : "Unknown error",
+      email: sanitizeEmail(data.email),
+    });
+    throw new ChannelDeliveryError({
+      channel: "resend",
+      failureKind: "local_error",
+      message: "Failed to send inquiry email",
+      cause: error,
+    });
+  }
+}
+
+function createClassifiedResendFailure(
+  data: ValidatedInquiry,
+  error: unknown,
+): ChannelDeliveryError {
+  const failureKind: DeliveryFailureKind = isChannelDeliveryError(error)
+    ? error.failureKind
+    : isAbortOrTimeoutError(error)
+      ? "timeout"
+      : "network_error";
+  const statusCode = isChannelDeliveryError(error)
+    ? error.statusCode
+    : undefined;
+
+  logger.error("Failed to send inquiry email", {
+    referenceId: data.referenceId,
+    failureKind,
+    ...(statusCode !== undefined && { statusCode }),
+    error: error instanceof Error ? error.message : "Unknown error",
+    email: sanitizeEmail(data.email),
+  });
+  return new ChannelDeliveryError({
+    channel: "resend",
+    failureKind,
+    message: "Failed to send inquiry email",
+    statusCode,
+    cause: error,
+  });
 }
 
 /**
@@ -32,7 +88,11 @@ export async function sendInquiryEmail(
 
   if (!apiKey) {
     logger.warn("Resend API key missing - email service will be disabled");
-    throw new Error("Resend service is not configured");
+    throw new ChannelDeliveryError({
+      channel: "resend",
+      failureKind: "unconfigured",
+      message: "Resend service is not configured",
+    });
   }
 
   const from =
@@ -40,10 +100,9 @@ export async function sendInquiryEmail(
   const recipient =
     getRuntimeEnvString("INQUIRY_RECIPIENT_EMAIL") ||
     SINGLE_SITE_CONFIG.contact.email;
+  const emailContent = buildEmailContentOrThrow(data);
 
   try {
-    const emailContent = buildInquiryEmailContent(data);
-
     const result = await new ResendHttpEmailClient(apiKey).send({
       from,
       to: [recipient],
@@ -55,9 +114,12 @@ export async function sendInquiryEmail(
     });
 
     if (result.error || !result.data) {
-      throw new Error(
-        `Resend API error: ${result.error?.message ?? "missing message id"}`,
-      );
+      throw new ChannelDeliveryError({
+        channel: "resend",
+        failureKind: result.error?.kind ?? "invalid_response",
+        message: `Resend API error: ${result.error?.message ?? "missing message id"}`,
+        statusCode: result.error?.statusCode,
+      });
     }
 
     logger.info("Inquiry email sent successfully", {
@@ -69,11 +131,6 @@ export async function sendInquiryEmail(
 
     return result.data.id;
   } catch (error) {
-    logger.error("Failed to send inquiry email", {
-      referenceId: data.referenceId,
-      error: error instanceof Error ? error.message : "Unknown error",
-      email: sanitizeEmail(data.email),
-    });
-    throw new Error("Failed to send inquiry email", { cause: error });
+    throw createClassifiedResendFailure(data, error);
   }
 }

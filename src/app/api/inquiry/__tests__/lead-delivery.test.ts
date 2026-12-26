@@ -94,6 +94,48 @@ describe("/api/inquiry delivery orchestration", () => {
     expect(data.errorCode).toBe(API_ERROR_CODES.INQUIRY_PROCESSING_ERROR);
   });
 
+  it("returns 503 INQUIRY_DELIVERY_UNCERTAIN when delivery outcome is uncertain", async () => {
+    routeMocks.processValidatedInquiry.mockResolvedValueOnce({
+      success: false,
+      emailSent: false,
+      recordCreated: false,
+      referenceId: "INQ-uncertain-1",
+      error: "DELIVERY_UNCERTAIN",
+    });
+
+    const request = createInquiryRequest(JSON.stringify(validInquiryData));
+
+    const response = await POST(request);
+    const data = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(data).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
+  });
+
+  it("returns 500 INQUIRY_PROCESSING_ERROR when both channels are provably rejected", async () => {
+    routeMocks.processValidatedInquiry.mockResolvedValueOnce({
+      success: false,
+      emailSent: false,
+      recordCreated: false,
+      referenceId: "INQ-rejected-1",
+      error: "PROCESSING_FAILED",
+    });
+
+    const request = createInquiryRequest(JSON.stringify(validInquiryData));
+
+    const response = await POST(request);
+    const data = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(data).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR,
+    });
+  });
+
   it("should not allow request body to override lead type", async () => {
     const request = createInquiryRequest(
       JSON.stringify({
