@@ -1,8 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import { checkA11y } from "./helpers/axe";
-import { getLocaleMessages, localizePath } from "./site-page-cases";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+} from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
 // A 404 page still renders main#main-content + an h1 with no overflow, so scope
@@ -125,20 +130,32 @@ test.describe("Core page visual calibration", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 1000 });
     const pageErrors = collectBrowserErrors(page);
-    const leadSurfaces = ["/contact"] as const;
+    const { accessibility } = getLocaleMessages(DEFAULT_LOCALE);
+    const leadSurfaces = [
+      localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact),
+    ] as const;
 
     for (const path of leadSurfaces) {
       await preparePage(page, path);
 
       await expect(
-        page.getByRole("navigation", { name: "Main navigation" }),
+        page.getByRole("navigation", {
+          name: accessibility.mainNavigation,
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(page.locator("main#main-content")).toBeVisible();
       await expect(
-        page.getByRole("navigation", { name: "Footer navigation" }),
+        page.getByRole("navigation", {
+          name: accessibility.footerNavigation,
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(
-        page.getByRole("group", { name: "Theme selector" }),
+        page.getByRole("group", {
+          name: accessibility.themeSelector,
+          exact: true,
+        }),
       ).toBeVisible();
       await checkA11y(page, "body", {
         includedImpacts: ["critical", "serious"],

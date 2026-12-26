@@ -1,4 +1,10 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { PATHS_CONFIG } from "@/config/paths/paths-config";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+} from "./site-page-cases";
 
 /**
  * Contact Form Smoke Tests - Test Mode
@@ -10,6 +16,28 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
  * 字段合约归 `inquiry-form.test.tsx`；可编辑、可提交归 `contact-submit-journey.spec.ts`；
  * 320–1280px 的可见与不抖归 `turnstile-layout.spec.ts`。真实提交链路由 post-deploy smoke 负责。
  */
+
+const formMessages = getLocaleMessages(DEFAULT_LOCALE).inquiry.form;
+const contactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
+const privacyPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.privacy);
+const termsPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.terms);
+const privacyLinkMatch = formMessages.privacyNotice.match(
+  /<privacy>([^<]+)<\/privacy>/u,
+);
+const termsLinkMatch = formMessages.privacyNotice.match(
+  /<terms>([^<]+)<\/terms>/u,
+);
+if (!privacyLinkMatch?.[1] || !termsLinkMatch?.[1]) {
+  throw new Error(
+    "contact-form-smoke: inquiry.form.privacyNotice must contain <privacy> and <terms> tags",
+  );
+}
+const privacyLinkLabel = privacyLinkMatch[1];
+const termsLinkLabel = termsLinkMatch[1];
+const plainPrivacyNotice = formMessages.privacyNotice.replace(
+  /<\/?(?:privacy|terms)>/gu,
+  "",
+);
 
 // Contact 页面较重，在完整 E2E + 4 workers 下容易在高峰期超时，
 // 这里将本文件内用例串行执行，降低瞬时负载。
@@ -24,9 +52,9 @@ test.describe("Contact Form - Test-Mode Smoke", () => {
       "http://localhost:3000";
 
     try {
-      return new URL("/contact", base).toString();
+      return new URL(contactPath, base).toString();
     } catch {
-      return `${base.replace(/\/$/, "")}/contact`;
+      return `${base.replace(/\/$/, "")}${contactPath}`;
     }
   };
 
@@ -55,13 +83,13 @@ test.describe("Contact Form - Test-Mode Smoke", () => {
 
     const privacyNotice = page.getByTestId("form-privacy-notice");
     await expect(privacyNotice).toBeVisible();
-    await expect(privacyNotice).toContainText(/privacy policy/i);
+    await expect(privacyNotice).toContainText(plainPrivacyNotice);
     await expect(
-      privacyNotice.getByRole("link", { name: /privacy policy/i }),
-    ).toHaveAttribute("href", "/privacy");
+      privacyNotice.getByRole("link", { name: privacyLinkLabel, exact: true }),
+    ).toHaveAttribute("href", privacyPath);
     await expect(
-      privacyNotice.getByRole("link", { name: /terms of service/i }),
-    ).toHaveAttribute("href", "/terms");
+      privacyNotice.getByRole("link", { name: termsLinkLabel, exact: true }),
+    ).toHaveAttribute("href", termsPath);
     // 只查询询盘表单：Cookie 横幅自带分类复选框，不属于提交同意。
     await expect(
       page.getByTestId("inquiry-form").getByRole("checkbox"),
@@ -80,7 +108,7 @@ test.describe("Contact Form - Test-Mode Smoke", () => {
 
     await expect(page.getByTestId("inquiry-form")).toBeVisible();
     await expect(
-      page.getByRole("button", { name: /send inquiry|submit/i }),
+      page.getByRole("button", { name: formMessages.submit, exact: true }),
     ).toBeVisible();
   });
 });

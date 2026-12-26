@@ -1,14 +1,26 @@
 import { expect, test, type Page } from "@playwright/test";
-import { buildCanarySelectors } from "./smoke/canary-selectors";
+import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import { checkA11y } from "./helpers/axe";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+} from "./site-page-cases";
 import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { acceptCookieBannerIfVisible } from "./test-environment-setup";
+
+const formMessages = getLocaleMessages(DEFAULT_LOCALE).inquiry.form;
+const defaultContactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
+const fullNameLabel = formMessages.fullName;
+const emailLabel = formMessages.email;
+const messageLabel = `${formMessages.message} (${formMessages.optional})`;
+const submitLabel = formMessages.submit;
+const successPrefix = formMessages.success.slice(0, 40);
 
 // 失败后重试成功即完整的买家主路径：填写、提交、成功、reference、字段清空。
 test("buyer submits successfully after retrying a failed inquiry without losing the draft", async ({
   page,
 }) => {
-  const selectors = buildCanarySelectors();
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const submissions: unknown[] = [];
@@ -35,24 +47,22 @@ test("buyer submits successfully after retrying a failed inquiry without losing 
       ),
     );
   });
-  await page.goto("/contact");
+  await page.goto(defaultContactPath);
   const form = page.getByTestId("inquiry-form");
   await form.scrollIntoViewIfNeeded();
-  const fullName = form.getByLabel(/^full name/i);
-  const email = form.getByLabel(/^email address/i);
-  const message = form.getByLabel(/message/i);
+  const fullName = form.getByLabel(fullNameLabel, { exact: true });
+  const email = form.getByLabel(emailLabel, { exact: true });
+  const message = form.getByLabel(messageLabel, { exact: true });
   await fullName.fill(draft.fullName);
   await email.fill(draft.email);
   await message.fill(draft.message);
-  const submit = form.getByRole("button", { name: selectors.submitLabel });
+  const submit = form.getByRole("button", { name: submitLabel, exact: true });
   await expect(submit).toBeEnabled();
   await submit.click();
 
-  const serverError = form.getByText(
-    "We could not send your inquiry right now. Please try again shortly.",
-  );
+  const serverError = form.getByText(formMessages.errors.serverSummary);
   await expect(serverError).toBeVisible();
-  await expect(form.getByText(selectors.successPrefix)).toHaveCount(0);
+  await expect(form.getByText(successPrefix)).toHaveCount(0);
   await expect(fullName).toHaveValue(draft.fullName);
   await expect(email).toHaveValue(draft.email);
   await expect(message).toHaveValue(draft.message);
@@ -61,7 +71,7 @@ test("buyer submits successfully after retrying a failed inquiry without losing 
   // 不刷新、不手工注入令牌：控件必须自行恢复，买家才能原页重试。
   await expect(submit).toBeEnabled();
   await submit.click();
-  await expect(form.getByText(selectors.successPrefix)).toBeVisible();
+  await expect(form.getByText(successPrefix)).toBeVisible();
   await expect(form.getByText(/e2e-retry-ref/)).toBeVisible();
   await expect(serverError).toHaveCount(0);
   expect(submissions).toHaveLength(2);
@@ -83,7 +93,6 @@ test("buyer submits successfully after retrying a failed inquiry without losing 
 });
 
 async function expectAccessibleServerFieldErrors(page: Page, path: string) {
-  const selectors = buildCanarySelectors();
   // 320×568 下横幅会盖住提交按钮；横幅不是本用例的被测对象。
   await acceptCookieBannerIfVisible(page);
   await page.route("**/api/inquiry", (route) =>
@@ -105,7 +114,7 @@ async function expectAccessibleServerFieldErrors(page: Page, path: string) {
   );
   await page.goto(path);
 
-  if (path === "/contact") {
+  if (path === defaultContactPath) {
     await page
       .getByTestId("contact-form-column")
       .scrollIntoViewIfNeeded({ timeout: 5_000 });
@@ -124,21 +133,17 @@ async function expectAccessibleServerFieldErrors(page: Page, path: string) {
   await expect(page.getByTestId("turnstile-mock")).toBeVisible({
     timeout: 15_000,
   });
-  const submit = form.getByRole("button", { name: selectors.submitLabel });
+  const submit = form.getByRole("button", { name: submitLabel, exact: true });
   await expect(submit).toBeEnabled({ timeout: 15_000 });
   await submit.click();
 
+  await expect(page.getByText(formMessages.errors.fieldSummary)).toBeVisible();
   await expect(
-    page.getByText("Please review the highlighted fields and try again."),
+    page.getByText(formMessages.errors.fullName.invalid),
   ).toBeVisible();
+  await expect(page.getByText(formMessages.errors.email.invalid)).toBeVisible();
   await expect(
-    page.getByText("Full name contains invalid characters"),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Please enter a valid email address"),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Message must be 2000 characters or fewer"),
+    page.getByText(formMessages.errors.message.tooLong),
   ).toBeVisible();
   await expect(page.getByText("errors.unregistered.invalid")).toHaveCount(0);
 
@@ -186,7 +191,7 @@ async function expectAccessibleServerFieldErrors(page: Page, path: string) {
   });
 }
 
-for (const path of ["/contact"] as const) {
+for (const path of [defaultContactPath] as const) {
   test(`server field errors on ${path} keep the summary and expose accessible field details`, async ({
     page,
   }) => {
@@ -198,7 +203,6 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
   test(`${failure} rejection preserves the draft and permits only a manual retry`, async ({
     page,
   }) => {
-    const selectors = buildCanarySelectors();
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const submissions: unknown[] = [];
@@ -226,13 +230,13 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
       await route.fulfill(submissions.length === 1 ? rejected : accepted);
     });
     await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
-    await page.goto("/contact");
+    await page.goto(defaultContactPath);
     const form = page.getByTestId("inquiry-form");
     await form.scrollIntoViewIfNeeded();
     const [fullName, email, message] = [
-      form.getByLabel(/^full name/i),
-      form.getByLabel(/^email address/i),
-      form.getByLabel(/message/i),
+      form.getByLabel(fullNameLabel, { exact: true }),
+      form.getByLabel(emailLabel, { exact: true }),
+      form.getByLabel(messageLabel, { exact: true }),
     ] as const;
     const draft = {
       fullName: "Recovery Buyer",
@@ -242,18 +246,18 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
     await fullName.fill(draft.fullName);
     await email.fill(draft.email);
     await message.fill(draft.message);
-    const submit = form.getByRole("button", { name: selectors.submitLabel });
+    const submit = form.getByRole("button", { name: submitLabel, exact: true });
     await expect(submit).toBeEnabled();
     // 控件就绪后固定时钟，避免自动时间流逝掩盖两秒冷却门控。
     await page.clock.pauseAt(new Date("2026-01-01T00:01:00Z"));
     await submit.click();
     const summary = form.getByText(
       failure === "turnstile"
-        ? "Security verification did not complete. Please try again."
-        : "Too many attempts. Please wait before sending your inquiry again.",
+        ? formMessages.errors.securitySummary
+        : formMessages.errors.rateLimitSummary,
     );
     await expect(summary).toBeVisible();
-    await expect(form.getByText(selectors.successPrefix)).toHaveCount(0);
+    await expect(form.getByText(successPrefix)).toHaveCount(0);
     await expect(fullName).toHaveValue(draft.fullName);
     await expect(email).toHaveValue(draft.email);
     await expect(message).toHaveValue(draft.message);
@@ -265,7 +269,7 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
       expect(submissions).toHaveLength(1);
       await page.clock.runFor(1000);
       await expect(
-        form.getByText("You can send your inquiry again now."),
+        form.getByText(formMessages.errors.rateLimitReady),
       ).toBeVisible();
     } else {
       // 只推进控件自身的恢复定时器，不写入 token，也不刷新页面。
@@ -293,7 +297,7 @@ for (const failure of ["turnstile", "rate-limit"] as const) {
   });
 }
 
-for (const path of ["/contact"] as const) {
+for (const path of [defaultContactPath] as const) {
   test(`server field errors on a short mobile viewport keep the first invalid field visible and focused on ${path}`, async ({
     page,
   }) => {

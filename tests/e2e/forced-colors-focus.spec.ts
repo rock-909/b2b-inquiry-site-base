@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import {
   expectDesktopLanguageMenuKeyboardReady,
   getHeaderMobileMenuButton,
@@ -26,17 +27,22 @@ const visibleOutline = async (locator: Locator) =>
     };
   });
 
+const defaultMessages = getLocaleMessages(DEFAULT_LOCALE);
+const defaultContactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
+
 // 普通配色下输入框同样必须走全局 2px 焦点轮廓：曾因 outline-none 加失效的 ring 导致焦点完全不可见。
 test("keyboard-focused inquiry input shows the global focus outline", async ({
   page,
 }) => {
-  const response = await page.goto("/contact", {
+  const response = await page.goto(defaultContactPath, {
     waitUntil: "domcontentloaded",
   });
   expect(response?.status()).toBe(200);
   await acceptCookieBannerIfVisible(page);
 
-  const fullName = page.getByLabel(/^full name/i);
+  const fullName = page.getByLabel(defaultMessages.inquiry.form.fullName, {
+    exact: true,
+  });
   await expect(fullName).toBeEditable({ timeout: 15_000 });
 
   // 只用真实 Tab 键到达姓名字段；超过上限仍未到达即失败。
@@ -59,7 +65,7 @@ test("keyboard-focused inquiry input shows the global focus outline", async ({
 test.describe("forced-colors keyboard indicators", () => {
   test.beforeEach(async ({ page }) => {
     await page.emulateMedia({ forcedColors: "active" });
-    const response = await page.goto("/contact", {
+    const response = await page.goto(defaultContactPath, {
       waitUntil: "domcontentloaded",
     });
     expect(response?.status()).toBe(200);
@@ -69,7 +75,9 @@ test.describe("forced-colors keyboard indicators", () => {
   test("keyboard-focused inquiry input keeps a visible outline", async ({
     page,
   }) => {
-    const fullName = page.getByLabel(/^full name/i);
+    const fullName = page.getByLabel(defaultMessages.inquiry.form.fullName, {
+      exact: true,
+    });
     await expect(fullName).toBeEditable({ timeout: 15_000 });
 
     // 先按一次键盘进入键盘模态，focus() 才会命中 :focus-visible。
@@ -115,7 +123,7 @@ test.describe("forced-colors keyboard indicators", () => {
       await expect(secondLocale).toBeFocused();
       await expect(secondLocale).toHaveAttribute(
         "href",
-        localizePath(second, "/contact"),
+        localizePath(second, PATHS_CONFIG.contact),
       );
 
       const outline = await visibleOutline(secondLocale);
