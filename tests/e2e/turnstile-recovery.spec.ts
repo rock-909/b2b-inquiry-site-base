@@ -1,5 +1,4 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import {
@@ -13,16 +12,16 @@ import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { checkA11y } from "./helpers/axe";
 import {
+  prepareTurnstileLiveBuild,
+  type TurnstileLiveBuildHandle,
+} from "./helpers/turnstile-live-build";
+import {
   DEFAULT_LOCALE,
   getLocaleMessages,
   localizePath,
 } from "./site-page-cases";
 
-// 专属隔离构建目录：由 playwright.config.ts 的独立串行 project `turnstile-live`
-// 独占，避免覆盖 `.next`、`.next-lighthouse` 或在多浏览器矩阵中被并行项目踩踏。
-const LIVE_DIST_DIR = ".next-e2e-turnstile";
 const REPO_ROOT = join(__dirname, "../..");
-const NEXT_ENV_PATH = join(REPO_ROOT, "next-env.d.ts");
 const CONTACT_PATH = localizePath(DEFAULT_LOCALE, "/contact");
 const MESSAGES = getLocaleMessages(DEFAULT_LOCALE);
 const FORM_COPY = MESSAGES.inquiry.form;
@@ -202,22 +201,17 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
 
   let baseUrl = "";
   let serverProcess: ChildProcess | null = null;
-  let previousNextEnvContent: string | null = null;
+  let buildHandle: TurnstileLiveBuildHandle | null = null;
 
   test.beforeAll(async () => {
     test.setTimeout(180_000);
-    previousNextEnvContent = existsSync(NEXT_ENV_PATH)
-      ? readFileSync(NEXT_ENV_PATH, "utf8")
-      : null;
-    rmSync(join(REPO_ROOT, LIVE_DIST_DIR), { recursive: true, force: true });
 
     const port = await getFreePort();
     baseUrl = `http://localhost:${port}`;
-    const env: NodeJS.ProcessEnv = {
+    const baseEnv: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: "production",
       APP_ENV: "preview",
-      NEXT_DIST_DIR: LIVE_DIST_DIR,
       NEXT_PUBLIC_TEST_MODE: "false",
       NEXT_PUBLIC_TURNSTILE_BYPASS: "false",
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
@@ -232,24 +226,34 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       SKIP_ENV_VALIDATION: "true",
     };
 
-    const build = spawnSync("pnpm", ["exec", "next", "build", "--turbopack"], {
-      cwd: REPO_ROOT,
-      env,
-      stdio: "pipe",
-      encoding: "utf8",
+    // 使用每次调用私有的隔离输出目录与作用域锁，避免删除共享 .next-e2e-turnstile 或污染 next-env.d.ts。
+    buildHandle = await prepareTurnstileLiveBuild({
+      repoRoot: REPO_ROOT,
+      runBuild: (distDir) => {
+        const build = spawnSync(
+          "pnpm",
+          ["exec", "next", "build", "--turbopack"],
+          {
+            cwd: REPO_ROOT,
+            env: { ...baseEnv, NEXT_DIST_DIR: distDir },
+            stdio: "pipe",
+            encoding: "utf8",
+          },
+        );
+        if (build.status !== 0) {
+          throw new Error(
+            `Live-mode Turnstile build failed:\n${build.stdout}\n${build.stderr}`,
+          );
+        }
+      },
     });
-    if (build.status !== 0) {
-      throw new Error(
-        `Live-mode Turnstile build failed:\n${build.stdout}\n${build.stderr}`,
-      );
-    }
 
     serverProcess = spawn(
       "pnpm",
       ["exec", "next", "start", "-H", "localhost", "-p", String(port)],
       {
         cwd: REPO_ROOT,
-        env,
+        env: { ...baseEnv, NEXT_DIST_DIR: buildHandle.distDir },
         stdio: "ignore",
       },
     );
@@ -264,10 +268,8 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
         setTimeout(resolve, 5_000);
       });
     }
-    rmSync(join(REPO_ROOT, LIVE_DIST_DIR), { recursive: true, force: true });
-    if (previousNextEnvContent !== null) {
-      writeFileSync(NEXT_ENV_PATH, previousNextEnvContent, "utf8");
-    }
+    buildHandle?.cleanup();
+    buildHandle = null;
   });
 
   test("recovers from a hung Turnstile script via keyboard manual retry with contract-verified reload and preserved draft", async ({
