@@ -226,15 +226,15 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       SKIP_ENV_VALIDATION: "true",
     };
 
-    // 使用每次调用私有的隔离输出目录与作用域锁，避免删除共享 .next-e2e-turnstile 或污染 next-env.d.ts。
+    // 在 OS 临时目录的独立可写构建根内执行 next build / next start，绝不改写共享仓库根配置。
     buildHandle = await prepareTurnstileLiveBuild({
       repoRoot: REPO_ROOT,
-      runBuild: (distDir) => {
+      runBuild: ({ buildRoot, distDir }) => {
         const build = spawnSync(
           "pnpm",
           ["exec", "next", "build", "--turbopack"],
           {
-            cwd: REPO_ROOT,
+            cwd: buildRoot,
             env: { ...baseEnv, NEXT_DIST_DIR: distDir },
             stdio: "pipe",
             encoding: "utf8",
@@ -252,7 +252,7 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       "pnpm",
       ["exec", "next", "start", "-H", "localhost", "-p", String(port)],
       {
-        cwd: REPO_ROOT,
+        cwd: buildHandle.buildRoot,
         env: { ...baseEnv, NEXT_DIST_DIR: buildHandle.distDir },
         stdio: "ignore",
       },

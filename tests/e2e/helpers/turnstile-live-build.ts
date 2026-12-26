@@ -1,156 +1,158 @@
-/* eslint-disable security/detect-non-literal-fs-filename -- 仅读写由受控仓库根目录或 OS 临时目录派生的构建锁与隔离目录 */
-import { createHash, randomUUID } from "node:crypto";
+/* eslint-disable security/detect-non-literal-fs-filename -- 仅从受控仓库根目录只读复制白名单构建输入到 OS 临时隔离构建目录 */
 import {
+  cpSync,
   existsSync,
-  mkdirSync,
-  readFileSync,
+  mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix, resolve } from "node:path";
+import { dirname, join, parse, resolve, sep } from "node:path";
 
 export const SHARED_LIVE_DIST_DIR = ".next-e2e-turnstile";
 
-const DEFAULT_LOCK_TIMEOUT_MS = 180_000;
-const LOCK_POLL_INTERVAL_MS = 50;
-const LOCK_OWNER_FILE = "owner.json";
-const GUARDED_ROOT_FILES = ["next-env.d.ts", "tsconfig.json"] as const;
+const ISOLATED_BUILD_PREFIX = "b2b-turnstile-live-build-";
+const NEXT_CONFIG_FILE = "next.config.ts";
+const NEXT_CONFIG_BASE_FILE = "next.config.base.ts";
+const NODE_MODULES_DIR = "node_modules";
 
-export interface TurnstileLiveBuildHandle {
+// 仅复制构建所需的非敏感项目配置文件与源码目录，不复制 .env*、.git 或无关目录。
+const ISOLATED_BUILD_FILES = [
+  "package.json",
+  "postcss.config.mjs",
+  "tsconfig.json",
+  "next-env.d.ts",
+  ".browserslistrc",
+  "components.json",
+  "i18n-locales.config.js",
+] as const;
+
+const ISOLATED_BUILD_DIRS = ["src", "messages", "public"] as const;
+
+export interface TurnstileLiveBuildContext {
+  readonly buildRoot: string;
   readonly distDir: string;
   readonly absoluteDistDir: string;
+}
+
+export interface TurnstileLiveBuildHandle extends TurnstileLiveBuildContext {
   cleanup: () => void;
 }
 
 export interface PrepareTurnstileLiveBuildOptions {
   readonly repoRoot: string;
-  readonly runBuild: (distDir: string) => void | Promise<void>;
-  readonly lockTimeoutMs?: number;
+  readonly runBuild: (
+    context: TurnstileLiveBuildContext,
+  ) => void | Promise<void>;
 }
 
-interface LockOwnerInfo {
-  readonly pid: number;
-  readonly createdAt: number;
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+function resolveCommonAncestor(pathA: string, pathB: string): string {
+  const rootA = parse(pathA).root;
+  if (rootA !== parse(pathB).root) {
+    return rootA;
   }
-}
-
-function tryClearStaleLock(lockDir: string): boolean {
-  const ownerPath = join(lockDir, LOCK_OWNER_FILE);
-  if (!existsSync(ownerPath)) return false;
-  try {
-    const raw = JSON.parse(
-      readFileSync(ownerPath, "utf8"),
-    ) as Partial<LockOwnerInfo>;
-    if (typeof raw.pid === "number" && !isProcessAlive(raw.pid)) {
-      rmSync(lockDir, { recursive: true, force: true });
-      return true;
-    }
-  } catch {
-    // 锁文件可能正在写入中，等待下一轮轮询。
+  const partsA = pathA.slice(rootA.length).split(sep).filter(Boolean);
+  const partsB = pathB.slice(rootA.length).split(sep).filter(Boolean);
+  const shared: string[] = [];
+  for (let index = 0; index < Math.min(partsA.length, partsB.length); index++) {
+    if (partsA[index] !== partsB[index]) break;
+    shared.push(partsA[index] as string);
   }
-  return false;
+  return shared.length > 0 ? join(rootA, ...shared) : rootA;
 }
 
-async function acquireBuildLock(
-  lockDir: string,
-  timeoutMs: number,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    try {
-      mkdirSync(lockDir);
-      writeFileSync(
-        join(lockDir, LOCK_OWNER_FILE),
-        JSON.stringify({ pid: process.pid, createdAt: Date.now() }),
-        "utf8",
-      );
-      return;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw error;
-      }
-      if (tryClearStaleLock(lockDir)) {
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(
-          `Timed out waiting for Turnstile live build lock: ${lockDir}`,
-          { cause: error },
-        );
-      }
-      await new Promise((resolveWait) =>
-        setTimeout(resolveWait, LOCK_POLL_INTERVAL_MS),
-      );
+function writeIsolatedNextConfigWrapper(
+  repoRoot: string,
+  buildRoot: string,
+): void {
+  const sourceConfig = join(repoRoot, NEXT_CONFIG_FILE);
+  if (!existsSync(sourceConfig)) return;
+
+  cpSync(sourceConfig, join(buildRoot, NEXT_CONFIG_BASE_FILE));
+  const turbopackRoot = resolveCommonAncestor(repoRoot, buildRoot);
+  const wrapperSource = `import baseConfig from "./next.config.base";
+
+const ISOLATED_TURBOPACK_ROOT = ${JSON.stringify(turbopackRoot)};
+
+function withIsolatedTurbopackRoot(config: Record<string, unknown>) {
+  const existing =
+    config.turbopack && typeof config.turbopack === "object"
+      ? (config.turbopack as Record<string, unknown>)
+      : {};
+  return {
+    ...config,
+    turbopack: {
+      ...existing,
+      root: ISOLATED_TURBOPACK_ROOT,
+    },
+  };
+}
+
+export default typeof baseConfig === "function"
+  ? async (...args: Parameters<typeof baseConfig>) =>
+      withIsolatedTurbopackRoot(await baseConfig(...args))
+  : withIsolatedTurbopackRoot(baseConfig as Record<string, unknown>);
+`;
+  writeFileSync(join(buildRoot, NEXT_CONFIG_FILE), wrapperSource, "utf8");
+}
+
+function populateIsolatedBuildRoot(repoRoot: string, buildRoot: string): void {
+  for (const fileName of ISOLATED_BUILD_FILES) {
+    const sourcePath = join(repoRoot, fileName);
+    if (existsSync(sourcePath)) {
+      cpSync(sourcePath, join(buildRoot, fileName));
     }
   }
-}
-
-function readOptionalFile(filePath: string): string | null {
-  return existsSync(filePath) ? readFileSync(filePath, "utf8") : null;
-}
-
-function restoreOptionalFile(filePath: string, snapshot: string | null): void {
-  const current = readOptionalFile(filePath);
-  if (current === snapshot) return;
-  if (snapshot === null) {
-    rmSync(filePath, { force: true });
-    return;
+  for (const dirName of ISOLATED_BUILD_DIRS) {
+    const sourceDir = join(repoRoot, dirName);
+    if (existsSync(sourceDir)) {
+      cpSync(sourceDir, join(buildRoot, dirName), { recursive: true });
+    }
   }
-  writeFileSync(filePath, snapshot, "utf8");
+  writeIsolatedNextConfigWrapper(repoRoot, buildRoot);
+
+  const sourceNodeModules = join(repoRoot, NODE_MODULES_DIR);
+  if (existsSync(sourceNodeModules)) {
+    symlinkSync(sourceNodeModules, join(buildRoot, NODE_MODULES_DIR), "dir");
+  }
 }
 
-// 为每次 live-mode Turnstile 构建分配独立子目录，并用 OS 临时目录原子锁保护
-// next build 临界区内的 next-env.d.ts / tsconfig.json 恢复；绝不删除共享目录，
-// 也不在 afterAll 回写陈旧的 next-env.d.ts。
+function cleanupIsolatedBuildRoot(buildRoot: string): void {
+  // 仅删除本次调用在 OS 临时目录下创建的隔离构建目录，绝不触碰仓库根目录文件。
+  if (dirname(buildRoot) === resolve(tmpdir())) {
+    rmSync(buildRoot, { recursive: true, force: true });
+  }
+}
+
+// 为每次 live-mode Turnstile 构建在 OS 临时目录创建独立可写构建根，
+// 绝不写入或回滚共享仓库根目录的 tsconfig.json / next-env.d.ts，也无需共享锁。
 export async function prepareTurnstileLiveBuild({
   repoRoot,
   runBuild,
-  lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
 }: PrepareTurnstileLiveBuildOptions): Promise<TurnstileLiveBuildHandle> {
   const resolvedRoot = resolve(repoRoot);
-  const repoHash = createHash("sha256")
-    .update(resolvedRoot)
-    .digest("hex")
-    .slice(0, 16);
-  const lockDir = join(tmpdir(), `b2b-turnstile-build-lock-${repoHash}`);
-  const runId = `run-${process.pid}-${randomUUID()}`;
-  const distDir = posix.join(SHARED_LIVE_DIST_DIR, runId);
-  const absoluteDistDir = join(resolvedRoot, SHARED_LIVE_DIST_DIR, runId);
-
-  await acquireBuildLock(lockDir, lockTimeoutMs);
-  const snapshots = GUARDED_ROOT_FILES.map((name) => {
-    const filePath = join(resolvedRoot, name);
-    return [filePath, readOptionalFile(filePath)] as const;
-  });
+  const buildRoot = mkdtempSync(join(tmpdir(), ISOLATED_BUILD_PREFIX));
+  const distDir = SHARED_LIVE_DIST_DIR;
+  const absoluteDistDir = join(buildRoot, distDir);
+  const context: TurnstileLiveBuildContext = {
+    buildRoot,
+    distDir,
+    absoluteDistDir,
+  };
 
   try {
-    mkdirSync(absoluteDistDir, { recursive: true });
-    await runBuild(distDir);
+    populateIsolatedBuildRoot(resolvedRoot, buildRoot);
+    await runBuild(context);
   } catch (error) {
-    rmSync(absoluteDistDir, { recursive: true, force: true });
+    cleanupIsolatedBuildRoot(buildRoot);
     throw error;
-  } finally {
-    for (const [filePath, snapshot] of snapshots) {
-      restoreOptionalFile(filePath, snapshot);
-    }
-    rmSync(lockDir, { recursive: true, force: true });
   }
 
   return {
-    distDir,
-    absoluteDistDir,
+    ...context,
     cleanup() {
-      rmSync(absoluteDistDir, { recursive: true, force: true });
+      cleanupIsolatedBuildRoot(buildRoot);
     },
   };
 }

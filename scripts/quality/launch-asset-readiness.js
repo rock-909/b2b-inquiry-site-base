@@ -118,12 +118,21 @@ function collectPageMetadataEntries(values) {
     }));
 }
 
+function isContactPageContext(context) {
+  const { file, locale, pageType, pageTypes } = context;
+  return (
+    pageTypes?.has("contact") ||
+    pageType === "contact" ||
+    (!pageType &&
+      !pageTypes?.size &&
+      file === `src/content/pages/${locale}/contact.ts`)
+  );
+}
+
 // 仅校验对外发布的联系页默认描述与已配置的本地分享图；不校验未渲染的 author 字段。
 function validatePageMetadataLaunchReadiness(target, context, values) {
-  const { rootDir, file, locale, pageType, baseUrl } = context;
-  const isContactPage =
-    pageType === "contact" ||
-    (!pageType && file === `src/content/pages/${locale}/contact.ts`);
+  const { rootDir, file, locale, baseUrl } = context;
+  const isContactPage = isContactPageContext(context);
   for (const { prefix, metadata } of collectPageMetadataEntries(values)) {
     const seo = isRecord(metadata.seo) ? metadata.seo : undefined;
     if (isContactPage) {
@@ -297,15 +306,43 @@ function loadPublishedPageDefinitions(rootDir, input) {
     .PUBLIC_STATIC_PAGE_DEFINITIONS;
 }
 
-function normalizeContentSlug(contentSlug) {
-  if (typeof contentSlug !== "string") return undefined;
-  const cleaned = contentSlug
-    .trim()
-    .replace(/\\/gu, "/")
-    .replace(/^\/+/u, "")
-    .replace(/\.ts$/u, "");
+// 注册表键是逻辑键而非文件名，原样保留非空 contentSlug（含 "sales.ts" 等带点键）。
+function readRawContentSlug(definition) {
+  return typeof definition?.contentSlug === "string" &&
+    definition.contentSlug.length > 0
+    ? definition.contentSlug
+    : undefined;
+}
+
+function resolveFallbackModuleFile(rootDir, absLocaleDir, localeDir, rawSlug) {
+  const cleaned = rawSlug.replace(/\\/gu, "/").replace(/^\/+/u, "");
   if (!cleaned || cleaned.split("/").includes("..")) return undefined;
-  return cleaned;
+  const candidates = cleaned.endsWith(".ts")
+    ? [`${cleaned}.ts`, cleaned]
+    : [`${cleaned}.ts`];
+  for (const candidateName of candidates) {
+    const file = path.posix.join(localeDir, candidateName);
+    const absFile = path.resolve(rootDir, file);
+    const relative = path.relative(absLocaleDir, absFile);
+    if (
+      relative &&
+      !relative.startsWith("..") &&
+      !path.isAbsolute(relative) &&
+      fs.existsSync(absFile) &&
+      fs.statSync(absFile).isFile()
+    ) {
+      return file;
+    }
+  }
+  return undefined;
+}
+
+function recordPageType(entry, pageType) {
+  if (typeof pageType !== "string" || !pageType) return;
+  entry.pageTypes.add(pageType);
+  if (pageType === "contact" || !entry.pageType) {
+    entry.pageType = pageType;
+  }
 }
 
 function readRegisteredStaticPage(registryExports, slug, locale) {
@@ -313,8 +350,13 @@ function readRegisteredStaticPage(registryExports, slug, locale) {
     return registryExports.getOptionalStaticPage(slug, locale);
   }
   const pagesByLocale = registryExports?.STATIC_PAGES;
-  if (isRecord(pagesByLocale) && Object.hasOwn(pagesByLocale, locale)) {
-    return pagesByLocale[locale]?.[slug];
+  if (
+    isRecord(pagesByLocale) &&
+    Object.hasOwn(pagesByLocale, locale) &&
+    isRecord(pagesByLocale[locale]) &&
+    Object.hasOwn(pagesByLocale[locale], slug)
+  ) {
+    return pagesByLocale[locale][slug];
   }
   return undefined;
 }
@@ -322,40 +364,43 @@ function readRegisteredStaticPage(registryExports, slug, locale) {
 // 仅列举 pages.config.ts 中已注册且存在于启用语言目录下的页面模块（无 static-pages.ts 的最小夹具回退）。
 function listPublishedPageModules(rootDir, enabledLocales, publishedPages) {
   const modules = [];
-  const seen = new Set();
+  const entriesByKey = new Map();
   for (const locale of new Set(enabledLocales)) {
     const localeDir = path.posix.join("src/content/pages", locale);
     const absLocaleDir = path.resolve(rootDir, localeDir);
     if (!fs.existsSync(absLocaleDir)) continue;
     for (const definition of publishedPages) {
-      const slug = normalizeContentSlug(definition?.contentSlug);
+      const slug = readRawContentSlug(definition);
       if (!slug) continue;
-      const file = path.posix.join(localeDir, `${slug}.ts`);
-      if (seen.has(file)) continue;
-      const absFile = path.resolve(rootDir, file);
-      const relative = path.relative(absLocaleDir, absFile);
-      if (
-        !relative ||
-        relative.startsWith("..") ||
-        path.isAbsolute(relative) ||
-        !fs.existsSync(absFile) ||
-        !fs.statSync(absFile).isFile()
-      ) {
+      const file = resolveFallbackModuleFile(
+        rootDir,
+        absLocaleDir,
+        localeDir,
+        slug,
+      );
+      if (!file) continue;
+      const existing = entriesByKey.get(file);
+      if (existing) {
+        recordPageType(existing, definition.pageType);
         continue;
       }
-      seen.add(file);
-      modules.push({
+      const entry = {
         file,
         locale,
-        pageType: definition.pageType,
+        pageType: undefined,
+        pageTypes: new Set(),
         contentSlug: slug,
-      });
+      };
+      recordPageType(entry, definition.pageType);
+      entriesByKey.set(file, entry);
+      modules.push(entry);
     }
   }
   return modules;
 }
 
-// 优先按启用语言和 pages.config.ts 注册 slug 从 static-pages.ts 读取实际发布对象，避免别名模块漏检或同名草稿掩盖。
+// 优先按启用语言和 pages.config.ts 原始逻辑 slug 从 static-pages.ts 读取实际发布对象，
+// 并聚合同一对象的所有 pageType，确保校验结果与定义顺序无关且不漏检带点键或别名模块。
 function loadPublishedStaticPages(rootDir, enabledLocales, publishedPages) {
   const registryPath = path.join(rootDir, STATIC_PAGES_REGISTRY_PATH);
   if (!fs.existsSync(registryPath)) {
@@ -371,26 +416,33 @@ function loadPublishedStaticPages(rootDir, enabledLocales, publishedPages) {
   }
 
   const entries = [];
-  const seen = new Set();
+  const entriesByKey = new Map();
   for (const locale of new Set(enabledLocales)) {
     for (const definition of publishedPages) {
-      const slug = normalizeContentSlug(definition?.contentSlug);
+      const slug = readRawContentSlug(definition);
       if (!slug) continue;
       const key = `${locale}\0${slug}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const existing = entriesByKey.get(key);
+      if (existing) {
+        recordPageType(existing, definition.pageType);
+        continue;
+      }
       const page = readRegisteredStaticPage(registryExports, slug, locale);
       if (page === undefined) continue;
       const file =
         (isRecord(page) && state.objectSources.get(page)) ||
         STATIC_PAGES_REGISTRY_PATH;
-      entries.push({
+      const entry = {
         file,
         locale,
-        pageType: definition.pageType,
+        pageType: undefined,
+        pageTypes: new Set(),
         contentSlug: slug,
         values: page,
-      });
+      };
+      recordPageType(entry, definition.pageType);
+      entriesByKey.set(key, entry);
+      entries.push(entry);
     }
   }
   return entries;
@@ -438,6 +490,7 @@ function validatePublicLaunchAssets(
         file: entry.file,
         locale: entry.locale,
         pageType: entry.pageType,
+        pageTypes: entry.pageTypes,
         baseUrl,
       },
       values,

@@ -521,7 +521,7 @@ function validateTemplatePlaceholderFiles(
     enabledLocales,
     publishedStaticPages,
   )) {
-    const { file, locale, pageType } = entry;
+    const { file, locale, pageType, pageTypes } = entry;
     let values;
     try {
       if (entry.loadError) throw entry.loadError;
@@ -536,7 +536,7 @@ function validateTemplatePlaceholderFiles(
     scanPublishedValues(target, file, values, []);
     if (file === `messages/base/${locale}/messages.json`) {
       validateDefaultHomeMessages(target, file, locale, values);
-    } else if (pageType === "contact") {
+    } else if (pageTypes?.has("contact") || pageType === "contact") {
       validateUnreadyContactCopy(target, file, locale, values);
     }
   }
