@@ -8,6 +8,7 @@ import type { Locale } from "@/types/content.types";
 // 导航文案，其中 navigation.services 和 navigation.contact 在三个真实消息包里
 // 都不存在：任何断言它们的测试证明的是虚构文案。
 vi.mock("next-intl", async () => {
+  const { LOCALES_CONFIG } = await import("@/config/paths/locales-config");
   const { getFlatMessages, lookupMessage } =
     await import("@/test/i18n-messages");
   const messages = getFlatMessages();
@@ -26,7 +27,7 @@ vi.mock("next-intl", async () => {
             values,
           ),
     ),
-    useLocale: vi.fn(() => "en"),
+    useLocale: vi.fn(() => LOCALES_CONFIG.defaultLocale),
     useMessages: vi.fn(() => ({})),
     useFormatter: vi.fn(() => ({
       dateTime: vi.fn(),
@@ -46,9 +47,10 @@ vi.mock("next-intl", async () => {
 // Mock next-intl/server —— 和上面的客户端 mock 同源。服务端曾经返回 key 名，
 // 于是 Server Component 的断言写的是 key 而不是文案：改真实文案不会变红。
 vi.mock("next-intl/server", async () => {
+  const { LOCALES_CONFIG } = await import("@/config/paths/locales-config");
   const { getFlatMessages, lookupMessage } =
     await import("@/test/i18n-messages");
-  const enMessages = getFlatMessages();
+  const defaultMessages = getFlatMessages();
   const { getSourceMessages } = await import("@/lib/i18n/load-messages");
   // t.rich 要真实解析标签，交给真实 createTranslator。
   const { createTranslator } =
@@ -56,14 +58,15 @@ vi.mock("next-intl/server", async () => {
 
   return {
     // 生产签名是 getTranslations(namespace) 或 getTranslations({ locale, namespace })。
-    // 显式传入 locale 时按该 locale 取词，和生产一致；没传 locale 才回落 en。
+    // 显式传入 locale 时按该 locale 取词，和生产一致；没传 locale 才回落默认语言。
     getTranslations: vi.fn(
       (options?: string | { locale?: Locale; namespace?: string }) => {
         const namespace =
           typeof options === "string" ? options : options?.namespace;
         const locale =
           typeof options === "string" ? undefined : options?.locale;
-        const messages = locale ? getFlatMessages(locale) : enMessages;
+        const resolvedLocale = locale ?? LOCALES_CONFIG.defaultLocale;
+        const messages = locale ? getFlatMessages(locale) : defaultMessages;
 
         const t = (key: string, values?: Record<string, string | number>) =>
           lookupMessage(
@@ -72,14 +75,14 @@ vi.mock("next-intl/server", async () => {
             values,
           );
         const rich = createTranslator({
-          locale: locale ?? "en",
-          messages: getSourceMessages(locale ?? "en"),
+          locale: resolvedLocale,
+          messages: getSourceMessages(resolvedLocale),
           ...(namespace ? { namespace } : {}),
         } as Parameters<typeof createTranslator>[0]).rich;
         return Object.assign(t, { rich });
       },
     ),
-    getLocale: vi.fn(() => "en"),
+    getLocale: vi.fn(() => LOCALES_CONFIG.defaultLocale),
     getMessages: vi.fn(() => ({})),
     getFormatter: vi.fn(() => ({
       dateTime: vi.fn(),

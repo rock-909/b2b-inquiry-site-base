@@ -10,6 +10,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InquiryForm } from "@/components/forms/inquiry-form";
 import { InquiryFormStaticFallback } from "@/components/forms/inquiry-form-static-fallback";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import { createTestInquiryFormCopy } from "@/test/inquiry-test-messages";
 import { turnstileLabelsSpy } from "@/test/inquiry-turnstile-mock";
@@ -36,7 +37,7 @@ function assertThreeFieldContract(
   container: HTMLElement,
   copy: ReturnType<typeof createTestInquiryFormCopy>,
 ) {
-  const { fullName, email, message, form } = getFormControls(container);
+  const { fullName, email, message, form } = getFormControls(container, copy);
 
   expect(fullName).toHaveAttribute("name", "fullName");
   expect(fullName).toHaveAttribute("required");
@@ -221,8 +222,8 @@ describe("InquiryForm contract", () => {
       email: "ada@example.com",
       website: "",
       turnstileToken: "mock-inquiry-turnstile-token",
-      // 页面语言随询盘提交，业主邮件据此显示买家语言（测试环境 useLocale 为 en）。
-      locale: "en",
+      // 页面语言随询盘提交，业主邮件据此显示买家语言（测试环境 useLocale 默认取配置默认语言）。
+      locale: LOCALES_CONFIG.defaultLocale,
     });
     expect(getFetchBody()).not.toHaveProperty("message");
     await screen.findByText(
