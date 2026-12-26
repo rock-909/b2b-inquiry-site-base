@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,6 +143,73 @@ describe("LanguageSuggestion", () => {
     renderSuggestion();
     await Promise.resolve();
     expect(visibleSuggestion()).toBeNull();
+  });
+
+  it("moves focus to the first visible header control when dismissed while focused inside the bar", async () => {
+    setBrowserLanguages(["de"]);
+    const header = document.createElement("header");
+    const hiddenLink = document.createElement("a");
+    hiddenLink.href = "/hidden";
+    hiddenLink.style.display = "none";
+    const visibleLink = document.createElement("a");
+    visibleLink.href = "/";
+    visibleLink.textContent = "Brand";
+    header.append(hiddenLink, visibleLink);
+    document.body.prepend(header);
+
+    try {
+      const user = userEvent.setup();
+      renderSuggestion();
+      const dismiss = await screen.findByRole("button", { name: "Schließen" });
+      dismiss.focus();
+      await user.keyboard("{Enter}");
+
+      expect(visibleSuggestion()).toBeNull();
+      expect(document.activeElement).toBe(visibleLink);
+    } finally {
+      header.remove();
+    }
+  });
+
+  it("falls back to main#main-content when no visible header control exists on dismiss", async () => {
+    setBrowserLanguages(["de"]);
+    const main = document.createElement("main");
+    main.id = "main-content";
+    main.tabIndex = -1;
+    document.body.append(main);
+
+    try {
+      const user = userEvent.setup();
+      renderSuggestion();
+      const dismiss = await screen.findByRole("button", { name: "Schließen" });
+      dismiss.focus();
+      await user.keyboard("{Enter}");
+
+      expect(visibleSuggestion()).toBeNull();
+      expect(document.activeElement).toBe(main);
+    } finally {
+      main.remove();
+    }
+  });
+
+  it("does not steal focus when dismissed while focus is already outside the suggestion bar", async () => {
+    setBrowserLanguages(["de"]);
+    const outsideButton = document.createElement("button");
+    outsideButton.type = "button";
+    outsideButton.textContent = "Outside";
+    document.body.append(outsideButton);
+
+    try {
+      renderSuggestion();
+      const dismiss = await screen.findByRole("button", { name: "Schließen" });
+      outsideButton.focus();
+      fireEvent.click(dismiss);
+
+      expect(visibleSuggestion()).toBeNull();
+      expect(document.activeElement).toBe(outsideButton);
+    } finally {
+      outsideButton.remove();
+    }
   });
 
   it("switching remembers the suggested language", async () => {

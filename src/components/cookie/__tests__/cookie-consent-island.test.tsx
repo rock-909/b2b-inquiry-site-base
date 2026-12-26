@@ -1,4 +1,4 @@
-import { useImperativeHandle, type Ref } from "react";
+import { useImperativeHandle, useRef, type Ref } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CookieBannerHandle } from "@/components/cookie/cookie-banner";
@@ -32,9 +32,18 @@ vi.mock("@/components/cookie/cookie-banner", () => ({
     onAccept: () => void;
     onSave: (choice: { analytics: boolean; advertising: boolean }) => void;
   }) => {
-    useImperativeHandle(ref, () => ({ reveal: revealBanner }), []);
+    const containerRef = useRef<HTMLDivElement>(null);
+    useImperativeHandle(
+      ref,
+      () => ({
+        reveal: revealBanner,
+        contains: (node: Node | null) =>
+          Boolean(node && containerRef.current?.contains(node)),
+      }),
+      [],
+    );
     return (
-      <div hidden={hidden}>
+      <div ref={containerRef} hidden={hidden}>
         <button type="button" onClick={onAccept}>
           allow
         </button>
@@ -196,6 +205,61 @@ describe("CookieConsentIsland", () => {
       );
     });
     expect(revealBanner).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves focus to main#main-content on first dismissal and restores focus to the footer trigger after reopen", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TEST");
+    render(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          content
+        </main>
+        <CookieConsentIsland />
+        <CookieSettingsButton label="Cookie settings" />
+      </>,
+    );
+
+    const main = document.getElementById("main-content");
+    expect(main).toBeInstanceOf(HTMLElement);
+    const mainFocusSpy = vi.spyOn(main as HTMLElement, "focus");
+    const allow = await screen.findByRole("button", { name: "allow" });
+    allow.focus();
+    fireEvent.click(allow);
+    expect(document.activeElement).toBe(main);
+    expect(mainFocusSpy).toHaveBeenCalledWith({ preventScroll: true });
+
+    // 从页脚触发器重开后关闭，应精确归还焦点到该触发器并保留自然滚动可见性。
+    const settingsButton = screen.getByRole("button", {
+      name: "Cookie settings",
+    });
+    settingsButton.focus();
+    fireEvent.click(settingsButton);
+    const openerFocusSpy = vi.spyOn(settingsButton, "focus");
+    const reopenedAllow = screen.getByRole("button", { name: "allow" });
+    reopenedAllow.focus();
+    fireEvent.click(reopenedAllow);
+    expect(document.activeElement).toBe(settingsButton);
+    expect(openerFocusSpy).toHaveBeenCalledWith();
+  });
+
+  it("does not steal focus on dismissal when focus has already moved outside the banner", async () => {
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TEST");
+    render(
+      <>
+        <main id="main-content" tabIndex={-1}>
+          <button type="button">outside control</button>
+        </main>
+        <CookieConsentIsland />
+        <CookieSettingsButton label="Cookie settings" />
+      </>,
+    );
+
+    const allow = await screen.findByRole("button", { name: "allow" });
+    const outside = screen.getByRole("button", { name: "outside control" });
+    outside.focus();
+    // 焦点位于横幅外时关闭横幅，不得将焦点拉回主容器或页脚触发器。
+    fireEvent.click(allow);
+    expect(document.activeElement).toBe(outside);
   });
 
   describe("Google Ads click id from an ad landing", () => {
