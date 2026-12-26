@@ -75,6 +75,48 @@ describe("Playwright e2e discovery", () => {
     expect(config.testMatch).toBeUndefined();
     expect(config.testIgnore).toEqual(/post-deploy-form\.spec\.ts$/u);
   });
+
+  it("isolates turnstile-recovery.spec.ts in a dedicated serial project across all browser matrix modes", async () => {
+    for (const fullCoverage of ["", "true"]) {
+      const config = await loadConfig({
+        CI: "1",
+        CI_FULL_COVERAGE: fullCoverage,
+      });
+      const projects = config.projects ?? [];
+      const liveProjects = projects.filter(
+        (project) => project.name === "turnstile-live",
+      );
+      const otherProjects = projects.filter(
+        (project) => project.name !== "turnstile-live",
+      );
+
+      expect(liveProjects).toHaveLength(1);
+      expect(liveProjects[0]?.fullyParallel).toBe(false);
+      expect(liveProjects[0]?.testMatch).toEqual(
+        /turnstile-recovery\.spec\.ts$/u,
+      );
+      expect(otherProjects.length).toBeGreaterThan(0);
+      for (const project of otherProjects) {
+        expect(project.testIgnore).toEqual([
+          /post-deploy-form\.spec\.ts$/u,
+          /turnstile-recovery\.spec\.ts$/u,
+        ]);
+      }
+    }
+
+    const canaryConfig = await loadConfig({
+      CI: "1",
+      PLAYWRIGHT_BASE_URL: "https://preview.example.com",
+      POST_DEPLOY_TEST: "1",
+    });
+    const canaryOtherProjects = (canaryConfig.projects ?? []).filter(
+      (project) => project.name !== "turnstile-live",
+    );
+    expect(canaryOtherProjects.length).toBeGreaterThan(0);
+    for (const project of canaryOtherProjects) {
+      expect(project.testIgnore).toEqual([/turnstile-recovery\.spec\.ts$/u]);
+    }
+  });
 });
 
 describe("Playwright CI web server", () => {
