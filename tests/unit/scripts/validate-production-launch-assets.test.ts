@@ -298,6 +298,32 @@ describe("default contact metadata and share image strict launch guard", () => {
     expect(pageOgResult.errors[0]).toContain("default.metadata.seo.ogImage");
     expect(pageOgResult.errors[0]).toContain("public/opengraph-image.png");
     expect(pageOgResult.errors.every(isSentinelBlocker)).toBe(true);
+
+    const pageRelativeOgResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        {
+          "public/opengraph-image.png": templateOgImageFixture,
+          "public/images/acme-og.png": customOgImageBytes,
+          "src/content/pages/en/contact.ts":
+            'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial.", ogImage: "opengraph-image.png" } }, content: "Contact our engineering desk." };\n',
+        },
+        { locales: ["en"], ogImage: "/images/acme-og.png" },
+      ),
+    );
+
+    expect(pageRelativeOgResult.errors).toHaveLength(1);
+    expect(pageRelativeOgResult.errors[0]).toContain(
+      "src/content/pages/en/contact.ts",
+    );
+    expect(pageRelativeOgResult.errors[0]).toContain("locale: en");
+    expect(pageRelativeOgResult.errors[0]).toContain(
+      "default.metadata.seo.ogImage",
+    );
+    expect(pageRelativeOgResult.errors[0]).toContain(
+      "public/opengraph-image.png",
+    );
+    expect(pageRelativeOgResult.errors.every(isSentinelBlocker)).toBe(true);
   });
 
   it("allows custom same-name opengraph-image.png and ignores unconfigured template images", () => {
@@ -309,6 +335,34 @@ describe("default contact metadata and share image strict launch guard", () => {
       ),
     );
     expect(sameNameCustomResult.errors).toEqual([]);
+
+    const pageRelativeCustomResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        {
+          "public/opengraph-image.png": customOgImageBytes,
+          "public/images/acme-og.png": customOgImageBytes,
+          "src/content/pages/en/contact.ts":
+            'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial.", ogImage: "opengraph-image.png" } }, content: "Contact our engineering desk." };\n',
+        },
+        { locales: ["en"], ogImage: "/images/acme-og.png" },
+      ),
+    );
+    expect(pageRelativeCustomResult.errors).toEqual([]);
+
+    const pageExternalHttpsResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        {
+          "public/opengraph-image.png": templateOgImageFixture,
+          "public/images/acme-og.png": customOgImageBytes,
+          "src/content/pages/en/contact.ts":
+            'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial.", ogImage: "https://cdn.acme-industrial.com/opengraph-image.png" } }, content: "Contact our engineering desk." };\n',
+        },
+        { locales: ["en"], ogImage: "/images/acme-og.png" },
+      ),
+    );
+    expect(pageExternalHttpsResult.errors).toEqual([]);
 
     const sameOriginCustomResult = validateProductionConfig(
       strictEnv,

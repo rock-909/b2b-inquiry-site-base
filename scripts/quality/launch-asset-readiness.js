@@ -39,25 +39,19 @@ const DEFAULT_CONTACT_METADATA_RULES = [
   label,
 ]);
 
-// 解析指向站点 public/ 的根相对路径或与 baseUrl 同源的绝对 HTTPS URL；外源 URL 直接跳过，不访问网络。
+// 按 layout metadataBase 语义解析相对路径（含无前导 / 的页面相对文件名）与同源绝对 URL；外源 URL 直接跳过，不访问网络。
 function resolveLocalShareImagePathname(assetPath, baseUrl) {
   const trimmed = typeof assetPath === "string" ? assetPath.trim() : "";
   if (!trimmed) return undefined;
 
   let rawPathname;
-  if (trimmed.startsWith("/")) {
-    if (trimmed.startsWith("//")) return undefined;
-    rawPathname = trimmed.split(/[?#]/u, 1)[0];
-  } else {
-    try {
-      const resolved = new URL(trimmed);
-      if (resolved.protocol !== "https:") return undefined;
-      const base = new URL(baseUrl);
-      if (resolved.origin !== base.origin) return undefined;
-      rawPathname = resolved.pathname;
-    } catch {
-      return undefined;
-    }
+  try {
+    const base = new URL(baseUrl || "http://localhost:3000");
+    const resolved = new URL(trimmed, base);
+    if (resolved.origin !== base.origin) return undefined;
+    rawPathname = resolved.pathname;
+  } catch {
+    return undefined;
   }
 
   try {
