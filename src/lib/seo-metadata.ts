@@ -192,6 +192,18 @@ export function generateMetadataForPath(
   return metadata;
 }
 
+// seo.title 为可选项；未填写或纯空白时回退到本页已校验的本地化 metadata.title，避免回落到站点默认标题。
+export function resolveStaticPageSeoTitle(
+  metadata: Pick<StaticPageMetadata, "title" | "seo">,
+): string {
+  const seoTitle = metadata.seo?.title;
+  if (seoTitle !== undefined && seoTitle.trim().length > 0) {
+    return seoTitle;
+  }
+
+  return metadata.title;
+}
+
 export function createStaticPageMetadataConfig(
   metadata: StaticPageMetadata,
   options: StaticPageMetadataConfigOptions = {},
@@ -199,7 +211,7 @@ export function createStaticPageMetadataConfig(
   const description = metadata.seo?.description ?? metadata.description;
 
   return {
-    title: metadata.seo?.title ?? metadata.title,
+    title: resolveStaticPageSeoTitle(metadata),
     ...(description ? { description } : {}),
     ...(options.includeImage && metadata.seo?.ogImage
       ? { image: metadata.seo.ogImage }

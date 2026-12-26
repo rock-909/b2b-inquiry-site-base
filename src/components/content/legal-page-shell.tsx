@@ -11,7 +11,10 @@ import {
   buildFaqPageSchema,
   buildWebPageSchema,
 } from "@/lib/structured-data-generators";
-import { buildCanonicalForPath } from "@/lib/seo-metadata";
+import {
+  buildCanonicalForPath,
+  resolveStaticPageSeoTitle,
+} from "@/lib/seo-metadata";
 import type { StaticMarkdownBlock } from "@/lib/content/static-markdown-blocks";
 import type { LegalPageMetadata, Locale } from "@/types/content.types";
 
@@ -45,7 +48,7 @@ export function buildShellPageSchema(
   // 页面不显示日期，结构化数据也不声明日期，保持两者一致。
   return buildWebPageSchema({
     locale,
-    name: metadata.seo?.title ?? metadata.title,
+    name: resolveStaticPageSeoTitle(metadata),
     url: pageUrl,
     ...(description ? { description } : {}),
   });

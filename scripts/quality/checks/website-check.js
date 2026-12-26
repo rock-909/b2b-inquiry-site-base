@@ -5,6 +5,7 @@ const PARALLEL_CHECKS = [
   ["type-check:tests"],
   ["lint:check"],
   ["format:check"],
+  ["content:check"],
   ["test"],
 ];
 
