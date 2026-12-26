@@ -17,6 +17,7 @@ import { MobileNavigationLinks } from "@/components/layout/mobile-navigation";
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import { DEFAULT_LOCALE } from "@/test/two-locales";
 
 vi.hoisted(() => vi.resetModules());
 vi.mock("@/config/paths/locales-config", () => import("@/test/two-locales"));
@@ -75,7 +76,7 @@ describe("Header responsive derived-site contract", () => {
     const { container } = render(
       Header({
         ...HEADER_LABELS,
-        locale: "en",
+        locale: DEFAULT_LOCALE,
         mainNavItems: SYNTHETIC_FIVE_NAV_ITEMS,
       }),
     );
