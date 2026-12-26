@@ -419,6 +419,20 @@ describe("default home and contact template copy guard", () => {
       }),
     },
     {
+      label:
+        "en default home.description with extra whitespace and case change",
+      locale: "en",
+      file: "messages/base/en/messages.json",
+      field: "home.description",
+      content: JSON.stringify({
+        home: {
+          title: "Acme Industrial Valves",
+          description:
+            "  a   Starting Point for a Business Website.\n  Visit the contact page to prepare an inquiry.  ",
+        },
+      }),
+    },
+    {
       label: "es default home.description",
       locale: "es",
       file: "messages/base/es/messages.json",
@@ -438,6 +452,15 @@ describe("default home and contact template copy guard", () => {
       field: "default.content",
       content:
         'export default { slug: "contact", content: "Use the **[inquiry form](/contact#inquiry)** below. This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
+    },
+    {
+      label:
+        "en unready contact page body copy with extra whitespace and case change",
+      locale: "en",
+      file: "src/content/pages/en/contact.ts",
+      field: "default.content",
+      content:
+        'export default { slug: "contact", content: "Use the form below.\\n\\n  THIS   REFERENCE SITE IS NOT READY TO RECEIVE BUSINESS INQUIRIES\\nuntil its owner configures delivery and contact details.  " };\n',
     },
     {
       label: "es unready contact page body copy",
@@ -463,7 +486,98 @@ describe("default home and contact template copy guard", () => {
     },
   );
 
-  it("allows normal business copy and reasonably similar copy without false positives", () => {
+  it.each([
+    {
+      label: "enabled es retaining English default home.title",
+      locale: "es",
+      file: "messages/base/es/messages.json",
+      field: "home.title",
+      content: JSON.stringify({
+        home: {
+          title: "B2B inquiry site",
+          description: "Válvulas industriales a medida.",
+        },
+      }),
+    },
+    {
+      label: "enabled es retaining English default home.description",
+      locale: "es",
+      file: "messages/base/es/messages.json",
+      field: "home.description",
+      content: JSON.stringify({
+        home: {
+          title: "Válvulas Industriales Acme",
+          description:
+            "A starting point for a business website. Visit the contact page to prepare an inquiry.",
+        },
+      }),
+    },
+    {
+      label: "enabled es retaining English unready contact page copy",
+      locale: "es",
+      file: "src/content/pages/es/contact.ts",
+      field: "default.content",
+      content:
+        'export default { slug: "contact", content: "Use the **[inquiry form](/contact#inquiry)** below. This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
+    },
+    {
+      label: "enabled en retaining Spanish default home.title",
+      locale: "en",
+      file: "messages/base/en/messages.json",
+      field: "home.title",
+      content: JSON.stringify({
+        home: {
+          title: "Sitio de consultas B2B",
+          description: "Industrial valves made to order.",
+        },
+      }),
+    },
+    {
+      label: "enabled en retaining Spanish default home.description",
+      locale: "en",
+      file: "messages/base/en/messages.json",
+      field: "home.description",
+      content: JSON.stringify({
+        home: {
+          title: "Acme Industrial Valves",
+          description:
+            "Un punto de partida para un sitio web empresarial. Visita la página de contacto para preparar una consulta.",
+        },
+      }),
+    },
+    {
+      label: "enabled en retaining Spanish unready contact page copy",
+      locale: "en",
+      file: "src/content/pages/en/contact.ts",
+      field: "default.content",
+      content:
+        'export default { slug: "contact", content: "Utiliza el **[formulario de consulta](/contact#inquiry)**. Este sitio de referencia no está listo para recibir consultas comerciales hasta que su responsable configure el envío y los datos de contacto." };\n',
+    },
+    {
+      label: "enabled fr retaining English unready contact page copy",
+      locale: "fr",
+      file: "src/content/pages/fr/contact.ts",
+      field: "default.content",
+      content:
+        'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
+    },
+  ])(
+    "blocks cross-locale leftover template copy ($label) and reports enabled directory locale and field path",
+    ({ locale, file, field, content }) => {
+      const result = validateProductionConfig(
+        strictEnv,
+        createIsolatedSiteInput({ [file]: content }, [locale]),
+      );
+
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain(file);
+      expect(result.errors[0]).toContain(`locale: ${locale}`);
+      expect(result.errors[0]).toContain(field);
+      expect(result.errors.every(isSentinelBlocker)).toBe(true);
+    },
+  );
+
+  it("allows normal business copy containing similar or contiguous phrases without false positives", () => {
     const result = validateProductionConfig(
       strictEnv,
       createIsolatedSiteInput(
@@ -472,20 +586,20 @@ describe("default home and contact template copy guard", () => {
             home: {
               title: "Acme B2B inquiry site",
               description:
-                "A trusted starting point for industrial valve procurement and global quotes.",
+                "Looking for a starting point for a business website redesign? Request a technical audit.",
             },
           }),
           "messages/base/es/messages.json": JSON.stringify({
             home: {
               title: "Sitio de consultas B2B de Aceros Norte",
               description:
-                "Un punto de partida para cotizaciones industriales y pedidos mayoristas.",
+                "¿Buscas un punto de partida para un sitio web empresarial moderno? Solicita una auditoría técnica.",
             },
           }),
           "src/content/pages/en/contact.ts":
-            '// Previously: This reference site is not ready to receive business inquiries\nexport default { slug: "contact", content: "Use the inquiry form below. This site is ready to receive business inquiries from global distributors." };\n',
+            '// Previously: This reference site is not ready to receive business inquiries until its owner configures delivery and contact details.\nexport default { slug: "contact", content: "Use the inquiry form below. Unlike a demo where this reference site is not ready to receive business inquiries, our engineering team answers every quote request within one business day." };\n',
           "src/content/pages/es/contact.ts":
-            'export default { slug: "contact", content: "Utiliza el formulario de consulta. Este sitio está listo para recibir consultas comerciales de distribuidores." };\n',
+            'export default { slug: "contact", content: "Utiliza el formulario de consulta. A diferencia de una demo donde este sitio de referencia no está listo para recibir consultas comerciales, nuestro equipo técnico responde en 24 horas." };\n',
         },
         ["en", "es"],
       ),
@@ -520,7 +634,7 @@ describe("default home and contact template copy guard", () => {
           },
         }),
         "src/content/pages/es/contact.ts":
-          'export default { slug: "contact", content: "Este sitio de referencia no está listo para recibir consultas comerciales." };\n',
+          'export default { slug: "contact", content: "Este sitio de referencia no está listo para recibir consultas comerciales hasta que su responsable configure el envío y los datos de contacto." };\n',
       }),
     );
 
@@ -541,11 +655,12 @@ describe("default home and contact template copy guard", () => {
         "messages/base/en/messages.json": JSON.stringify({
           home: {
             title: "B2B inquiry site",
-            description: "A starting point for a business website.",
+            description:
+              "A starting point for a business website. Visit the contact page to prepare an inquiry.",
           },
         }),
         "src/content/pages/en/contact.ts":
-          'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries." };\n',
+          'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
       }),
     );
 
@@ -581,7 +696,7 @@ describe("default home and contact template copy guard", () => {
         },
       }),
       "src/content/pages/en/contact.ts":
-        'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries." };\n',
+        'export default { slug: "contact", content: "This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
     };
 
     const devResult = validateProductionConfig(
