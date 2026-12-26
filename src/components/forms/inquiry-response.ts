@@ -21,7 +21,7 @@ export type InquirySubmitState =
     }
   | {
       readonly status: "error";
-      readonly errorKind: "security" | "server";
+      readonly errorKind: "security" | "server" | "unknown";
     };
 
 // TURNSTILE_UNAVAILABLE 是服务端配置或上游故障，买家重试无用，按 server 文案处理。
@@ -64,6 +64,20 @@ function isApiErrorPayload(payload: unknown): payload is ApiErrorResponse {
   );
 }
 
+const HTTP_BAD_GATEWAY = 502;
+const HTTP_SERVICE_UNAVAILABLE = 503;
+const HTTP_GATEWAY_TIMEOUT = 504;
+
+const UNCERTAIN_GATEWAY_STATUSES = new Set([
+  HTTP_BAD_GATEWAY,
+  HTTP_SERVICE_UNAVAILABLE,
+  HTTP_GATEWAY_TIMEOUT,
+]);
+
+function isUncertainOutcomeStatus(response: Response): boolean {
+  return response.ok || UNCERTAIN_GATEWAY_STATUSES.has(response.status);
+}
+
 export async function decodeInquirySubmitState(
   response: Response,
 ): Promise<InquirySubmitState> {
@@ -72,7 +86,7 @@ export async function decodeInquirySubmitState(
   try {
     payload = await response.json();
   } catch {
-    return { status: "error", errorKind: "server" };
+    return { status: "error", errorKind: "unknown" };
   }
 
   const referenceId = readLeadReferenceId(response.ok, payload);
@@ -81,7 +95,10 @@ export async function decodeInquirySubmitState(
   }
 
   if (!isApiErrorPayload(payload)) {
-    return { status: "error", errorKind: "server" };
+    return {
+      status: "error",
+      errorKind: isUncertainOutcomeStatus(response) ? "unknown" : "server",
+    };
   }
 
   if (payload.errorCode === API_ERROR_CODES.INQUIRY_VALIDATION_FAILED) {

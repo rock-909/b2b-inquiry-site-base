@@ -1,12 +1,11 @@
 import { getSourceMessages } from "@/lib/i18n/load-messages";
+import type { Locale } from "@/types/content.types";
 import {
   createInquiryFormCopy,
   type InquiryFormCopy,
 } from "@/components/forms/inquiry-form-copy";
 
 type JsonObject = Record<string, unknown>;
-
-const enMessages = getSourceMessages("en");
 
 function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,26 +24,40 @@ function getNestedString(messages: JsonObject, keyPath: string): string {
   return value;
 }
 
-function getInquiryFormMessages(): JsonObject {
-  if (!isJsonObject(enMessages.inquiry)) {
+function getInquiryFormMessages(locale: Locale = "en"): JsonObject {
+  const messages = getSourceMessages(locale);
+
+  if (!isJsonObject(messages.inquiry)) {
     throw new Error("Missing inquiry messages");
   }
 
-  if (!isJsonObject(enMessages.inquiry.form)) {
+  if (!isJsonObject(messages.inquiry.form)) {
     throw new Error("Missing inquiry.form messages");
   }
 
-  return enMessages.inquiry.form;
+  return messages.inquiry.form;
 }
 
-export function getInquiryFormMessage(keyPath: string): string {
-  return getNestedString(getInquiryFormMessages(), keyPath);
+export function getInquiryFormMessage(
+  keyPath: string,
+  locale: Locale = "en",
+): string {
+  return getNestedString(getInquiryFormMessages(locale), keyPath);
 }
 
-export function createTestInquiryFormCopy(): InquiryFormCopy {
+export function createTestInquiryFormCopy(options?: {
+  locale?: Locale;
+  rescueEmail?: string | undefined;
+}): InquiryFormCopy {
+  const locale = options?.locale ?? "en";
+  const rescueEmail =
+    options && "rescueEmail" in options
+      ? options.rescueEmail
+      : "sales@example.invalid";
+
   return createInquiryFormCopy(
-    getInquiryFormMessage,
-    "sales@example.invalid",
-    getInquiryFormMessage("privacyNotice"),
+    (key) => getInquiryFormMessage(key, locale),
+    rescueEmail,
+    getInquiryFormMessage("privacyNotice", locale),
   );
 }

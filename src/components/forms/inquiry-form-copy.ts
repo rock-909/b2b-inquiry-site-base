@@ -17,6 +17,7 @@ type InquiryFormMessageKey =
   | "errors.fieldSummary"
   | "errors.securitySummary"
   | "errors.serverSummary"
+  | "errors.unknownSummary"
   | "errors.rateLimitSummary"
   | "errors.rateLimitReady"
   | InquiryFieldErrorDetail
@@ -78,6 +79,7 @@ export function createInquiryFormCopy(
       fieldSummary: t("errors.fieldSummary"),
       securitySummary: t("errors.securitySummary"),
       serverSummary: t("errors.serverSummary"),
+      unknownSummary: t("errors.unknownSummary"),
       rateLimitSummary: t("errors.rateLimitSummary"),
       rateLimitReady: t("errors.rateLimitReady"),
       fields: fieldErrors,
