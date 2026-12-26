@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import {
   expectDesktopLanguageMenuKeyboardReady,
@@ -25,6 +25,71 @@ const visibleOutline = async (locator: Locator) =>
       width: Number.parseFloat(style.outlineWidth),
     };
   });
+
+const readSystemHighlightPair = async (page: Page) =>
+  page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.style.forcedColorAdjust = "none";
+    probe.style.backgroundColor = "Highlight";
+    probe.style.color = "HighlightText";
+    probe.style.borderColor = "Highlight";
+    probe.style.position = "fixed";
+    probe.style.opacity = "0";
+    probe.style.pointerEvents = "none";
+    document.body.append(probe);
+    const style = getComputedStyle(probe);
+    const pair = {
+      background: style.backgroundColor,
+      color: style.color,
+      borderColor: style.borderTopColor,
+    };
+    probe.remove();
+    return pair;
+  });
+
+const waitForTransitionsToSettle = async (locator: Locator) => {
+  await locator.evaluate(async (element) => {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    const animations = element.getAnimations();
+    await Promise.all(
+      animations.map((animation) => animation.finished.catch(() => undefined)),
+    );
+  });
+};
+
+const readVisualColors = async (locator: Locator) => {
+  await waitForTransitionsToSettle(locator);
+  return locator.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      background: style.backgroundColor,
+      color: style.color,
+      borderColor: style.borderTopColor,
+      borderWidth: Number.parseFloat(style.borderTopWidth),
+      forcedColorAdjust: style.forcedColorAdjust,
+      matchesFocusVisible: element.matches(":focus-visible"),
+      matchesHover: element.matches(":hover"),
+    };
+  });
+};
+
+const pressTabUntilFocused = async (
+  page: Page,
+  target: Locator,
+  maxPresses = 60,
+) => {
+  for (let i = 0; i < maxPresses; i += 1) {
+    if (
+      await target.evaluate((element) => element === document.activeElement)
+    ) {
+      return;
+    }
+    await page.keyboard.press("Tab");
+  }
+  await expect(target).toBeFocused();
+};
 
 // 普通配色下输入框同样必须走全局 2px 焦点轮廓：曾因 outline-none 加失效的 ring 导致焦点完全不可见。
 test("keyboard-focused inquiry input shows the global focus outline", async ({
@@ -200,10 +265,28 @@ test.describe("forced-colors keyboard indicators", () => {
     expect(darkBox.width).toBe(24);
     expect(darkBox.height).toBe(24);
 
-    // 选中项聚焦时仍保留可见键盘焦点轮廓。
+    // 选中项聚焦时仍保留可见键盘焦点轮廓，且真实 hover / Tab focus-visible 过渡结束后仍保持系统 Highlight/HighlightText 配对。
+    const systemHighlight = await readSystemHighlightPair(page);
+    expect(systemHighlight.background).not.toBe(systemHighlight.color);
+
+    await darkButton.hover();
+    const hoveredColors = await readVisualColors(darkButton);
+    expect(hoveredColors.matchesHover).toBe(true);
+    expect(hoveredColors.background).toBe(systemHighlight.background);
+    expect(hoveredColors.color).toBe(systemHighlight.color);
+    expect(hoveredColors.borderColor).toBe(systemHighlight.borderColor);
+
+    // 移开指针后用真实键盘 Tab/Shift+Tab 回到选中按钮，验证 :focus-visible 不会把文字覆盖回 text-foreground。
+    await page.mouse.move(0, 0);
+    await lightButton.focus();
     await page.keyboard.press("Tab");
-    await darkButton.focus();
     await expect(darkButton).toBeFocused();
+    const focusedColors = await readVisualColors(darkButton);
+    expect(focusedColors.matchesFocusVisible).toBe(true);
+    expect(focusedColors.background).toBe(systemHighlight.background);
+    expect(focusedColors.color).toBe(systemHighlight.color);
+    expect(focusedColors.borderColor).toBe(systemHighlight.borderColor);
+
     const outline = await visibleOutline(darkButton);
     expect(outline.style).not.toBe("none");
     expect(outline.width).toBeGreaterThanOrEqual(2);
@@ -270,10 +353,29 @@ test.describe("forced-colors cookie banner expanded state", () => {
     expect(panelBorders.bottomStyle).not.toBe("none");
     expect(panelBorders.bottomWidth).toBeGreaterThanOrEqual(1);
 
-    // 展开按钮聚焦时仍保留可见键盘焦点轮廓。
+    // 展开按钮聚焦与真实悬浮后，过渡结束仍保持系统 Highlight/HighlightText 成对配色与可见键盘焦点轮廓。
+    const systemHighlight = await readSystemHighlightPair(page);
+    expect(systemHighlight.background).not.toBe(systemHighlight.color);
+
+    await rejectButton.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(customizeButton).toBeFocused();
+    const focusedColors = await readVisualColors(customizeButton);
+    expect(focusedColors.matchesFocusVisible).toBe(true);
+    expect(focusedColors.background).toBe(systemHighlight.background);
+    expect(focusedColors.color).toBe(systemHighlight.color);
+    expect(focusedColors.borderColor).toBe(systemHighlight.borderColor);
+
     const outline = await visibleOutline(customizeButton);
     expect(outline.style).not.toBe("none");
     expect(outline.width).toBeGreaterThanOrEqual(2);
+
+    await customizeButton.hover();
+    const hoveredColors = await readVisualColors(customizeButton);
+    expect(hoveredColors.matchesHover).toBe(true);
+    expect(hoveredColors.background).toBe(systemHighlight.background);
+    expect(hoveredColors.color).toBe(systemHighlight.color);
+    expect(hoveredColors.borderColor).toBe(systemHighlight.borderColor);
   });
 
   test("expanding customize shows non-color cue on mobile viewport", async ({
@@ -287,20 +389,38 @@ test.describe("forced-colors cookie banner expanded state", () => {
     const customizeButton = banner.getByRole("button", {
       name: cookie.customize,
     });
-    await customizeButton.focus();
+    await pressTabUntilFocused(page, customizeButton);
     await page.keyboard.press("Enter");
     await expect(customizeButton).toHaveAttribute("aria-expanded", "true");
 
     const panel = banner.locator("#cookie-category-choices");
     await expect(panel).toBeVisible();
 
-    const customizeBorderWidth = await customizeButton.evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).borderTopWidth),
-    );
+    const systemHighlight = await readSystemHighlightPair(page);
+    expect(systemHighlight.background).not.toBe(systemHighlight.color);
+
+    const focusedColors = await readVisualColors(customizeButton);
+    expect(focusedColors.matchesFocusVisible).toBe(true);
+    expect(focusedColors.borderWidth).toBeGreaterThanOrEqual(2);
+    expect(focusedColors.background).toBe(systemHighlight.background);
+    expect(focusedColors.color).toBe(systemHighlight.color);
+    expect(focusedColors.borderColor).toBe(systemHighlight.borderColor);
+
+    const outline = await visibleOutline(customizeButton);
+    expect(outline.style).not.toBe("none");
+    expect(outline.width).toBeGreaterThanOrEqual(2);
+
+    // 窄屏下展开态悬浮时，max-sm:hover:bg-transparent 不得把背景洗成透明（露出画布）而保留白色 HighlightText。
+    await customizeButton.hover();
+    const hoveredColors = await readVisualColors(customizeButton);
+    expect(hoveredColors.matchesHover).toBe(true);
+    expect(hoveredColors.background).toBe(systemHighlight.background);
+    expect(hoveredColors.color).toBe(systemHighlight.color);
+    expect(hoveredColors.borderColor).toBe(systemHighlight.borderColor);
+
     const panelBottomWidth = await panel.evaluate((element) =>
       Number.parseFloat(getComputedStyle(element).borderBottomWidth),
     );
-    expect(customizeBorderWidth).toBeGreaterThanOrEqual(2);
     expect(panelBottomWidth).toBeGreaterThanOrEqual(1);
   });
 });
@@ -336,13 +456,14 @@ test("normal mode keeps theme switcher and expanded cookie banner free of forced
   const panel = banner.locator("#cookie-category-choices");
   await expect(panel).toBeVisible();
 
-  // 普通模式下不叠加 forced-colors 专用粗边框与面板底边框。
-  const customizeBorderWidth = await customizeButton.evaluate((element) =>
-    Number.parseFloat(getComputedStyle(element).borderTopWidth),
-  );
+  // 普通模式下不叠加 forced-colors 专用粗边框与面板底边框，悬停时也维持普通配色行为。
+  await customizeButton.hover();
+  const customizeHoverState = await readVisualColors(customizeButton);
   const panelBottomWidth = await panel.evaluate((element) =>
     Number.parseFloat(getComputedStyle(element).borderBottomWidth),
   );
-  expect(customizeBorderWidth).toBe(1);
+  expect(customizeHoverState.matchesHover).toBe(true);
+  expect(customizeHoverState.borderWidth).toBe(1);
+  expect(customizeHoverState.forcedColorAdjust).toBe("auto");
   expect(panelBottomWidth).toBe(0);
 });

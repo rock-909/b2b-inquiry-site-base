@@ -107,7 +107,7 @@ export function CookieBanner({
             className={cn(
               "max-sm:border-transparent max-sm:px-0 max-sm:underline max-sm:decoration-muted-foreground/70 max-sm:underline-offset-4 max-sm:hover:bg-transparent max-sm:hover:decoration-foreground",
               customizing &&
-                "forced-colors:border-2 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:[forced-color-adjust:none]",
+                "forced-colors:border-2 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:[forced-color-adjust:none] forced-colors:hover:bg-[Highlight] forced-colors:hover:text-[HighlightText] forced-colors:focus-visible:bg-[Highlight] forced-colors:focus-visible:text-[HighlightText] forced-colors:max-sm:border-[Highlight] forced-colors:max-sm:decoration-[HighlightText] forced-colors:max-sm:hover:bg-[Highlight] forced-colors:max-sm:hover:text-[HighlightText] forced-colors:max-sm:hover:decoration-[HighlightText]",
             )}
             aria-controls={CATEGORY_PANEL_ID}
             aria-expanded={customizing}
