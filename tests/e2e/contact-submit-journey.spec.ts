@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { buildCanarySelectors } from "./smoke/canary-selectors";
 import { checkA11y } from "./helpers/axe";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+  SECOND_LOCALE,
+} from "./site-page-cases";
 import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { acceptCookieBannerIfVisible } from "./test-environment-setup";
 
@@ -302,74 +308,115 @@ for (const path of ["/contact"] as const) {
   });
 }
 
-test.describe("client-side pre-submit validation in en-US browser on /es/contact", () => {
-  test.use({ locale: "en-US" });
+function getMismatchedBrowserLocale(locale: string): string {
+  return locale === "en" ? "es-ES" : "en-US";
+}
 
-  test("shows Spanish inline errors with 0 requests for empty fields and malformed email", async ({
-    page,
-  }) => {
-    const pageErrors: string[] = [];
-    page.on("pageerror", (error) => pageErrors.push(error.message));
-    const submissions: unknown[] = [];
+type ContactFormMessages = ReturnType<
+  typeof getLocaleMessages
+>["inquiry"]["form"];
 
-    await acceptCookieBannerIfVisible(page);
-    await page.route("**/api/inquiry", async (route) => {
-      submissions.push(route.request().postDataJSON());
-      await route.fulfill(
-        checkedInquiryStub({
-          status: 200,
-          body: { success: true, data: { referenceId: "unexpected" } },
-        }),
+async function expectEmptyFieldsBlocked(
+  form: ReturnType<Page["getByTestId"]>,
+  formMessages: ContactFormMessages,
+  submissions: unknown[],
+) {
+  const fullName = form.locator('input[name="fullName"]');
+  const email = form.locator('input[name="email"]');
+  const submit = form.getByRole("button", { name: formMessages.submit });
+
+  await submit.click();
+  expect(submissions).toHaveLength(0);
+  await expect(form.getByText(formMessages.errors.fieldSummary)).toBeVisible();
+  await expect(
+    form.getByText(formMessages.errors.fullName.required),
+  ).toBeVisible();
+  await expect(
+    form.getByText(formMessages.errors.email.required),
+  ).toBeVisible();
+  await expect(fullName).toHaveAttribute("aria-invalid", "true");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await expect(fullName).toBeFocused();
+  await expect(submit).toBeEnabled();
+}
+
+async function expectInvalidEmailBlocked(
+  form: ReturnType<Page["getByTestId"]>,
+  formMessages: ContactFormMessages,
+  invalidEmail: string,
+  submissions: unknown[],
+) {
+  const fullName = form.locator('input[name="fullName"]');
+  const email = form.locator('input[name="email"]');
+  const submit = form.getByRole("button", { name: formMessages.submit });
+
+  await email.fill(invalidEmail);
+  await submit.click();
+  expect(submissions).toHaveLength(0);
+  await expect(form.getByText(formMessages.errors.email.invalid)).toBeVisible();
+  await expect(fullName).not.toHaveAttribute("aria-invalid", "true");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await expect(email).toBeFocused();
+  await expect(email).toHaveValue(invalidEmail);
+  await expect(submit).toBeEnabled();
+}
+
+if (SECOND_LOCALE !== undefined) {
+  const secondLocale = SECOND_LOCALE;
+  const secondContactPath = localizePath(secondLocale, "/contact");
+  const browserLocale = getMismatchedBrowserLocale(secondLocale);
+
+  test.describe(`client-side pre-submit validation in ${browserLocale} browser on ${secondContactPath}`, () => {
+    test.use({ locale: browserLocale });
+
+    test(`shows ${secondLocale} inline errors with 0 requests for empty fields and malformed email`, async ({
+      page,
+    }) => {
+      const formMessages = getLocaleMessages(secondLocale).inquiry.form;
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(error.message));
+      const submissions: unknown[] = [];
+
+      await acceptCookieBannerIfVisible(page);
+      await page.route("**/api/inquiry", async (route) => {
+        submissions.push(route.request().postDataJSON());
+        await route.fulfill(
+          checkedInquiryStub({
+            status: 200,
+            body: { success: true, data: { referenceId: "unexpected" } },
+          }),
+        );
+      });
+
+      await page.goto(secondContactPath);
+      const form = page.getByTestId("inquiry-form");
+      await form.scrollIntoViewIfNeeded();
+      const fullName = form.locator('input[name="fullName"]');
+      const submit = form.getByRole("button", { name: formMessages.submit });
+      await expect(submit).toBeEnabled({ timeout: 15_000 });
+
+      // 空字段提交：不触发浏览器原生语言气泡，0 次网络请求，展示当前站点语种摘要与内联错误。
+      await expectEmptyFieldsBlocked(form, formMessages, submissions);
+
+      // 非法邮箱提交：同样 0 次网络请求，焦点移到邮箱字段，草稿与提交按钮保持可用。
+      await fullName.fill("Alex Rivera");
+      await expectInvalidEmailBlocked(
+        form,
+        formMessages,
+        "not-an-email",
+        submissions,
       );
+      await expect(fullName).toHaveValue("Alex Rivera");
+      expect(pageErrors).toEqual([]);
     });
-
-    await page.goto("/es/contact");
-    const form = page.getByTestId("inquiry-form");
-    await form.scrollIntoViewIfNeeded();
-    const fullName = form.locator('input[name="fullName"]');
-    const email = form.locator('input[name="email"]');
-    const submit = form.getByRole("button", { name: "Enviar consulta" });
-    await expect(submit).toBeEnabled({ timeout: 15_000 });
-
-    // 空字段提交：不触发英文浏览器原生气泡，0 次网络请求，展示西语摘要与内联错误。
-    await submit.click();
-    expect(submissions).toHaveLength(0);
-    await expect(
-      form.getByText("Revisa los campos resaltados e inténtalo de nuevo."),
-    ).toBeVisible();
-    await expect(
-      form.getByText("El nombre completo es obligatorio"),
-    ).toBeVisible();
-    await expect(
-      form.getByText("La dirección de correo es obligatoria"),
-    ).toBeVisible();
-    await expect(fullName).toHaveAttribute("aria-invalid", "true");
-    await expect(email).toHaveAttribute("aria-invalid", "true");
-    await expect(fullName).toBeFocused();
-    await expect(submit).toBeEnabled();
-
-    // 非法邮箱提交：同样 0 次网络请求，焦点移到邮箱字段，草稿与提交按钮保持可用。
-    await fullName.fill("Alex Rivera");
-    await email.fill("not-an-email");
-    await submit.click();
-    expect(submissions).toHaveLength(0);
-    await expect(
-      form.getByText("Introduce una dirección de correo válida"),
-    ).toBeVisible();
-    await expect(fullName).not.toHaveAttribute("aria-invalid", "true");
-    await expect(email).toHaveAttribute("aria-invalid", "true");
-    await expect(email).toBeFocused();
-    await expect(fullName).toHaveValue("Alex Rivera");
-    await expect(email).toHaveValue("not-an-email");
-    await expect(submit).toBeEnabled();
-    expect(pageErrors).toEqual([]);
   });
-});
+}
 
-test("blocks whitespace-only name, dotless email, and formula-prefixed emails client-side without resetting Turnstile, then submits cleanly once fixed", async ({
+test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed inputs client-side without resetting Turnstile, then submits cleanly once fixed", async ({
   page,
 }) => {
-  const selectors = buildCanarySelectors();
+  const formMessages = getLocaleMessages(DEFAULT_LOCALE).inquiry.form;
+  const contactPath = localizePath(DEFAULT_LOCALE, "/contact");
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const submissions: unknown[] = [];
@@ -388,14 +435,17 @@ test("blocks whitespace-only name, dotless email, and formula-prefixed emails cl
     );
   });
 
-  await page.goto("/contact");
+  await page.goto(contactPath);
   const form = page.getByTestId("inquiry-form");
   await form.scrollIntoViewIfNeeded();
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
   const message = form.locator('textarea[name="message"]');
-  const submit = form.getByRole("button", { name: selectors.submitLabel });
+  const submit = form.getByRole("button", { name: formMessages.submit });
   await expect(submit).toBeEnabled({ timeout: 15_000 });
+
+  // 空字段提交：单语种站点也完整覆盖空值前置校验、摘要与首个错误字段聚焦。
+  await expectEmptyFieldsBlocked(form, formMessages, submissions);
 
   await message.fill("Synthetic inquiry draft");
 
@@ -404,36 +454,37 @@ test("blocks whitespace-only name, dotless email, and formula-prefixed emails cl
   await email.fill("alex@example.com");
   await submit.click();
   expect(submissions).toHaveLength(0);
-  await expect(form.getByText("Full name is required")).toBeVisible();
+  await expect(
+    form.getByText(formMessages.errors.fullName.required),
+  ).toBeVisible();
   await expect(fullName).toHaveAttribute("aria-invalid", "true");
+  await expect(fullName).toBeFocused();
   await expect(fullName).toHaveValue("   ");
   await expect(message).toHaveValue("Synthetic inquiry draft");
   await expect(submit).toBeEnabled();
 
-  // 无点号域名与表格公式前缀邮箱：均在本地拦截，0 次请求，Turnstile 不重置。
+  // 非法格式、无点号域名与表格公式前缀邮箱：均在本地拦截，0 次请求，Turnstile 不重置。
   await fullName.fill("Alex Rivera");
   for (const invalidEmail of [
+    "not-an-email",
     "buyer@localhost",
     "=lead@example.com",
     "+lead@example.com",
     "-lead@example.com",
   ]) {
-    await email.fill(invalidEmail);
-    await submit.click();
-    expect(submissions).toHaveLength(0);
-    await expect(
-      form.getByText("Please enter a valid email address"),
-    ).toBeVisible();
-    await expect(email).toHaveAttribute("aria-invalid", "true");
-    await expect(email).toHaveValue(invalidEmail);
-    await expect(submit).toBeEnabled();
+    await expectInvalidEmailBlocked(
+      form,
+      formMessages,
+      invalidEmail,
+      submissions,
+    );
   }
 
   // 修正为合法合成数据后，直接复用当前有效 Turnstile 令牌完成唯一一次提交。
   await email.fill("alex@example.com");
   await submit.click();
   expect(submissions).toHaveLength(1);
-  await expect(form.getByText(selectors.successPrefix)).toBeVisible();
+  await expect(form.getByText(formMessages.success.slice(0, 40))).toBeVisible();
   await expect(form.getByText(/e2e-client-valid-ref/)).toBeVisible();
   await expect(fullName).toHaveValue("");
   await expect(email).toHaveValue("");

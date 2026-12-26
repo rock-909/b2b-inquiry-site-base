@@ -1,3 +1,5 @@
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import type { Locale } from "@/i18n/routing-config";
 import { getSourceMessages } from "@/lib/i18n/load-messages";
 import {
   createInquiryFormCopy,
@@ -5,8 +7,6 @@ import {
 } from "@/components/forms/inquiry-form-copy";
 
 type JsonObject = Record<string, unknown>;
-
-const enMessages = getSourceMessages("en");
 
 function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,26 +25,36 @@ function getNestedString(messages: JsonObject, keyPath: string): string {
   return value;
 }
 
-function getInquiryFormMessages(): JsonObject {
-  if (!isJsonObject(enMessages.inquiry)) {
-    throw new Error("Missing inquiry messages");
+function getInquiryFormMessages(
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): JsonObject {
+  const messages = getSourceMessages(locale);
+  if (!isJsonObject(messages.inquiry)) {
+    throw new Error(`Missing inquiry messages for locale: ${locale}`);
   }
 
-  if (!isJsonObject(enMessages.inquiry.form)) {
-    throw new Error("Missing inquiry.form messages");
+  if (!isJsonObject(messages.inquiry.form)) {
+    throw new Error(`Missing inquiry.form messages for locale: ${locale}`);
   }
 
-  return enMessages.inquiry.form;
+  return messages.inquiry.form;
 }
 
-export function getInquiryFormMessage(keyPath: string): string {
-  return getNestedString(getInquiryFormMessages(), keyPath);
+export function getInquiryFormMessage(
+  keyPath: string,
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): string {
+  return getNestedString(getInquiryFormMessages(locale), keyPath);
 }
 
-export function createTestInquiryFormCopy(): InquiryFormCopy {
+export function createTestInquiryFormCopy(
+  locale: Locale = LOCALES_CONFIG.defaultLocale,
+): InquiryFormCopy {
+  const readMessage = (keyPath: string) =>
+    getInquiryFormMessage(keyPath, locale);
   return createInquiryFormCopy(
-    getInquiryFormMessage,
+    readMessage,
     "sales@example.invalid",
-    getInquiryFormMessage("privacyNotice"),
+    readMessage("privacyNotice"),
   );
 }

@@ -9,10 +9,9 @@ import {
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InquiryForm } from "@/components/forms/inquiry-form";
-import { createInquiryFormCopy } from "@/components/forms/inquiry-form-copy";
 import { InquiryFormStaticFallback } from "@/components/forms/inquiry-form-static-fallback";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
-import { getSourceMessages } from "@/lib/i18n/load-messages";
 import { createTestInquiryFormCopy } from "@/test/inquiry-test-messages";
 import {
   turnstileLabelsSpy,
@@ -688,68 +687,45 @@ describe("InquiryForm contract", () => {
     },
   );
 
-  it("renders Spanish inline errors when locale copy is es and lets the buyer resubmit with the same Turnstile token", async () => {
-    const esMessages = getSourceMessages("es");
-    const esFormMessages = (
-      esMessages.inquiry as { form: Record<string, unknown> }
-    ).form;
-    const readEsMessage = (keyPath: string): string => {
-      const value = keyPath.split(".").reduce<unknown>((current, key) => {
-        if (typeof current !== "object" || current === null) return undefined;
-        return (current as Record<string, unknown>)[key];
-      }, esFormMessages);
-      if (typeof value !== "string") {
-        throw new Error(`Missing es inquiry message: ${keyPath}`);
-      }
-      return value;
-    };
-    const copy = createInquiryFormCopy(
-      readEsMessage,
-      "sales@example.invalid",
-      readEsMessage("privacyNotice"),
-    );
-    const fallback = <InquiryFormStaticFallback copy={copy} />;
-    const { container } = render(
-      <InquiryForm copy={copy} fallback={fallback} />,
-    );
-    const form = within(container).getByTestId("inquiry-form");
-    const fullName = within(form).getByLabelText(copy.fullName);
-    const email = within(form).getByLabelText(copy.email);
+  it.each(LOCALES_CONFIG.locales)(
+    "renders localized %s inline errors and lets the buyer resubmit with the same Turnstile token",
+    async (locale) => {
+      const { container, copy } = renderInquiryForm(locale);
+      const { form, fullName, email } = getFormControls(container, copy);
 
-    fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
-    fireEvent.change(fullName, { target: { value: "   " } });
-    fireEvent.change(email, { target: { value: "not-an-email" } });
+      fireEvent.click(screen.getByTestId("inquiry-turnstile-success"));
+      fireEvent.change(fullName, { target: { value: "   " } });
+      fireEvent.change(email, { target: { value: "not-an-email" } });
 
-    await act(async () => {
-      fireEvent.submit(form);
-    });
+      await act(async () => {
+        fireEvent.submit(form);
+      });
 
-    expect(fetch).not.toHaveBeenCalled();
-    expect(turnstileWidgetResetSpy).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("Revisa los campos resaltados e inténtalo de nuevo."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("El nombre completo es obligatorio"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Introduce una dirección de correo válida"),
-    ).toBeInTheDocument();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(turnstileWidgetResetSpy).not.toHaveBeenCalled();
+      expect(screen.getByText(copy.errors.fieldSummary)).toBeInTheDocument();
+      expect(
+        screen.getByText(copy.errors.fields["errors.fullName.required"]),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(copy.errors.fields["errors.email.invalid"]),
+      ).toBeInTheDocument();
 
-    // 修正输入后直接复用现有 Turnstile 令牌完成一次提交。
-    fireEvent.change(fullName, { target: { value: "Alex Rivera" } });
-    fireEvent.change(email, { target: { value: "alex@example.com" } });
+      // 修正输入后直接复用现有 Turnstile 令牌完成一次提交。
+      fireEvent.change(fullName, { target: { value: "Alex Rivera" } });
+      fireEvent.change(email, { target: { value: "alex@example.com" } });
 
-    await act(async () => {
-      fireEvent.submit(form);
-    });
+      await act(async () => {
+        fireEvent.submit(form);
+      });
 
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
-    await screen.findByText(
-      `${copy.success} ${copy.referenceLabel}: inq-ref-1`,
-    );
-  });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+      await screen.findByText(
+        `${copy.success} ${copy.referenceLabel}: inq-ref-1`,
+      );
+    },
+  );
 });
 
 describe("InquiryForm hydration", () => {
