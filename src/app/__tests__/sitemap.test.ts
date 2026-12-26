@@ -19,8 +19,17 @@ describe("sitemap", () => {
       ),
     );
     expect(new Set(paths).size).toBe(paths.length);
-    // 独立锚点：默认语言的首页不带前缀。
-    expect(paths[0]).toBe("/");
+    const defaultLocaleIndex = locales.indexOf(defaultLocale);
+    const homePageIndex = pages.findIndex((page) => page.path === "/");
+    expect(defaultLocaleIndex).toBeGreaterThanOrEqual(0);
+    expect(homePageIndex).toBeGreaterThanOrEqual(0);
+    // 独立锚点：默认语言首页位于对应语言分段的首页槽位且不带前缀，其余语言带 /{locale} 前缀。
+    for (const [localeIndex, locale] of locales.entries()) {
+      const expectedHomePath = locale === defaultLocale ? "/" : `/${locale}`;
+      expect(paths[localeIndex * pages.length + homePageIndex]).toBe(
+        expectedHomePath,
+      );
+    }
     for (const page of PUBLIC_STATIC_PAGE_DEFINITIONS) {
       if (page.sitemap.include) continue;
       for (const locale of locales)
