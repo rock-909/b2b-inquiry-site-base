@@ -104,6 +104,12 @@ function removeStuckTurnstileScripts() {
   }
 }
 
+function focusTurnstileContainer(container: HTMLDivElement | null) {
+  if (!container) return;
+  container.hidden = false;
+  container.focus();
+}
+
 function TurnstileBypassStatus({ className, label }: TurnstileStatusProps) {
   return (
     <output
@@ -174,6 +180,14 @@ function TurnstileRescueStatus({
   );
 }
 
+interface WidgetLoadFallbackParams {
+  rendersWidget: boolean;
+  onSuccess: (_token: string) => void;
+  onError: (_error: string) => void;
+  onExpire: () => void;
+  resetLiveStateRef: { current: () => void };
+}
+
 /**
  * 真实控件的降级与手动重试生命周期：
  * - 覆盖脚本加载挂起与挂载后挑战挂起两种有限等待超时；
@@ -186,13 +200,7 @@ function useWidgetLoadFallback({
   onError,
   onExpire,
   resetLiveStateRef,
-}: {
-  rendersWidget: boolean;
-  onSuccess: (_token: string) => void;
-  onError: (_error: string) => void;
-  onExpire: () => void;
-  resetLiveStateRef: { current: () => void };
-}) {
+}: WidgetLoadFallbackParams) {
   const [attempt, setAttempt] = useState(1);
   const [resetCycle, setResetCycle] = useState(0);
   const [widgetRendered, setWidgetRendered] = useState(false);
@@ -203,6 +211,7 @@ function useWidgetLoadFallback({
   const activeAttemptRef = useRef(1);
   const widgetRenderedRef = useRef(false);
   const verifiedRef = useRef(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!rendersWidget || verified || degradedKind !== null) {
@@ -249,6 +258,7 @@ function useWidgetLoadFallback({
     setVerified(false);
     setDegradedKind(null);
     setAttempt(nextAttempt);
+    focusTurnstileContainer(containerRef.current);
   };
 
   const scriptHandlers = {
@@ -306,6 +316,7 @@ function useWidgetLoadFallback({
 
   return {
     attempt: currentAttempt,
+    containerRef,
     degradedKind,
     collapsed,
     scriptHandlers,
@@ -322,11 +333,13 @@ function LiveTurnstile({
   attempt,
   className,
   collapsed,
+  containerRef,
   ...props
 }: ComponentProps<typeof Turnstile> & {
   attempt: number;
   className: string | undefined;
   collapsed: boolean;
+  containerRef: { current: HTMLDivElement | null };
 }) {
   const locale = useLocale();
   const [fitsFlexible, setFitsFlexible] = useState<boolean | null>(null);
@@ -334,12 +347,14 @@ function LiveTurnstile({
   return (
     <div
       ref={(element) => {
+        containerRef.current = element;
         if (element && fitsFlexible === null) {
           setFitsFlexible(element.clientWidth >= FLEXIBLE_MIN_WIDTH_PX);
         }
       }}
       className={`turnstile-container ${className || ""}`}
       hidden={collapsed}
+      tabIndex={-1}
     >
       {fitsFlexible === null ? null : (
         <Turnstile
@@ -461,6 +476,7 @@ export function TurnstileWidget({
     <>
       <LiveTurnstile
         attempt={fallback.attempt}
+        containerRef={fallback.containerRef}
         ref={turnstileRef}
         siteKey={siteKey}
         className={className}

@@ -338,8 +338,10 @@ describe("TurnstileWidget when the Cloudflare script cannot load", () => {
     // 不自动重试：未点击前仍只有最初那一条脚本。
     expect(document.querySelectorAll(SCRIPT_SELECTOR)).toHaveLength(1);
 
+    const retryButton = screen.getByRole("button", { name: labels.retry });
+    retryButton.focus();
     act(() => {
-      screen.getByRole("button", { name: labels.retry }).click();
+      retryButton.click();
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(WIDGET_RENDER_SETTLE_MS);
@@ -348,6 +350,10 @@ describe("TurnstileWidget when the Cloudflare script cannot load", () => {
     const scriptsAfterRetry = document.querySelectorAll(SCRIPT_SELECTOR);
     expect(scriptsAfterRetry).toHaveLength(1);
     expect(scriptsAfterRetry[0]).not.toBe(firstScript);
+    expect(scriptsAfterRetry[0]?.getAttribute("src")).toContain(
+      "onload=onloadTurnstileCallback_2",
+    );
+    expect(document.activeElement).toHaveClass("turnstile-container");
     expect(onSuccess).not.toHaveBeenCalled();
   });
 

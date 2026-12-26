@@ -132,7 +132,7 @@
         "expired": "Security verification expired. Please complete it again.",
         "rescueBeforeEmail": "Email us instead —",
         "rescueAfterEmail": "Include your requirement and contact details.",
-        "rescueFallback": "You can also reach us using the contact options shown on this page.",
+        "rescueFallback": "If verification still cannot load, please try again shortly or reach us through another available contact channel.",
         "rescueSubject": "Inquiry"
       },
       "errors": {

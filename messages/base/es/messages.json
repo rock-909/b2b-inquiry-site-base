@@ -132,7 +132,7 @@
         "expired": "La verificación de seguridad ha caducado. Complétala de nuevo.",
         "rescueBeforeEmail": "Escríbenos por correo: ",
         "rescueAfterEmail": "Incluye tus requisitos y datos de contacto.",
-        "rescueFallback": "También puedes contactarnos mediante los medios de contacto mostrados en esta página.",
+        "rescueFallback": "Si la verificación sigue sin cargarse, inténtalo de nuevo en unos instantes o contáctanos por otro canal disponible.",
         "rescueSubject": "Consulta"
       },
       "errors": {

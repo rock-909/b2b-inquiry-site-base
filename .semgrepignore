@@ -3,6 +3,7 @@
 node_modules/
 .next/
 .next-lighthouse/
+.next-e2e-turnstile/
 .open-next/
 .wrangler/
 reports/

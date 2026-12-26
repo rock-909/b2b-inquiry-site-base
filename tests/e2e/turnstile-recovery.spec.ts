@@ -1,8 +1,15 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
+import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import { checkedInquiryStub } from "../helpers/inquiry-contract";
 import { checkA11y } from "./helpers/axe";
 import {
@@ -11,13 +18,15 @@ import {
   localizePath,
 } from "./site-page-cases";
 
-// 本文件针对真实 live 模式 Turnstile，复用已在 tsconfig.json 登记的隔离目录
-// `.next-lighthouse`，避免污染常规 E2E 的 `.next` 或改写 tsconfig.json。
-const LIVE_DIST_DIR = ".next-lighthouse";
+// 专属隔离构建目录：由 playwright.config.ts 的独立串行 project `turnstile-live`
+// 独占，避免覆盖 `.next`、`.next-lighthouse` 或在多浏览器矩阵中被并行项目踩踏。
+const LIVE_DIST_DIR = ".next-e2e-turnstile";
 const REPO_ROOT = join(__dirname, "../..");
+const NEXT_ENV_PATH = join(REPO_ROOT, "next-env.d.ts");
 const CONTACT_PATH = localizePath(DEFAULT_LOCALE, "/contact");
 const MESSAGES = getLocaleMessages(DEFAULT_LOCALE);
 const FORM_COPY = MESSAGES.inquiry.form;
+const CONFIGURED_RESCUE_EMAIL = SINGLE_SITE_CONFIG.contact.email || undefined;
 
 const DRAFT = {
   fullName: "Recovery E2E Buyer",
@@ -31,6 +40,11 @@ interface TurnstileStubState {
   activeWidgets: number;
   maxConcurrent: number;
   triggerSuccess: (index: number, token: string) => void;
+}
+
+interface CapturedScriptRequest {
+  onload: string | null;
+  render: string | null;
 }
 
 declare global {
@@ -72,7 +86,29 @@ async function waitForServerReady(baseUrl: string, timeoutMs = 45_000) {
   );
 }
 
-const HANGING_WIDGET_STUB_SCRIPT = `
+function parseTurnstileScriptRequest(route: Route): CapturedScriptRequest {
+  const url = new URL(route.request().url());
+  return {
+    onload: url.searchParams.get("onload"),
+    render: url.searchParams.get("render"),
+  };
+}
+
+function buildOnloadInvocation(onloadCallbackName: string | null): string {
+  if (!onloadCallbackName) {
+    return "";
+  }
+  const encodedName = JSON.stringify(onloadCallbackName);
+  return `
+  if (typeof window[${encodedName}] === "function") {
+    window[${encodedName}]();
+  }`;
+}
+
+function buildHangingWidgetStubScript(
+  onloadCallbackName: string | null,
+): string {
+  return `
 (() => {
   const active = new Set();
   const callbacks = [];
@@ -104,29 +140,31 @@ const HANGING_WIDGET_STUB_SCRIPT = `
     },
     reset() {},
   };
-  if (typeof window.onloadTurnstileCallback === "function") {
-    window.onloadTurnstileCallback();
-  }
+  ${buildOnloadInvocation(onloadCallbackName)}
 })();
 `;
+}
 
-const RESOLVING_SCRIPT_STUB = `
+function buildResolvingScriptStub(
+  onloadCallbackName: string | null,
+  token: string,
+): string {
+  return `
 (() => {
   window.turnstile = {
     render(_container, options) {
       if (options && typeof options.callback === "function") {
-        options.callback("e2e-retry-script-token");
+        options.callback(${JSON.stringify(token)});
       }
       return "stub-widget-recovered";
     },
     remove() {},
     reset() {},
   };
-  if (typeof window.onloadTurnstileCallback === "function") {
-    window.onloadTurnstileCallback();
-  }
+  ${buildOnloadInvocation(onloadCallbackName)}
 })();
 `;
+}
 
 async function fillInquiryDraft(page: Page) {
   const form = page.getByTestId("inquiry-form");
@@ -141,14 +179,38 @@ async function fillInquiryDraft(page: Page) {
   return { form, fullName, email, message };
 }
 
+async function expectConfiguredRescueGuidance(status: Locator) {
+  await expect(status).toContainText(FORM_COPY.turnstile.loadFailed);
+  if (CONFIGURED_RESCUE_EMAIL) {
+    const mailtoLink = status.getByRole("link", {
+      name: CONFIGURED_RESCUE_EMAIL,
+    });
+    await expect(mailtoLink).toBeVisible();
+    await expect(mailtoLink).toHaveAttribute(
+      "href",
+      `mailto:${CONFIGURED_RESCUE_EMAIL}?subject=${encodeURIComponent(FORM_COPY.turnstile.rescueSubject)}`,
+    );
+    await expect(status).not.toContainText(FORM_COPY.turnstile.rescueFallback);
+  } else {
+    await expect(status).toContainText(FORM_COPY.turnstile.rescueFallback);
+    await expect(status.locator('a[href^="mailto:"]')).toHaveCount(0);
+  }
+}
+
 test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
   test.describe.configure({ mode: "serial" });
 
   let baseUrl = "";
   let serverProcess: ChildProcess | null = null;
+  let previousNextEnvContent: string | null = null;
 
   test.beforeAll(async () => {
     test.setTimeout(180_000);
+    previousNextEnvContent = existsSync(NEXT_ENV_PATH)
+      ? readFileSync(NEXT_ENV_PATH, "utf8")
+      : null;
+    rmSync(join(REPO_ROOT, LIVE_DIST_DIR), { recursive: true, force: true });
+
     const port = await getFreePort();
     baseUrl = `http://localhost:${port}`;
     const env: NodeJS.ProcessEnv = {
@@ -203,9 +265,12 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       });
     }
     rmSync(join(REPO_ROOT, LIVE_DIST_DIR), { recursive: true, force: true });
+    if (previousNextEnvContent !== null) {
+      writeFileSync(NEXT_ENV_PATH, previousNextEnvContent, "utf8");
+    }
   });
 
-  test("recovers from a hung Turnstile script via keyboard manual retry with empty-email fallback guidance and preserved draft", async ({
+  test("recovers from a hung Turnstile script via keyboard manual retry with contract-verified reload and preserved draft", async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -225,11 +290,12 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       );
     });
 
-    let scriptRequests = 0;
+    const capturedRequests: CapturedScriptRequest[] = [];
     const pendingRoutes: Route[] = [];
     await page.route("**/turnstile/v0/api.js*", async (route) => {
-      scriptRequests += 1;
-      if (scriptRequests === 1) {
+      const request = parseTurnstileScriptRequest(route);
+      capturedRequests.push(request);
+      if (capturedRequests.length === 1) {
         // 首次脚本请求永久挂起，模拟网络或拦截插件既不返回也不报错。
         pendingRoutes.push(route);
         return;
@@ -237,7 +303,10 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       await route.fulfill({
         status: 200,
         contentType: "application/javascript",
-        body: RESOLVING_SCRIPT_STUB,
+        body: buildResolvingScriptStub(
+          request.onload,
+          "e2e-retry-script-token",
+        ),
       });
     });
 
@@ -247,18 +316,18 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
 
     const submit = form.getByRole("button", { name: FORM_COPY.submit });
     await expect(submit).toBeDisabled();
-    expect(scriptRequests).toBe(1);
+    expect(capturedRequests).toEqual([
+      { onload: "onloadTurnstileCallback", render: "explicit" },
+    ]);
 
     // 推进超过脚本加载有限等待时间，触发降级提示；绝不自动重试。
     await page.clock.runFor(11_000);
-    expect(scriptRequests).toBe(1);
+    expect(capturedRequests).toHaveLength(1);
 
     const status = form.getByRole("status");
     await expect(status).toBeVisible();
     await expect(status).toHaveAttribute("aria-live", "polite");
-    await expect(status).toContainText(FORM_COPY.turnstile.loadFailed);
-    await expect(status).toContainText(FORM_COPY.turnstile.rescueFallback);
-    await expect(status.locator('a[href^="mailto:"]')).toHaveCount(0);
+    await expectConfiguredRescueGuidance(status);
 
     const retryButton = form.getByRole("button", {
       name: FORM_COPY.turnstile.retry,
@@ -270,14 +339,18 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
       includedImpacts: ["critical", "serious"],
     });
 
-    // 通过键盘触发页内手动重试，草稿不得丢失且不得误提交。
+    // 通过键盘触发页内手动重试，焦点留在验证容器内，草稿不得丢失且不得误提交。
     await retryButton.focus();
     await expect(retryButton).toBeFocused();
     await page.keyboard.press("Enter");
     await page.clock.resume();
 
+    await expect(form.locator(".turnstile-container")).toBeFocused();
     await expect(submit).toBeEnabled({ timeout: 10_000 });
-    expect(scriptRequests).toBe(2);
+    expect(capturedRequests).toEqual([
+      { onload: "onloadTurnstileCallback", render: "explicit" },
+      { onload: "onloadTurnstileCallback_2", render: "explicit" },
+    ]);
     await expect(status).toHaveCount(0);
     await expect(fullName).toHaveValue(DRAFT.fullName);
     await expect(email).toHaveValue(DRAFT.email);
@@ -295,6 +368,88 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
     for (const route of pendingRoutes) {
       await route.abort().catch(() => undefined);
     }
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("recovers from an explicit Turnstile script load failure via manual retry without relying on the initial callback", async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+
+    const submissions: unknown[] = [];
+    await page.route("**/api/inquiry", async (route) => {
+      submissions.push(route.request().postDataJSON());
+      await route.fulfill(
+        checkedInquiryStub({
+          status: 200,
+          body: {
+            success: true,
+            data: { referenceId: "e2e-script-error-retry-ref" },
+          },
+        }),
+      );
+    });
+
+    const capturedRequests: CapturedScriptRequest[] = [];
+    await page.route("**/turnstile/v0/api.js*", async (route) => {
+      const request = parseTurnstileScriptRequest(route);
+      capturedRequests.push(request);
+      if (capturedRequests.length === 1) {
+        // 首次脚本加载明确失败，触发 script.onerror 并清理初始 onload 回调。
+        await route.abort("failed");
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/javascript",
+        body: buildResolvingScriptStub(
+          request.onload,
+          "e2e-retry-after-error-token",
+        ),
+      });
+    });
+
+    await page.goto(`${baseUrl}${CONTACT_PATH}`);
+    const { form, fullName, email, message } = await fillInquiryDraft(page);
+
+    const status = form.getByRole("status");
+    await expect(status).toBeVisible();
+    await expect(status).toHaveAttribute("aria-live", "polite");
+    await expectConfiguredRescueGuidance(status);
+    expect(capturedRequests).toEqual([
+      { onload: "onloadTurnstileCallback", render: "explicit" },
+    ]);
+
+    const submit = form.getByRole("button", { name: FORM_COPY.submit });
+    await expect(submit).toBeDisabled();
+
+    const retryButton = form.getByRole("button", {
+      name: FORM_COPY.turnstile.retry,
+    });
+    await retryButton.focus();
+    await expect(retryButton).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    await expect(form.locator(".turnstile-container")).toBeFocused();
+    await expect(submit).toBeEnabled({ timeout: 10_000 });
+    expect(capturedRequests).toEqual([
+      { onload: "onloadTurnstileCallback", render: "explicit" },
+      { onload: "onloadTurnstileCallback_2", render: "explicit" },
+    ]);
+    await expect(status).toHaveCount(0);
+    await expect(fullName).toHaveValue(DRAFT.fullName);
+    await expect(email).toHaveValue(DRAFT.email);
+    await expect(message).toHaveValue(DRAFT.message);
+    expect(submissions).toHaveLength(0);
+
+    await submit.click();
+    await expect(form.getByText(/e2e-script-error-retry-ref/)).toBeVisible();
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({
+      ...DRAFT,
+      turnstileToken: "e2e-retry-after-error-token",
+    });
     expect(pageErrors).toEqual([]);
   });
 
@@ -316,10 +471,11 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
     });
 
     await page.route("**/turnstile/v0/api.js*", async (route) => {
+      const request = parseTurnstileScriptRequest(route);
       await route.fulfill({
         status: 200,
         contentType: "application/javascript",
-        body: HANGING_WIDGET_STUB_SCRIPT,
+        body: buildHangingWidgetStubScript(request.onload),
       });
     });
 
@@ -338,6 +494,7 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
     await page.clock.runFor(16_000);
     const status = form.getByRole("status");
     await expect(status).toBeVisible();
+    await expectConfiguredRescueGuidance(status);
     await expect(
       form.getByRole("button", { name: FORM_COPY.turnstile.retry }),
     ).toBeVisible();
@@ -381,10 +538,11 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
     });
 
     await page.route("**/turnstile/v0/api.js*", async (route) => {
+      const request = parseTurnstileScriptRequest(route);
       await route.fulfill({
         status: 200,
         contentType: "application/javascript",
-        body: HANGING_WIDGET_STUB_SCRIPT,
+        body: buildHangingWidgetStubScript(request.onload),
       });
     });
 
@@ -402,10 +560,11 @@ test.describe("Turnstile in-page recovery on /contact (live mode)", () => {
     });
     await expect(retryButton).toBeVisible();
 
-    // 空格键触发手动重试：卸载旧控件再挂新控件，始终最多 1 个并发实例。
+    // 空格键触发手动重试：卸载旧控件再挂新控件，焦点留在验证容器内，始终最多 1 个并发实例。
     await retryButton.focus();
     await page.keyboard.press("Space");
 
+    await expect(form.locator(".turnstile-container")).toBeFocused();
     await expect
       .poll(() => page.evaluate(() => window.__turnstileStub?.renderCalls ?? 0))
       .toBe(2);

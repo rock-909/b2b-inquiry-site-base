@@ -14,5 +14,10 @@
     "scripts/**/*.ts",
     "*.config.ts"
   ],
-  "exclude": ["node_modules", ".next", ".next-lighthouse"]
+  "exclude": [
+    "node_modules",
+    ".next",
+    ".next-lighthouse",
+    ".next-e2e-turnstile"
+  ]
 }

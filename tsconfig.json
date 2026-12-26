@@ -51,11 +51,14 @@
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
     ".next-lighthouse/types/**/*.ts",
-    ".next-lighthouse/dev/types/**/*.ts"
+    ".next-lighthouse/dev/types/**/*.ts",
+    ".next-e2e-turnstile/types/**/*.ts",
+    ".next-e2e-turnstile/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
     ".next-lighthouse",
+    ".next-e2e-turnstile",
     "**/__tests__/**/*.ts",
     "**/__tests__/**/*.tsx",
     "**/*.test.ts",

@@ -61,10 +61,16 @@ const firefoxBlockGa = {
   },
 };
 
+// Live-mode Turnstile recovery builds into its own isolated distDir
+// (`.next-e2e-turnstile`) and runs serially in one dedicated project so
+// multi-browser matrix projects never overwrite or delete its build.
+const TURNSTILE_LIVE_SPEC = /turnstile-recovery\.spec\.ts$/u;
+
 // 全量覆盖任务才打开扩展浏览器矩阵，常规 CI 只跑 Chromium。
 const baseProjects = [
   {
     name: "chromium",
+    testIgnore: TURNSTILE_LIVE_SPEC,
     use: { ...devices["Desktop Chrome"], ...chromiumBlockGa },
   },
 ];
@@ -72,21 +78,32 @@ const baseProjects = [
 const extendedProjects = [
   {
     name: "firefox",
+    testIgnore: TURNSTILE_LIVE_SPEC,
     use: { ...devices["Desktop Firefox"], ...firefoxBlockGa },
   },
   {
     name: "webkit",
+    testIgnore: TURNSTILE_LIVE_SPEC,
     use: { ...devices["Desktop Safari"] },
   },
   {
     name: "Mobile Chrome",
+    testIgnore: TURNSTILE_LIVE_SPEC,
     use: { ...devices["Pixel 5"], ...chromiumBlockGa },
   },
   {
     name: "Mobile Safari",
+    testIgnore: TURNSTILE_LIVE_SPEC,
     use: { ...devices["iPhone 12"] },
   },
 ];
+
+const turnstileLiveProject = {
+  name: "turnstile-live",
+  testMatch: TURNSTILE_LIVE_SPEC,
+  fullyParallel: false,
+  use: { ...devices["Desktop Chrome"], ...chromiumBlockGa },
+};
 
 export default defineConfig({
   // 不写 testMatch：testDir 下所有 *.spec.ts 一律跑。之前是一份 5 条的白名单，
@@ -139,8 +156,8 @@ export default defineConfig({
 
   /* Configure projects for major browsers */
   projects: isFullCoverage
-    ? [...baseProjects, ...extendedProjects]
-    : baseProjects,
+    ? [...baseProjects, ...extendedProjects, turnstileLiveProject]
+    : [...baseProjects, turnstileLiveProject],
 
   /* Run your local dev server before starting the tests */
   // 外部 URL 由调用方负责，不启动本地服务器。
