@@ -166,6 +166,7 @@ describe("navigation", () => {
       vi.stubEnv(
         "PUBLIC_ASSET_PATHS",
         JSON.stringify([
+          "/downloads/catalog",
           "/downloads/catalog.pdf",
           "/downloads/Spec%20Sheet.pdf",
           "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf",
@@ -173,6 +174,9 @@ describe("navigation", () => {
         ]),
       );
 
+      expect(resolvePublicStaticAssetHref("/downloads/catalog?dl=1#sec")).toBe(
+        "/downloads/catalog?dl=1#sec",
+      );
       expect(resolvePublicStaticAssetHref("/downloads/catalog.pdf")).toBe(
         "/downloads/catalog.pdf",
       );
