@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { createTranslator, useTranslations } from "next-intl";
+import { describe, expect, it, vi } from "vitest";
 import { routing } from "@/i18n/routing";
+import { getSourceMessages } from "@/lib/i18n/load-messages";
 import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import CatchAllNotFound, {
   generateMetadata,
@@ -18,28 +20,47 @@ describe("CatchAllNotFound", () => {
   });
 
   it("renders recovery content without throwing to a client boundary", async () => {
-    const messages = getFlatMessages();
-    render(
-      await CatchAllNotFound({
-        params: Promise.resolve({
-          locale: routing.defaultLocale,
-          rest: ["__not-found-placeholder"],
-        }),
-      }),
-    );
+    const locale = routing.defaultLocale;
+    const messages = getFlatMessages(locale);
+    const originalUseTranslations = vi
+      .mocked(useTranslations)
+      .getMockImplementation();
+    vi.mocked(useTranslations).mockImplementation(((namespace?: string) =>
+      createTranslator({
+        locale,
+        messages: getSourceMessages(locale),
+        ...(namespace ? { namespace } : {}),
+      } as Parameters<
+        typeof createTranslator
+      >[0])) as unknown as typeof useTranslations);
 
-    expect(screen.getByText("404", { exact: true })).toBeVisible();
-    expect(
-      screen.getByRole("heading", {
-        level: 1,
-        name: lookupMessage(messages, "errors.notFound.title"),
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("link", {
-        name: lookupMessage(messages, "errors.notFound.goHome"),
-      }),
-    ).toHaveAttribute("href", "/");
+    try {
+      render(
+        await CatchAllNotFound({
+          params: Promise.resolve({
+            locale,
+            rest: ["__not-found-placeholder"],
+          }),
+        }),
+      );
+
+      expect(screen.getByText("404", { exact: true })).toBeVisible();
+      expect(
+        screen.getByRole("heading", {
+          level: 1,
+          name: lookupMessage(messages, "errors.notFound.title"),
+        }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("link", {
+          name: lookupMessage(messages, "errors.notFound.goHome"),
+        }),
+      ).toHaveAttribute("href", "/");
+    } finally {
+      if (originalUseTranslations) {
+        vi.mocked(useTranslations).mockImplementation(originalUseTranslations);
+      }
+    }
   });
 
   it("titles the 404 page as not found instead of inheriting the home title", async () => {
