@@ -376,7 +376,7 @@ describe("LanguageToggleIsland", () => {
     expect(document.activeElement).toBe(other);
   });
 
-  it("cancels pending auto-open on Escape while loading and keeps focus on the trigger", async () => {
+  it("cancels pending auto-open on Escape while loading, keeps trigger focused after chunk resolves, and opens on next ArrowDown", async () => {
     render(<LanguageToggleIsland ariaLabel="Languages: English" locale="en" />);
 
     const trigger = screen.getByTestId("language-toggle-button");
@@ -392,10 +392,53 @@ describe("LanguageToggleIsland", () => {
       await vi.dynamicImportSettled();
     });
 
+    // 分块就绪后原触发按钮仍保持挂载和持焦，菜单保持关闭。
+    expect(
+      screen.queryByTestId("header-language-menu"),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("language-toggle-button")).toBe(trigger);
+    expect(document.activeElement).toBe(trigger);
+
+    // 再次按 ArrowDown 时，已就绪的菜单立即展开。
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
+      "data-initial-open",
+      "true",
+    );
+  });
+
+  it("swaps to closed menu without stealing focus when user blurs after Escape cancellation", async () => {
+    render(
+      <>
+        <LanguageToggleIsland ariaLabel="Languages: English" locale="en" />
+        <button type="button" data-testid="other-focusable">
+          Other control
+        </button>
+      </>,
+    );
+
+    const trigger = screen.getByTestId("language-toggle-button");
+    const other = screen.getByTestId("other-focusable");
+    act(() => trigger.focus());
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "Escape" });
+
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(document.activeElement).toBe(trigger);
+    expect(
+      screen.queryByTestId("header-language-menu"),
+    ).not.toBeInTheDocument();
+
+    act(() => other.focus());
+
     expect(screen.getByTestId("header-language-menu")).toHaveAttribute(
       "data-initial-open",
       "false",
     );
+    expect(document.activeElement).toBe(other);
   });
 
   it("preserves on-demand lazy loading before user interaction", async () => {

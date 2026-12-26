@@ -200,6 +200,81 @@ test("desktop language switcher keeps focus during delayed chunk load and does n
   }
 });
 
+test("desktop language switcher keeps focus when Escape cancels delayed chunk load and reopens on next ArrowDown", async ({
+  page,
+}) => {
+  test.skip(SECOND_LOCALE === undefined, SINGLE_LOCALE_REASON);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/contact");
+  await page.waitForLoadState("networkidle");
+
+  let releaseChunk!: () => void;
+  const chunkGate = new Promise<void>((resolve) => {
+    releaseChunk = resolve;
+  });
+  let chunkRequested!: () => void;
+  const chunkRequestSeen = new Promise<void>((resolve) => {
+    chunkRequested = resolve;
+  });
+  await page.route("**/_next/static/chunks/**", async (route) => {
+    chunkRequested();
+    await chunkGate;
+    await route.continue();
+  });
+
+  try {
+    const trigger = page.locator(
+      "header button[data-testid='language-toggle-button']",
+    );
+    await expect(trigger).toBeVisible();
+    await trigger.focus();
+    await expect(trigger).toBeFocused();
+
+    await page.evaluate(() => {
+      const win = window as unknown as { __droppedToBodyOnCancel?: boolean };
+      win.__droppedToBodyOnCancel = false;
+      document.addEventListener("focusout", () => {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) {
+            win.__droppedToBodyOnCancel = true;
+          }
+        });
+      });
+    });
+
+    await page.keyboard.press("ArrowDown");
+    await chunkRequestSeen;
+    await expect(trigger).toHaveAttribute("aria-busy", "true");
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-busy", "false");
+    await expect(trigger).toBeFocused();
+
+    releaseChunk();
+    await page.waitForLoadState("networkidle");
+
+    await expect(page.getByTestId("language-dropdown-content")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    const droppedToBody = await page.evaluate(
+      () =>
+        (window as unknown as { __droppedToBodyOnCancel?: boolean })
+          .__droppedToBodyOnCancel === true,
+    );
+    expect(droppedToBody).toBe(false);
+
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("language-dropdown-content")).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("language-dropdown-content")).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  } finally {
+    releaseChunk();
+  }
+});
+
 test("desktop language switcher does not steal focus if user tabs away during delayed chunk load", async ({
   page,
 }) => {

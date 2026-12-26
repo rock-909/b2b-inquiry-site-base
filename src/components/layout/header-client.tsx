@@ -49,11 +49,13 @@ function startIslandLoad<P extends object>(
 // 加载失败在渲染期重新抛出，由外层 LazyIslandBoundary 退回静态兜底。
 function ActivatedIsland<P extends object>({
   active = true,
+  keepPending = false,
   load,
   pending,
   props,
 }: {
   active?: boolean;
+  keepPending?: boolean;
   load: () => Promise<ComponentType<P>>;
   pending: ReactNode;
   props: P;
@@ -78,7 +80,7 @@ function ActivatedIsland<P extends object>({
     };
   }, [pendingIsland]);
 
-  if (!island) return pending;
+  if (!island || keepPending) return pending;
   if ("error" in island) throw island.error;
   return <island.Component {...props} />;
 }
@@ -234,6 +236,7 @@ export function LanguageToggleIsland({
   const [activation, setActivation] = useState<{
     pathname: string;
     open: boolean;
+    keepTrigger: boolean;
   } | null>(null);
   const nativeDetails = useRef<HTMLDetailsElement>(null);
   const subscribeToNativeMenu = useCallback((onChange: () => void) => {
@@ -273,20 +276,25 @@ export function LanguageToggleIsland({
   const isActivated = activation !== null;
   const shouldInitialOpen =
     activation !== null && activation.open && activation.pathname === pathname;
-  const activate = () => setActivation({ pathname, open: true });
-  const cancelPendingOpen = () =>
-    setActivation((current) =>
-      current?.open ? { ...current, open: false } : current,
-    );
+  const keepTriggerMounted =
+    activation !== null && activation.keepTrigger && !shouldInitialOpen;
+  const activate = () =>
+    setActivation({ pathname, open: true, keepTrigger: false });
   const fallback = (
     <LanguageToggleTrigger
       ariaLabel={ariaLabel}
       isLoading={isActivated && shouldInitialOpen}
       locale={locale}
       onBlur={(event) => {
-        // 加载期间焦点被用户移走时取消自动展开，避免分块就绪后抢走焦点。
-        if (shouldInitialOpen && event.currentTarget.isConnected) {
-          cancelPendingOpen();
+        if (!event.currentTarget.isConnected) return;
+        if (document.activeElement === event.currentTarget) return;
+        // 焦点真正离开触发按钮时取消自动展开，并允许在空闲时替换为真实菜单，避免抢焦。
+        if (shouldInitialOpen || keepTriggerMounted) {
+          setActivation((current) =>
+            current && (current.open || current.keepTrigger)
+              ? { ...current, open: false, keepTrigger: false }
+              : current,
+          );
         }
       }}
       onClick={activate}
@@ -296,7 +304,12 @@ export function LanguageToggleIsland({
           event.preventDefault();
           activate();
         } else if (event.key === "Escape" && shouldInitialOpen) {
-          cancelPendingOpen();
+          // 加载期间按 Escape 取消自动展开，但按钮仍持焦时不替换节点，避免分块就绪后焦点跌落到 body。
+          setActivation((current) =>
+            current?.open
+              ? { ...current, open: false, keepTrigger: true }
+              : current,
+          );
         }
       }}
     />
@@ -319,6 +332,7 @@ export function LanguageToggleIsland({
       >
         <ActivatedIsland
           active={isActivated}
+          keepPending={keepTriggerMounted}
           load={loadHeaderLanguageMenu}
           pending={fallback}
           props={{ initialOpen: shouldInitialOpen, locale }}
