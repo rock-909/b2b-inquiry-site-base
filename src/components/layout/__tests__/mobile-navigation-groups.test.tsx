@@ -135,6 +135,7 @@ describe("MobileNavigationLinks with sub-items", () => {
     vi.stubEnv(
       "PUBLIC_ASSET_PATHS",
       JSON.stringify([
+        "/downloads/catalog",
         "/downloads/catalog.pdf",
         "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf",
       ]),
@@ -148,6 +149,11 @@ describe("MobileNavigationLinks with sub-items", () => {
             key: "files",
             messageKey: "siteDescription",
             links: [
+              {
+                key: "catalog-extensionless",
+                href: "/downloads/catalog?dl=1#sec",
+                messageKey: "home",
+              },
               {
                 key: "catalog-encoded",
                 href: "/downloads/%63atalog.pdf?v=2#page=3",
@@ -202,6 +208,12 @@ describe("MobileNavigationLinks with sub-items", () => {
     }));
 
     expect(links).toEqual([
+      {
+        href: "/downloads/catalog?dl=1#sec",
+        target: null,
+        rel: null,
+        current: null,
+      },
       {
         href: "/downloads/catalog.pdf?v=2#page=3",
         target: null,

@@ -1,6 +1,6 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { InlineMarkdown } from "@/lib/content/inline-markdown";
 
 // 独立且自洽的双语合成路由夹具（locales/pathnames/mock Link 保持一致，不依赖派生站实际语言配置），
@@ -33,6 +33,10 @@ vi.mock("@/i18n/routing-config", () => ({
 }));
 
 describe("InlineMarkdown links on a Spanish page", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("keeps the locale prefix on page links", () => {
     render(<p><InlineMarkdown text="See [about us](/about)." /></p>);
     expect(screen.getByRole("link", { name: "about us" })).toHaveAttribute(
@@ -121,5 +125,80 @@ describe("InlineMarkdown links on a Spanish page", () => {
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.queryByText(/\]\(/)).not.toBeInTheDocument();
+  });
+
+  it("resolves extensionless and encoded public manifest assets without locale prefix while preserving query and hash", () => {
+    vi.stubEnv(
+      "PUBLIC_ASSET_PATHS",
+      JSON.stringify([
+        "/downloads/catalog",
+        "/downloads/cat%C3%A1logo",
+        "/products/sample.v2",
+      ]),
+    );
+
+    render(
+      <p>
+        <InlineMarkdown text="Get [extensionless catalog](/downloads/catalog?dl=1#sec), [encoded catalog](/downloads/%63atalog?dl=2#top), [non-ascii catalog](/downloads/catálogo?lang=es#p1), [registered dotted route](/products/sample.v2?tab=1#specs), [missing extensionless](/downloads/not-a-file?dl=1#sec), and [regular about](/about?ref=md#intro)." />
+      </p>,
+    );
+
+    const extensionless = screen.getByRole("link", {
+      name: "extensionless catalog",
+    });
+    expect(extensionless).toHaveAttribute("href", "/downloads/catalog?dl=1#sec");
+    expect(extensionless).not.toHaveAttribute("target");
+    expect(extensionless).not.toHaveAttribute("rel");
+
+    const encoded = screen.getByRole("link", { name: "encoded catalog" });
+    expect(encoded).toHaveAttribute("href", "/downloads/catalog?dl=2#top");
+    expect(encoded).not.toHaveAttribute("target");
+
+    const nonAscii = screen.getByRole("link", { name: "non-ascii catalog" });
+    expect(nonAscii).toHaveAttribute(
+      "href",
+      "/downloads/cat%C3%A1logo?lang=es#p1",
+    );
+    expect(nonAscii).not.toHaveAttribute("target");
+
+    // 已注册站内路由（含带点号 slug）优先级高于公共静态资源清单。
+    expect(
+      screen.getByRole("link", { name: "registered dotted route" }),
+    ).toHaveAttribute("href", "/es/products/sample.v2?tab=1#specs");
+
+    // 未在清单中的无扩展名路径仍按本地化内部链接处理。
+    expect(
+      screen.getByRole("link", { name: "missing extensionless" }),
+    ).toHaveAttribute("href", "/es/downloads/not-a-file?dl=1#sec");
+
+    expect(
+      screen.getByRole("link", { name: "regular about" }),
+    ).toHaveAttribute("href", "/es/about?ref=md#intro");
+  });
+
+  it("does not treat path traversal or unsafe asset-like paths as verified static assets", () => {
+    vi.stubEnv("PUBLIC_ASSET_PATHS", JSON.stringify(["/downloads/catalog"]));
+
+    render(
+      <p>
+        <InlineMarkdown
+          text={
+            "Check [traversal](/downloads/../downloads/catalog) and [encoded traversal](/downloads/%2e%2e/downloads/catalog) and [backslash](/downloads\\catalog)."
+          }
+        />
+      </p>,
+    );
+
+    expect(screen.getByRole("link", { name: "traversal" })).toHaveAttribute(
+      "href",
+      "/es/downloads/../downloads/catalog",
+    );
+    expect(
+      screen.getByRole("link", { name: "encoded traversal" }),
+    ).toHaveAttribute("href", "/es/downloads/%2e%2e/downloads/catalog");
+    expect(screen.getByRole("link", { name: "backslash" })).toHaveAttribute(
+      "href",
+      "/es/downloads\\catalog",
+    );
   });
 });

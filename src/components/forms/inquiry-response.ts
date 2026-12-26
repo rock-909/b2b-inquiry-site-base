@@ -1,7 +1,7 @@
 import {
   HTTP_BAD_REQUEST,
   HTTP_FORBIDDEN,
-  HTTP_INTERNAL_ERROR,
+  HTTP_OK,
   HTTP_PAYLOAD_TOO_LARGE,
   HTTP_SERVICE_UNAVAILABLE,
   HTTP_TOO_MANY_REQUESTS,
@@ -39,14 +39,13 @@ const SECURITY_ERROR_CODES = new Set<ApiErrorCode>([
   API_ERROR_CODES.TURNSTILE_REJECTED,
 ]);
 
-// 与 /api/inquiry 路由协议一一对应的确认服务端拒绝错误码及状态码；
-// 非协议状态码或未登记错误码不能确认未受理，必须落入 unknown。
+// 仅包含确认发生在投递前的服务端拒绝错误码及状态码；
+// 500 INQUIRY_PROCESSING_ERROR 可能出现在双路投递部分写入之后，以及所有非协议状态码或未登记错误码，均必须落入 unknown。
 const CONFIRMED_SERVER_ERROR_STATUS_BY_CODE = new Map<ApiErrorCode, number>([
   [API_ERROR_CODES.INVALID_JSON_BODY, HTTP_BAD_REQUEST],
   [API_ERROR_CODES.INVALID_REQUEST, HTTP_FORBIDDEN],
   [API_ERROR_CODES.PAYLOAD_TOO_LARGE, HTTP_PAYLOAD_TOO_LARGE],
   [API_ERROR_CODES.UNSUPPORTED_MEDIA_TYPE, HTTP_UNSUPPORTED_MEDIA_TYPE],
-  [API_ERROR_CODES.INQUIRY_PROCESSING_ERROR, HTTP_INTERNAL_ERROR],
   [API_ERROR_CODES.TURNSTILE_UNAVAILABLE, HTTP_SERVICE_UNAVAILABLE],
 ]);
 
@@ -82,19 +81,6 @@ function isApiErrorPayload(payload: unknown): payload is ApiErrorResponse {
     payload.success === false &&
     typeof (payload as ApiErrorResponse).errorCode === "string"
   );
-}
-
-const HTTP_BAD_GATEWAY = 502;
-const HTTP_GATEWAY_TIMEOUT = 504;
-
-const UNCERTAIN_GATEWAY_STATUSES = new Set([
-  HTTP_BAD_GATEWAY,
-  HTTP_SERVICE_UNAVAILABLE,
-  HTTP_GATEWAY_TIMEOUT,
-]);
-
-function isUncertainOutcomeStatus(response: Response): boolean {
-  return response.ok || UNCERTAIN_GATEWAY_STATUSES.has(response.status);
 }
 
 function decodeApiErrorPayload(
@@ -158,16 +144,15 @@ export async function decodeInquirySubmitState(
     return { status: "error", errorKind: "unknown" };
   }
 
-  const referenceId = readLeadReferenceId(response.ok, payload);
+  // 仅信任 HTTP 200 且 referenceId 非空非纯空白的成功载荷，202 等其他 2xx 一律视为结果未知。
+  const referenceId = readLeadReferenceId(response.status === HTTP_OK, payload);
   if (referenceId !== null) {
     return { status: "success", referenceId };
   }
 
+  // 非标准错误载荷（含无效 2xx、矛盾 5xx 成功形状、代理普通 JSON 500/524 等）一律按结果未知处理。
   if (!isApiErrorPayload(payload)) {
-    return {
-      status: "error",
-      errorKind: isUncertainOutcomeStatus(response) ? "unknown" : "server",
-    };
+    return { status: "error", errorKind: "unknown" };
   }
 
   return decodeApiErrorPayload(response, payload);

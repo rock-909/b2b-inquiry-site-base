@@ -505,4 +505,277 @@ describe("default contact metadata and share image strict launch guard", () => {
     expect(result.errors).toEqual([]);
     expect(result.warnings).toEqual([]);
   });
+
+  // 同一个模板分享图草稿：未在 pages.config.ts 注册前不误阻断，注册后立即命中严格校验阻断。
+  it("does not block an unregistered template share image draft until it is registered in pages.config.ts", () => {
+    const pagesConfigPath = "src/config/pages.config.ts";
+    const unregisteredPagesConfig = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/contact", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "contact" },
+  { pageType: "privacy", path: "/privacy", navigationKey: null, sitemap: { include: false }, contentSlug: "privacy" },
+  { pageType: "terms", path: "/terms", navigationKey: null, sitemap: { include: false }, contentSlug: "terms" },
+] as const;\n`;
+    const registeredPagesConfig = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/contact", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "contact" },
+  { pageType: "privacy", path: "/privacy", navigationKey: null, sitemap: { include: false }, contentSlug: "privacy" },
+  { pageType: "terms", path: "/terms", navigationKey: null, sitemap: { include: false }, contentSlug: "terms" },
+  { pageType: "draftCampaign", path: "/draft-campaign", navigationKey: null, sitemap: { include: true }, contentSlug: "draft-campaign" },
+] as const;\n`;
+
+    const siteInput = createIsolatedSiteInput(
+      {
+        [pagesConfigPath]: unregisteredPagesConfig,
+        "public/opengraph-image.png": templateOgImageFixture,
+        "public/images/acme-og.png": customOgImageBytes,
+        "src/content/pages/en/contact.ts":
+          'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial." } }, content: "Contact our engineering desk." };\n',
+        "src/content/pages/en/draft-campaign.ts":
+          'export default { slug: "draft-campaign", metadata: { title: "Draft Campaign", description: "Internal draft campaign.", seo: { title: "Draft Campaign — Acme Industrial", description: "Draft campaign SEO.", ogImage: "/opengraph-image.png" } }, content: "Draft content." };\n',
+      },
+      { locales: ["en"], ogImage: "/images/acme-og.png" },
+    );
+
+    const beforeRegister = validateProductionConfig(strictEnv, siteInput);
+    expect(beforeRegister.errors).toEqual([]);
+
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具中的页面注册表
+    writeFileSync(
+      path.join(siteInput.rootDir, pagesConfigPath),
+      registeredPagesConfig,
+    );
+
+    const afterRegister = validateProductionConfig(strictEnv, siteInput);
+    expect(afterRegister.errors).toHaveLength(1);
+    expect(afterRegister.errors[0]).toContain(
+      "src/content/pages/en/draft-campaign.ts",
+    );
+    expect(afterRegister.errors[0]).toContain("default.metadata.seo.ogImage");
+    expect(afterRegister.errors[0]).toContain("public/opengraph-image.png");
+    expect(afterRegister.errors.every(isSentinelBlocker)).toBe(true);
+  });
+
+  // 自定义 contact contentSlug 时，仍按 pages.config.ts 的 pageType="contact" 识别并校验。
+  it("validates default contact metadata for a registered contact page with a custom contentSlug", () => {
+    const result = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        {
+          "src/config/pages.config.ts": `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/get-in-touch", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "get-in-touch" },
+] as const;\n`,
+          "public/images/acme-og.png": customOgImageBytes,
+          "src/content/pages/en/get-in-touch.ts":
+            'export default { slug: "get-in-touch", metadata: { title: "Contact", description: "Reference contact content for a B2B inquiry site.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial." } }, content: "Contact our engineering desk." };\n',
+        },
+        { locales: ["en"], ogImage: "/images/acme-og.png" },
+      ),
+    );
+
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("src/content/pages/en/get-in-touch.ts");
+    expect(result.errors[0]).toContain("default.metadata.description");
+    expect(result.errors.every(isSentinelBlocker)).toBe(true);
+  });
+
+  // 未注册草稿页不误阻断占位扫描；注册后与自定义 contact contentSlug 均必须命中阻断。
+  it("scopes content page placeholder checks to registered pages in pages.config.ts", () => {
+    const pagesConfigPath = "src/config/pages.config.ts";
+    const unregisteredConfig = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/reach-us", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "reach-us" },
+] as const;\n`;
+    const registeredConfig = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/reach-us", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "reach-us" },
+  { pageType: "draftLegal", path: "/draft-legal", navigationKey: null, sitemap: { include: false }, contentSlug: "draft-legal" },
+] as const;\n`;
+
+    const siteInput = createIsolatedSiteInput(
+      {
+        [pagesConfigPath]: unregisteredConfig,
+        "public/images/acme-og.png": customOgImageBytes,
+        "src/content/pages/en/reach-us.ts":
+          'export default { slug: "reach-us", content: "Contact our engineering desk." };\n',
+        "src/content/pages/en/draft-legal.ts":
+          'export const page = { title: "Terms — to be completed", content: "These terms are incomplete." };\n',
+      },
+      { locales: ["en"], ogImage: "/images/acme-og.png" },
+    );
+
+    expect(validateProductionConfig(strictEnv, siteInput).errors).toEqual([]);
+
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具中的页面注册表
+    writeFileSync(
+      path.join(siteInput.rootDir, pagesConfigPath),
+      registeredConfig,
+    );
+
+    const registeredResult = validateProductionConfig(strictEnv, siteInput);
+    expect(registeredResult.errors).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("src/content/pages/en/draft-legal.ts"),
+      ]),
+    );
+    expect(registeredResult.errors.every(isSentinelBlocker)).toBe(true);
+
+    // 自定义 contact contentSlug 保留未就绪模板正文时，仍须按 pageType="contact" 拦截。
+    const customContactResult = validateProductionConfig(
+      strictEnv,
+      createIsolatedSiteInput(
+        {
+          [pagesConfigPath]: unregisteredConfig,
+          "public/images/acme-og.png": customOgImageBytes,
+          "src/content/pages/en/reach-us.ts":
+            'export default { slug: "reach-us", content: "This reference site is not ready to receive business inquiries until its owner configures delivery and contact details." };\n',
+        },
+        { locales: ["en"], ogImage: "/images/acme-og.png" },
+      ),
+    );
+    expect(customContactResult.errors).toHaveLength(1);
+    expect(customContactResult.errors[0]).toContain(
+      "src/content/pages/en/reach-us.ts",
+    );
+    expect(customContactResult.errors[0]).toContain("default.content");
+  });
+
+  // 严格模式下精确拦截默认 starter 站点描述泄露到 /llms.txt，不误伤正常业务描述。
+  it("blocks the exact default starter SITE_CONFIG.description in strict mode without false positives", () => {
+    const baseInput = createReadyInput();
+    const leakedResult = validateProductionConfig(strictEnv, {
+      ...baseInput,
+      locales: ["en"],
+      publicLaunch: {
+        SINGLE_SITE_CONFIG: {
+          ...baseInput.publicLaunch.SINGLE_SITE_CONFIG,
+          description:
+            "Neutral B2B inquiry reference site that must be replaced before launch",
+        },
+      },
+    });
+
+    expect(leakedResult.errors).toEqual([
+      expect.stringContaining("SITE_CONFIG.description"),
+    ]);
+    expect(leakedResult.errors.every(isSentinelBlocker)).toBe(true);
+
+    const whitespaceVariantResult = validateProductionConfig(strictEnv, {
+      ...baseInput,
+      locales: ["en"],
+      publicLaunch: {
+        SINGLE_SITE_CONFIG: {
+          ...baseInput.publicLaunch.SINGLE_SITE_CONFIG,
+          description:
+            "  neutral  B2B inquiry reference site\nthat must be replaced before launch  ",
+        },
+      },
+    });
+    expect(whitespaceVariantResult.errors).toEqual([
+      expect.stringContaining("SITE_CONFIG.description"),
+    ]);
+
+    const realBusinessResult = validateProductionConfig(strictEnv, {
+      ...baseInput,
+      locales: ["en"],
+      publicLaunch: {
+        SINGLE_SITE_CONFIG: {
+          ...baseInput.publicLaunch.SINGLE_SITE_CONFIG,
+          description:
+            "Neutral B2B engineering reference catalog for custom industrial valves.",
+        },
+      },
+    });
+    expect(realBusinessResult.errors).toEqual([]);
+  });
+
+  // 按 static-pages.ts 实际注册对象校验：别名模块模板图必须报错，同名干净草稿不能掩盖，换成品牌图通过，未注册草稿不阻断。
+  it("validates actual published objects from static-pages.ts even when page module filenames are aliased", () => {
+    const aliasModulePath = "src/content/pages/en/privacy-policy-v2.ts";
+    const sameNameDraftPath = "src/content/pages/en/privacy.ts";
+    const staticPagesSource = `import contactPage from "@/content/pages/en/contact";
+import privacyPage from "@/content/pages/en/privacy-policy-v2";
+import termsPage from "@/content/pages/en/terms";
+
+const STATIC_PAGES = {
+  en: { contact: contactPage, privacy: privacyPage, terms: termsPage },
+};
+
+export function getOptionalStaticPage(slug: string, locale: string) {
+  return Object.hasOwn(STATIC_PAGES, locale) ? STATIC_PAGES[locale as keyof typeof STATIC_PAGES]?.[slug as "contact" | "privacy" | "terms"] : undefined;
+}
+
+export { STATIC_PAGES };
+`;
+    const pagesConfigSource = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/contact", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "contact" },
+  { pageType: "privacy", path: "/privacy", navigationKey: null, sitemap: { include: false }, contentSlug: "privacy" },
+  { pageType: "terms", path: "/terms", navigationKey: null, sitemap: { include: false }, contentSlug: "terms" },
+] as const;\n`;
+
+    const siteInput = createIsolatedSiteInput(
+      {
+        "src/config/pages.config.ts": pagesConfigSource,
+        "src/lib/content/static-pages.ts": staticPagesSource,
+        "public/opengraph-image.png": templateOgImageFixture,
+        "public/images/acme-og.png": customOgImageBytes,
+        "src/content/pages/en/contact.ts":
+          'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial." } }, content: "Contact our engineering desk." };\n',
+        [aliasModulePath]:
+          'export default { slug: "privacy", metadata: { title: "Privacy Policy", description: "How Acme handles buyer data.", seo: { title: "Privacy — Acme Industrial", description: "Acme privacy policy.", ogImage: "/opengraph-image.png" } }, content: "We retain inquiry records for 24 months." };\n',
+        "src/content/pages/en/terms.ts":
+          'export default { slug: "terms", metadata: { title: "Terms", description: "Commercial terms." }, content: "Standard B2B sales terms." };\n',
+        "src/content/pages/en/unregistered-draft.ts":
+          'export default { slug: "unregistered-draft", metadata: { title: "Privacy policy — to be completed", seo: { ogImage: "/opengraph-image.png" } }, content: "This privacy policy is incomplete." };\n',
+      },
+      { locales: ["en"], ogImage: "/images/acme-og.png" },
+    );
+
+    const aliasTemplateResult = validateProductionConfig(strictEnv, siteInput);
+    expect(aliasTemplateResult.errors).toHaveLength(1);
+    expect(aliasTemplateResult.errors[0]).toContain(aliasModulePath);
+    expect(aliasTemplateResult.errors[0]).toContain("locale: en");
+    expect(aliasTemplateResult.errors[0]).toContain("metadata.seo.ogImage");
+    expect(aliasTemplateResult.errors[0]).toContain(
+      "public/opengraph-image.png",
+    );
+    expect(aliasTemplateResult.errors.every(isSentinelBlocker)).toBe(true);
+
+    // 同名干净草稿文件不能掩盖真实已发布别名模块中的模板分享图。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 写入同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, sameNameDraftPath),
+      'export default { slug: "privacy", metadata: { title: "Privacy Policy", seo: { ogImage: "/images/acme-og.png" } }, content: "Clean same-name draft." };\n',
+    );
+    const maskedAttemptResult = validateProductionConfig(strictEnv, siteInput);
+    expect(maskedAttemptResult.errors).toHaveLength(1);
+    expect(maskedAttemptResult.errors[0]).toContain(aliasModulePath);
+    expect(maskedAttemptResult.errors[0]).toContain(
+      "public/opengraph-image.png",
+    );
+
+    // 真实别名模块改为品牌分享图后通过，未注册草稿仍不阻断。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, aliasModulePath),
+      'export default { slug: "privacy", metadata: { title: "Privacy Policy", description: "How Acme handles buyer data.", seo: { title: "Privacy — Acme Industrial", description: "Acme privacy policy.", ogImage: "/images/acme-og.png" } }, content: "We retain inquiry records for 24 months." };\n',
+    );
+    expect(validateProductionConfig(strictEnv, siteInput).errors).toEqual([]);
+
+    // 真实别名模块含模板占位文案时，同名干净草稿同样不能掩盖占位检查。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, aliasModulePath),
+      'export default { slug: "privacy", metadata: { title: "Privacy Policy", seo: { ogImage: "/images/acme-og.png" } }, content: "This privacy policy is incomplete." };\n',
+    );
+    const aliasPlaceholderResult = validateProductionConfig(
+      strictEnv,
+      siteInput,
+    );
+    expect(aliasPlaceholderResult.errors).toEqual([
+      expect.stringContaining(aliasModulePath),
+    ]);
+    expect(aliasPlaceholderResult.errors.every(isSentinelBlocker)).toBe(true);
+  });
 });

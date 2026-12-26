@@ -83,6 +83,7 @@ describe("HeaderNavMenuBar", () => {
     vi.stubEnv(
       "PUBLIC_ASSET_PATHS",
       JSON.stringify([
+        "/downloads/catalog",
         "/downloads/catalog.pdf",
         "/downloads/cat%C3%A1logo-%E8%B5%84%E6%96%99.pdf",
       ]),
@@ -97,6 +98,11 @@ describe("HeaderNavMenuBar", () => {
             key: "files",
             label: "Files",
             links: [
+              {
+                key: "catalog-extensionless",
+                href: "/downloads/catalog?dl=1#sec",
+                label: "Catalog Extensionless",
+              },
               {
                 key: "catalog-encoded",
                 href: "/downloads/%63atalog.pdf?v=2#page=3",
@@ -142,6 +148,16 @@ describe("HeaderNavMenuBar", () => {
     const user = userEvent.setup();
     render(<HeaderNavMenuBar items={items} />);
     await user.click(screen.getByRole("button", { name: "Resources" }));
+
+    const extensionlessLink = screen.getByRole("link", {
+      name: "Catalog Extensionless",
+    });
+    expect(extensionlessLink).toHaveAttribute(
+      "href",
+      "/downloads/catalog?dl=1#sec",
+    );
+    expect(extensionlessLink).not.toHaveAttribute("target");
+    expect(extensionlessLink).not.toHaveAttribute("rel");
 
     const catalogLink = screen.getByRole("link", { name: "Catalog PDF" });
     expect(catalogLink).toHaveAttribute(

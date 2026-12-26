@@ -22,7 +22,7 @@ function createFormTranslator(locale: Parameters<typeof getLocaleMessages>[0]) {
   });
 }
 
-type FormTranslator = ReturnType<typeof createFormTranslator>;
+type ContactFormTranslator = ReturnType<typeof createFormTranslator>;
 
 const formTranslator = createFormTranslator(DEFAULT_LOCALE);
 const defaultContactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
@@ -46,14 +46,15 @@ test("buyer submits successfully after retrying a failed inquiry without losing 
   };
 
   // 仅替换 API 响应；保留真实表单、草稿和 test-mode 控件重置链路。
+  // 使用确认未投递的 503 TURNSTILE_UNAVAILABLE 证明明确服务端拒绝后的原页重试路径。
   await page.route("**/api/inquiry", async (route) => {
     submissions.push(route.request().postDataJSON());
     await route.fulfill(
       checkedInquiryStub(
         submissions.length === 1
           ? {
-              status: 500,
-              body: { success: false, errorCode: "INQUIRY_PROCESSING_ERROR" },
+              status: 503,
+              body: { success: false, errorCode: "TURNSTILE_UNAVAILABLE" },
             }
           : {
               status: 200,
@@ -331,18 +332,27 @@ function getMismatchedBrowserLocale(locale: string): string {
 
 async function expectEmptyFieldsBlocked(
   form: ReturnType<Page["getByTestId"]>,
-  t: FormTranslator,
+  translateForm: ContactFormTranslator,
   submissions: unknown[],
 ) {
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
-  const submit = form.getByRole("button", { name: t("submit"), exact: true });
+  const submit = form.getByRole("button", {
+    name: translateForm("submit"),
+    exact: true,
+  });
 
   await submit.click();
   expect(submissions).toHaveLength(0);
-  await expect(form.getByText(t("errors.fieldSummary"))).toBeVisible();
-  await expect(form.getByText(t("errors.fullName.required"))).toBeVisible();
-  await expect(form.getByText(t("errors.email.required"))).toBeVisible();
+  await expect(
+    form.getByText(translateForm("errors.fieldSummary"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    form.getByText(translateForm("errors.fullName.required"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    form.getByText(translateForm("errors.email.required"), { exact: true }),
+  ).toBeVisible();
   await expect(fullName).toHaveAttribute("aria-invalid", "true");
   await expect(email).toHaveAttribute("aria-invalid", "true");
   await expect(fullName).toBeFocused();
@@ -351,18 +361,23 @@ async function expectEmptyFieldsBlocked(
 
 async function expectInvalidEmailBlocked(
   form: ReturnType<Page["getByTestId"]>,
-  t: FormTranslator,
+  translateForm: ContactFormTranslator,
   invalidEmail: string,
   submissions: unknown[],
 ) {
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
-  const submit = form.getByRole("button", { name: t("submit"), exact: true });
+  const submit = form.getByRole("button", {
+    name: translateForm("submit"),
+    exact: true,
+  });
 
   await email.fill(invalidEmail);
   await submit.click();
   expect(submissions).toHaveLength(0);
-  await expect(form.getByText(t("errors.email.invalid"))).toBeVisible();
+  await expect(
+    form.getByText(translateForm("errors.email.invalid"), { exact: true }),
+  ).toBeVisible();
   await expect(fullName).not.toHaveAttribute("aria-invalid", "true");
   await expect(email).toHaveAttribute("aria-invalid", "true");
   await expect(email).toBeFocused();
@@ -452,7 +467,10 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   const fullName = form.locator('input[name="fullName"]');
   const email = form.locator('input[name="email"]');
   const message = form.locator('textarea[name="message"]');
-  const submit = form.getByRole("button", { name: submitLabel, exact: true });
+  const submit = form.getByRole("button", {
+    name: submitLabel,
+    exact: true,
+  });
   await expect(submit).toBeEnabled({ timeout: 15_000 });
 
   // 空字段提交：单语种站点也完整覆盖空值前置校验、摘要与首个错误字段聚焦。
@@ -466,7 +484,7 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   await submit.click();
   expect(submissions).toHaveLength(0);
   await expect(
-    form.getByText(formTranslator("errors.fullName.required")),
+    form.getByText(formTranslator("errors.fullName.required"), { exact: true }),
   ).toBeVisible();
   await expect(fullName).toHaveAttribute("aria-invalid", "true");
   await expect(fullName).toBeFocused();
@@ -500,5 +518,129 @@ test("blocks empty, malformed, whitespace-only, dotless, and formula-prefixed in
   await expect(fullName).toHaveValue("");
   await expect(email).toHaveValue("");
   await expect(message).toHaveValue("");
+  expect(pageErrors).toEqual([]);
+});
+
+// 直接拦截原始响应（不经过 checkedInquiryStub 归一化），在真实浏览器中验证所有歧义响应：
+// 保留输入与 sessionStorage 草稿、不触发 generate_lead、不自动重发，并展示 unknownSummary。
+test("preserves inputs, draft, and blocks conversion tracking for raw ambiguous inquiry responses", async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+
+  const rawAmbiguousCases = [
+    {
+      label: "200 empty referenceId",
+      status: 200,
+      contentType: "application/json",
+      body: '{"success":true,"data":{"referenceId":""}}',
+    },
+    {
+      label: "200 whitespace referenceId",
+      status: 200,
+      contentType: "application/json",
+      body: '{"success":true,"data":{"referenceId":"   "}}',
+    },
+    {
+      label: "202 accepted success shape",
+      status: 202,
+      contentType: "application/json",
+      body: '{"success":true,"data":{"referenceId":"e2e-202-ref"}}',
+    },
+    {
+      label: "500 contradictory success shape",
+      status: 500,
+      contentType: "application/json",
+      body: '{"success":true,"data":{"referenceId":"e2e-500-ref"}}',
+    },
+    {
+      label: "500 proxy plain JSON",
+      status: 500,
+      contentType: "application/json",
+      body: '{"error":"Internal Server Error"}',
+    },
+    {
+      label: "524 proxy HTML",
+      status: 524,
+      contentType: "text/html",
+      body: "<html>524 A Timeout Occurred</html>",
+    },
+    {
+      label: "500 INQUIRY_PROCESSING_ERROR",
+      status: 500,
+      contentType: "application/json",
+      body: '{"success":false,"errorCode":"INQUIRY_PROCESSING_ERROR"}',
+    },
+  ] as const;
+
+  let caseIndex = 0;
+  let requestCount = 0;
+  await page.route("**/api/inquiry", async (route) => {
+    requestCount += 1;
+    const current = rawAmbiguousCases[caseIndex];
+    if (!current) {
+      throw new Error(`Unexpected inquiry request #${requestCount}`);
+    }
+    await route.fulfill({
+      status: current.status,
+      contentType: current.contentType,
+      body: current.body,
+    });
+  });
+
+  await page.addInitScript(() => {
+    const events: unknown[][] = [];
+    (window as unknown as Record<string, unknown>).__leadEvents = events;
+    (window as unknown as Record<string, unknown>).gtag = (
+      ...args: unknown[]
+    ) => {
+      events.push(args);
+    };
+  });
+
+  await page.goto(defaultContactPath);
+  const form = page.getByTestId("inquiry-form");
+  await form.scrollIntoViewIfNeeded();
+  const fullName = form.getByLabel(fullNameLabel, { exact: true });
+  const email = form.getByLabel(emailLabel, { exact: true });
+  const message = form.getByLabel(messageLabel, { exact: true });
+  const submit = form.getByRole("button", { name: submitLabel, exact: true });
+
+  await fullName.fill("Ambiguous Case Buyer");
+  await email.fill("ambiguous@example.com");
+  await message.fill("Keep this inquiry draft on ambiguous outcomes.");
+
+  const unknownSummary = formTranslator("errors.unknownSummary");
+  const serverSummary = formTranslator("errors.serverSummary");
+
+  for (let index = 0; index < rawAmbiguousCases.length; index += 1) {
+    caseIndex = index;
+    const beforeCount = requestCount;
+    await expect(submit).toBeEnabled({ timeout: 15_000 });
+    await submit.click();
+
+    await expect(form.getByText(unknownSummary, { exact: true })).toBeVisible();
+    await expect(form.getByText(serverSummary, { exact: true })).toHaveCount(0);
+    await expect(form.getByText(successPrefix)).toHaveCount(0);
+    await expect(fullName).toHaveValue("Ambiguous Case Buyer");
+    await expect(email).toHaveValue("ambiguous@example.com");
+    await expect(message).toHaveValue(
+      "Keep this inquiry draft on ambiguous outcomes.",
+    );
+
+    const draftAndEvents = await page.evaluate(() => ({
+      draft: window.sessionStorage.getItem("inquiry-draft"),
+      events:
+        ((window as unknown as Record<string, unknown>)
+          .__leadEvents as unknown[][]) ?? [],
+    }));
+    expect(draftAndEvents.draft).toContain(
+      "Keep this inquiry draft on ambiguous outcomes.",
+    );
+    expect(draftAndEvents.events).toEqual([]);
+    expect(requestCount).toBe(beforeCount + 1);
+  }
+
   expect(pageErrors).toEqual([]);
 });

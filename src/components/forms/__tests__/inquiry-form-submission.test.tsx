@@ -196,15 +196,15 @@ describe("InquiryForm submission lifecycle", () => {
   });
 
   it("resets the Turnstile widget after a failed submit", async () => {
-    // 用普通服务器错误而不是 429：限流有自己的冷却与文案合同，
-    // 那些行为只在 inquiry-form.test.tsx 里验证，这个测试只管 reset 链路。
+    // 使用确认未投递的服务端前置错误（503 TURNSTILE_UNAVAILABLE）验证 reset 链路；
+    // 500 INQUIRY_PROCESSING_ERROR 属于结果未知，在下方专门断言。
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           success: false,
-          errorCode: "INQUIRY_PROCESSING_ERROR",
+          errorCode: "TURNSTILE_UNAVAILABLE",
         }),
-        { status: 500 },
+        { status: 503 },
       ),
     );
 
@@ -568,6 +568,104 @@ describe("InquiryForm submission lifecycle", () => {
       expect(fullName).toHaveValue("Ada Buyer");
       expect(email).toHaveValue("ada@example.com");
       expect(message).toHaveValue("Synthetic protocol mismatch inquiry");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  // 直接用原始 Response 验证真实表单 UI，不经归一化夹具：
+  // 所有歧义响应必须保留输入与草稿、不触发 generate_lead、不自动重发，并展示 unknownSummary。
+  it.each([
+    [
+      "200 missing referenceId",
+      200,
+      '{"success":true,"data":{}}',
+      "application/json",
+    ],
+    [
+      "200 empty referenceId",
+      200,
+      '{"success":true,"data":{"referenceId":""}}',
+      "application/json",
+    ],
+    [
+      "200 whitespace-only referenceId",
+      200,
+      '{"success":true,"data":{"referenceId":"   \\t\\n "}}',
+      "application/json",
+    ],
+    [
+      "202 accepted with success-shaped body",
+      202,
+      '{"success":true,"data":{"referenceId":"inq-202-accepted"}}',
+      "application/json",
+    ],
+    [
+      "contradictory 500 success-shaped body",
+      500,
+      '{"success":true,"data":{"referenceId":"inq-500-contradictory"}}',
+      "application/json",
+    ],
+    [
+      "proxy plain JSON 500",
+      500,
+      '{"error":"Internal Server Error"}',
+      "application/json",
+    ],
+    [
+      "proxy HTML 500",
+      500,
+      "<html>500 Internal Server Error</html>",
+      "text/html",
+    ],
+    [
+      "proxy plain JSON 524",
+      524,
+      '{"error":"A Timeout Occurred"}',
+      "application/json",
+    ],
+    ["proxy HTML 524", 524, "<html>524 A Timeout Occurred</html>", "text/html"],
+    [
+      "500 INQUIRY_PROCESSING_ERROR",
+      500,
+      '{"success":false,"errorCode":"INQUIRY_PROCESSING_ERROR"}',
+      "application/json",
+    ],
+  ])(
+    "preserves inputs and draft, skips generate_lead, and shows unknownSummary for raw %s",
+    async (_label, status, body, contentType) => {
+      const gtagSpy = vi.fn();
+      window.gtag = gtagSpy;
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(body, {
+          status,
+          headers: { "Content-Type": contentType },
+        }),
+      );
+
+      const { container, copy } = renderInquiryForm();
+      const { form, fullName, email, message } = fillRequiredFields(container);
+      fireEvent.change(message, {
+        target: { value: "Ambiguous response preservation inquiry" },
+      });
+      fireEvent.input(form);
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      expect(await screen.findByText(copy.errors.unknownSummary)).toBeVisible();
+      expect(
+        screen.queryByText(copy.errors.serverSummary),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(copy.success)).not.toBeInTheDocument();
+      expect(fullName).toHaveValue("Ada Buyer");
+      expect(email).toHaveValue("ada@example.com");
+      expect(message).toHaveValue("Ambiguous response preservation inquiry");
+      expect(window.sessionStorage.getItem("inquiry-draft")).toContain(
+        "Ambiguous response preservation inquiry",
+      );
+      expect(gtagSpy).not.toHaveBeenCalled();
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
     },

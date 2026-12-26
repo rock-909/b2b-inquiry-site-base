@@ -240,12 +240,15 @@ test.describe("forced-colors keyboard indicators", () => {
     const group = page.getByTestId("footer-theme-toggle");
     const systemButton = group.getByRole("button", {
       name: t("theme.switchToSystem"),
+      exact: true,
     });
     const lightButton = group.getByRole("button", {
       name: t("theme.switchToLight"),
+      exact: true,
     });
     const darkButton = group.getByRole("button", {
       name: t("theme.switchToDark"),
+      exact: true,
     });
 
     await expect(darkButton).toBeEnabled();
@@ -319,14 +322,19 @@ test.describe("forced-colors cookie banner expanded state", () => {
   test("expanding customize shows non-color boundary and expanded toggle cue on desktop", async ({
     page,
   }) => {
-    const banner = page.getByRole("region", { name: t("cookie.title") });
+    const banner = page.getByRole("region", {
+      name: t("cookie.title"),
+      exact: true,
+    });
     await expect(banner).toBeVisible();
 
     const customizeButton = banner.getByRole("button", {
       name: t("cookie.customize"),
+      exact: true,
     });
     const rejectButton = banner.getByRole("button", {
       name: t("cookie.rejectAll"),
+      exact: true,
     });
 
     const readBorders = (locator: Locator) =>
@@ -399,11 +407,15 @@ test.describe("forced-colors cookie banner expanded state", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const banner = page.getByRole("region", { name: t("cookie.title") });
+    const banner = page.getByRole("region", {
+      name: t("cookie.title"),
+      exact: true,
+    });
     await expect(banner).toBeVisible();
 
     const customizeButton = banner.getByRole("button", {
       name: t("cookie.customize"),
+      exact: true,
     });
     await pressTabUntilFocused(page, customizeButton);
     await page.keyboard.press("Enter");
@@ -451,6 +463,7 @@ test("normal mode keeps theme switcher and expanded cookie banner free of forced
   const group = page.getByTestId("footer-theme-toggle");
   const darkButton = group.getByRole("button", {
     name: t("theme.switchToDark"),
+    exact: true,
   });
   await expect(darkButton).toBeEnabled();
   await darkButton.click();
@@ -462,10 +475,14 @@ test("normal mode keeps theme switcher and expanded cookie banner free of forced
   );
   expect(themeButtonBorderWidth).toBe(0);
 
-  const banner = page.getByRole("region", { name: t("cookie.title") });
+  const banner = page.getByRole("region", {
+    name: t("cookie.title"),
+    exact: true,
+  });
   await expect(banner).toBeVisible();
   const customizeButton = banner.getByRole("button", {
     name: t("cookie.customize"),
+    exact: true,
   });
   await customizeButton.click();
   await expect(customizeButton).toHaveAttribute("aria-expanded", "true");

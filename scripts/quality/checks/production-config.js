@@ -3,7 +3,10 @@ const { isIP } = require("node:net");
 const path = require("node:path");
 const ts = require("typescript");
 const {
+  isDefaultStarterSiteDescription,
   loadEnabledLocales,
+  loadPublishedPageDefinitions,
+  loadPublishedStaticPages,
   validatePublicLaunchAssets,
 } = require("../launch-asset-readiness");
 const {
@@ -295,8 +298,8 @@ function validateNoStarterMarker(target, markerPath, value, reason) {
 const SECURITY_TXT_PATH = "public/.well-known/security.txt";
 // 纯文本文件会原样上线（或在本地 release 构建时生效），逐行扫模板占位。
 const PLACEHOLDER_TEXT_FILES = [".env.production", SECURITY_TXT_PATH];
-// 页面模块和 messages 只扫实际导出的字符串：注释不会发布，也就不会影响结果。
-const PLACEHOLDER_VALUE_DIRS = ["messages/base", "src/content/pages"];
+// 翻译目录按启用语言扫描；页面模块改由 pages.config.ts 推导实际已发布页面。
+const PLACEHOLDER_MESSAGE_DIR = "messages/base";
 
 // 仅针对当前模板内置英/西语言的完整未替换默认文案做精准拦截，不扩大通用关键词词表。
 function normalizeTemplateCopy(value) {
@@ -409,25 +412,27 @@ function isSecurityContactReady(contact) {
   );
 }
 
-function listPlaceholderValueFiles(rootDir, enabledLocales) {
+function listPlaceholderValueFiles(
+  rootDir,
+  enabledLocales,
+  publishedStaticPages,
+) {
   const files = [];
   const uniqueLocales = [...new Set(enabledLocales)];
-  for (const dir of PLACEHOLDER_VALUE_DIRS) {
-    for (const locale of uniqueLocales) {
-      const localeDir = path.posix.join(dir, locale);
-      const absDir = path.join(rootDir, localeDir);
-      if (!fs.existsSync(absDir)) continue;
-      for (const entry of fs.readdirSync(absDir, { recursive: true })) {
-        if (/\.(?:json|ts)$/u.test(entry)) {
-          files.push({
-            file: path.posix.join(localeDir, entry.replace(/\\/gu, "/")),
-            locale,
-          });
-        }
+  for (const locale of uniqueLocales) {
+    const localeDir = path.posix.join(PLACEHOLDER_MESSAGE_DIR, locale);
+    const absDir = path.join(rootDir, localeDir);
+    if (!fs.existsSync(absDir)) continue;
+    for (const entry of fs.readdirSync(absDir, { recursive: true })) {
+      if (/\.json$/u.test(entry)) {
+        files.push({
+          file: path.posix.join(localeDir, entry.replace(/\\/gu, "/")),
+          locale,
+        });
       }
     }
   }
-  return files;
+  return [...files, ...publishedStaticPages];
 }
 
 // CLI 已由 loadPublicLaunchInput 注册 tsx（支持 @/ 别名）；否则靠 Node 原生剥离类型加载。
@@ -502,17 +507,25 @@ function validateUnreadyContactCopy(target, file, locale, values) {
   }
 }
 
-function validateTemplatePlaceholderFiles(target, rootDir, enabledLocales) {
+function validateTemplatePlaceholderFiles(
+  target,
+  rootDir,
+  enabledLocales,
+  publishedStaticPages,
+) {
   for (const file of PLACEHOLDER_TEXT_FILES) {
     validatePlaceholderTextFile(target, rootDir, file);
   }
-  for (const { file, locale } of listPlaceholderValueFiles(
+  for (const entry of listPlaceholderValueFiles(
     rootDir,
     enabledLocales,
+    publishedStaticPages,
   )) {
+    const { file, locale, pageType, pageTypes } = entry;
     let values;
     try {
-      values = loadPublishedValues(rootDir, file);
+      if (entry.loadError) throw entry.loadError;
+      values = entry.values ?? loadPublishedValues(rootDir, file);
     } catch (error) {
       // 读不出就无法证明没有占位：按未就绪处理。
       target.push(
@@ -523,7 +536,7 @@ function validateTemplatePlaceholderFiles(target, rootDir, enabledLocales) {
     scanPublishedValues(target, file, values, []);
     if (file === `messages/base/${locale}/messages.json`) {
       validateDefaultHomeMessages(target, file, locale, values);
-    } else if (file === `src/content/pages/${locale}/contact.ts`) {
+    } else if (pageTypes?.has("contact") || pageType === "contact") {
       validateUnreadyContactCopy(target, file, locale, values);
     }
   }
@@ -752,6 +765,12 @@ function validatePublicLaunchTrustContent(env, input) {
   const { SINGLE_SITE_CONFIG } = input?.publicLaunch ?? loadPublicLaunchInput();
   const rootDir = input?.rootDir ?? process.cwd();
   const enabledLocales = loadEnabledLocales(rootDir, input);
+  const publishedPages = loadPublishedPageDefinitions(rootDir, input);
+  const publishedStaticPages = loadPublishedStaticPages(
+    rootDir,
+    enabledLocales,
+    publishedPages,
+  );
 
   for (const key of ["NEXT_PUBLIC_SITE_URL", "NEXT_PUBLIC_BASE_URL"]) {
     const value = readEnv(env, key);
@@ -764,10 +783,17 @@ function validatePublicLaunchTrustContent(env, input) {
   const wranglerConfig = readWranglerConfig(rootDir);
   validateWranglerProductionPublicUrls(target, wranglerConfig);
   validateWranglerSentinelResources(target, wranglerConfig);
-  validateTemplatePlaceholderFiles(target, rootDir, enabledLocales);
+  validateTemplatePlaceholderFiles(
+    target,
+    rootDir,
+    enabledLocales,
+    publishedStaticPages,
+  );
   validatePublicLaunchAssets(target, {
     rootDir,
     enabledLocales,
+    publishedPages,
+    publishedStaticPages,
     siteConfig: SINGLE_SITE_CONFIG,
     loadPublishedValues,
   });
@@ -816,7 +842,9 @@ function validatePublicLaunchTrustContent(env, input) {
   validateNoStarterMarker(
     target,
     "SITE_CONFIG.description",
-    SINGLE_SITE_CONFIG.description,
+    isDefaultStarterSiteDescription(SINGLE_SITE_CONFIG.description)
+      ? ""
+      : SINGLE_SITE_CONFIG.description,
     "replace the starter company description before client launch",
   );
   validateOptionalPublicFacts(target, SINGLE_SITE_CONFIG);
