@@ -20,8 +20,13 @@ import { usePathname } from "next/navigation";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useTranslations } from "next-intl";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  SINGLE_SITE_NAVIGATION,
+  type SiteNavigationItem,
+} from "@/config/single-site-navigation";
 import { MobileNavigationInteractive as MobileNavigation } from "@/components/layout/mobile-navigation-interactive";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { createMockUseTranslations } from "@/test/utils";
 
 type MockLinkHref =
@@ -38,17 +43,20 @@ function stringifyMockHref(href: MockLinkHref): string {
   return `${href.pathname}${query}`;
 }
 
-vi.mock("next-intl", () => ({
-  useTranslations: vi.fn(),
-  useLocale: vi.fn(() => "en"),
-  useFormatter: vi.fn(() => ({
-    dateTime: vi.fn(),
-    number: vi.fn(),
-    relativeTime: vi.fn(),
-  })),
-  NextIntlClientProvider: ({ children }: { children: React.ReactNode }) =>
-    children,
-}));
+vi.mock("next-intl", async () => {
+  const { LOCALES_CONFIG } = await import("@/config/paths/locales-config");
+  return {
+    useTranslations: vi.fn(),
+    useLocale: vi.fn(() => LOCALES_CONFIG.defaultLocale),
+    useFormatter: vi.fn(() => ({
+      dateTime: vi.fn(),
+      number: vi.fn(),
+      relativeTime: vi.fn(),
+    })),
+    NextIntlClientProvider: ({ children }: { children: React.ReactNode }) =>
+      children,
+  };
+});
 
 vi.mock("next/navigation", () => ({
   usePathname: vi.fn(),
@@ -95,6 +103,7 @@ vi.mock("lucide-react", () => ({
   XIcon: () => <span data-testid="x-icon">✕</span>,
   Globe: () => <span data-testid="globe-icon">🌐</span>,
   Check: () => <span data-testid="check-icon">✓</span>,
+  ChevronDown: () => <span data-testid="chevron-down-icon">▾</span>,
 }));
 
 const MOBILE_NAV_LABELS = {
@@ -102,7 +111,16 @@ const MOBILE_NAV_LABELS = {
   closeMenuLabel: "Close navigation menu",
 } as const;
 
+const messages = getFlatMessages();
+const HOME_LABEL = lookupMessage(messages, "navigation.home");
+const CTA_LABEL = lookupMessage(messages, "navigation.contactSales");
+const MOBILE_NAV_LANDMARK_LABEL = lookupMessage(
+  messages,
+  "accessibility.mobileNavigation",
+);
+
 describe("MobileNavigationInteractive", () => {
+  const originalNavigation = [...SINGLE_SITE_NAVIGATION];
   let user: ReturnType<typeof userEvent.setup>;
 
   beforeEach(() => {
@@ -113,6 +131,15 @@ describe("MobileNavigationInteractive", () => {
       createMockUseTranslations(),
     );
     (usePathname as ReturnType<typeof vi.fn>).mockReturnValue("/");
+  });
+
+  afterEach(() => {
+    const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+    mutableNavigation.splice(
+      0,
+      mutableNavigation.length,
+      ...originalNavigation,
+    );
   });
 
   describe("Rendering (closed)", () => {
@@ -137,7 +164,7 @@ describe("MobileNavigationInteractive", () => {
       render(<MobileNavigation siteName="Test Site" {...MOBILE_NAV_LABELS} />);
 
       expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-      expect(screen.queryByText("Home")).not.toBeInTheDocument();
+      expect(screen.queryByText(HOME_LABEL)).not.toBeInTheDocument();
     });
   });
 
@@ -154,12 +181,14 @@ describe("MobileNavigationInteractive", () => {
       );
       expect(screen.getByTestId("close-icon")).toBeInTheDocument();
       const nav = screen.getByRole("navigation", {
-        name: "Mobile navigation menu",
+        name: MOBILE_NAV_LANDMARK_LABEL,
       });
       expect(nav).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "Home" })).toBeInTheDocument();
       expect(
-        screen.getAllByRole("link", { name: "Start an inquiry" }).at(-1),
+        screen.getByRole("link", { name: HOME_LABEL }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getAllByRole("link", { name: CTA_LABEL }).at(-1),
       ).toBeInTheDocument();
     });
 
@@ -195,8 +224,77 @@ describe("MobileNavigationInteractive", () => {
 
       const trigger = screen.getByRole("button", { name: /menu/i });
       await user.click(trigger);
-      await user.click(screen.getByRole("link", { name: "Home" }));
+      await user.click(screen.getByRole("link", { name: HOME_LABEL }));
 
+      expect(trigger).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("renders grouped submenu toggles with ChevronDown and closes the drawer when a sub-link is clicked", async () => {
+      const languageLabel = lookupMessage(messages, "navigation.language");
+      const siteDescriptionLabel = lookupMessage(
+        messages,
+        "navigation.siteDescription",
+      );
+      const groupedFixture: readonly SiteNavigationItem[] = [
+        { key: "home", href: "/", messageKey: "home" },
+        {
+          key: "resources",
+          messageKey: "language",
+          groups: [
+            {
+              key: "overview",
+              messageKey: "siteDescription",
+              links: [
+                {
+                  key: "terms",
+                  href: "/terms",
+                  messageKey: "language",
+                },
+                {
+                  key: "catalog",
+                  href: "https://acme.example/catalog",
+                  messageKey: "siteDescription",
+                  external: true,
+                },
+              ],
+            },
+          ],
+        },
+      ];
+
+      const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+      mutableNavigation.splice(0, mutableNavigation.length, ...groupedFixture);
+      mockPathname.current = "/terms";
+
+      render(<MobileNavigation siteName="Test Site" {...MOBILE_NAV_LABELS} />);
+
+      const trigger = screen.getByRole("button", { name: /menu/i });
+      await user.click(trigger);
+
+      expect(screen.getByTestId("chevron-down-icon")).toBeInTheDocument();
+      const drawer = screen.getByTestId("mobile-menu-content");
+      const details = drawer.querySelector("details");
+      const summary = drawer.querySelector("details > summary");
+      if (!details || !summary) {
+        throw new Error("Expected grouped submenu disclosure in drawer");
+      }
+      expect(details).not.toHaveAttribute("open");
+      await user.click(summary);
+      expect(details).toHaveAttribute("open");
+
+      const subLink = screen.getByRole("link", {
+        name: languageLabel,
+        current: "page",
+      });
+      expect(subLink).toHaveAttribute("aria-current", "page");
+      expect(
+        screen.getByRole("link", { name: siteDescriptionLabel }),
+      ).toHaveAttribute("target", "_blank");
+      expect(
+        screen.getByRole("link", { name: siteDescriptionLabel }),
+      ).toHaveAttribute("rel", "noopener noreferrer");
+
+      await user.click(subLink);
       expect(trigger).toHaveAttribute("aria-expanded", "false");
     });
   });
@@ -251,11 +349,11 @@ describe("MobileNavigationInteractive", () => {
       fireEvent.click(screen.getByRole("button", { name: /menu/i }));
 
       expect(
-        screen.getByRole("link", { name: "Home", current: "page" }),
+        screen.getByRole("link", { name: HOME_LABEL, current: "page" }),
       ).toHaveAttribute("aria-current", "page");
-      expect(
-        screen.getByRole("link", { name: "Start an inquiry" }),
-      ).not.toHaveAttribute("aria-current");
+      expect(screen.getByRole("link", { name: CTA_LABEL })).not.toHaveAttribute(
+        "aria-current",
+      );
     });
   });
 
