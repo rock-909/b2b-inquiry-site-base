@@ -3,6 +3,10 @@ const { isIP } = require("node:net");
 const path = require("node:path");
 const ts = require("typescript");
 const {
+  loadEnabledLocales,
+  validatePublicLaunchAssets,
+} = require("../launch-asset-readiness");
+const {
   isPlaceholderHostname,
   isPublicBaseUrlReady,
 } = require("../public-url-readiness");
@@ -289,7 +293,6 @@ function validateNoStarterMarker(target, markerPath, value, reason) {
 }
 
 const SECURITY_TXT_PATH = "public/.well-known/security.txt";
-const LOCALES_CONFIG_PATH = "src/config/paths/locales-config.ts";
 // 纯文本文件会原样上线（或在本地 release 构建时生效），逐行扫模板占位。
 const PLACEHOLDER_TEXT_FILES = [".env.production", SECURITY_TXT_PATH];
 // 页面模块和 messages 只扫实际导出的字符串：注释不会发布，也就不会影响结果。
@@ -346,24 +349,6 @@ const UNREADY_CONTACT_SENTENCES = new Set(
     "Este sitio de referencia no está listo para recibir consultas comerciales hasta que su responsable configure el envío y los datos de contacto.",
   ].map(normalizeTemplateSentence),
 );
-
-// 从站点既有语言配置读取当前启用的语言集合，不新增派生配置项。
-function loadEnabledLocales(rootDir, input) {
-  if (Array.isArray(input?.locales)) {
-    return input.locales;
-  }
-
-  const localesConfigPath = path.join(rootDir, LOCALES_CONFIG_PATH);
-  if (fs.existsSync(localesConfigPath)) {
-    // eslint-disable-next-line security/detect-non-literal-require -- 路径固定指向站点根目录下的语言配置文件
-    const loaded = require(localesConfigPath);
-    if (Array.isArray(loaded?.LOCALES_CONFIG?.locales)) {
-      return loaded.LOCALES_CONFIG.locales;
-    }
-  }
-
-  return require("../../../i18n-locales.config").locales;
-}
 
 function pushPlaceholderError(target, location) {
   target.push(
@@ -780,6 +765,12 @@ function validatePublicLaunchTrustContent(env, input) {
   validateWranglerProductionPublicUrls(target, wranglerConfig);
   validateWranglerSentinelResources(target, wranglerConfig);
   validateTemplatePlaceholderFiles(target, rootDir, enabledLocales);
+  validatePublicLaunchAssets(target, {
+    rootDir,
+    enabledLocales,
+    siteConfig: SINGLE_SITE_CONFIG,
+    loadPublishedValues,
+  });
 
   validateNoStarterMarker(
     target,
