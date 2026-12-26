@@ -1,7 +1,7 @@
 import { cn } from "@/lib/utils";
 
 const BASE_CLASSES =
-  "inline-flex max-w-full items-center justify-center gap-1.5 rounded-[var(--button-radius)] text-center text-sm leading-snug font-medium whitespace-normal break-words transition-[background-color,color,border-color,box-shadow,scale] duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
+  "inline-flex max-w-full items-center justify-center gap-1.5 rounded-[var(--button-radius)] text-center text-sm leading-snug font-medium whitespace-normal [overflow-wrap:anywhere] transition-[background-color,color,border-color,box-shadow,scale] duration-150 ease-out active:scale-[0.98] motion-reduce:active:scale-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4";
 
 const VARIANT_CLASSES = {
   default:

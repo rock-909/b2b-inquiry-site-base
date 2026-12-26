@@ -341,6 +341,11 @@ test.describe("Responsive header logo and wrapping button layout", () => {
         200,
       );
 
+      const submitButton = page.locator(
+        'main#main-content form button[type="submit"]',
+      );
+      await expect(submitButton).toBeVisible();
+
       const metrics = await page.evaluate((longLabel) => {
         const submit = document.querySelector<HTMLButtonElement>(
           'main#main-content form button[type="submit"]',
@@ -390,5 +395,72 @@ test.describe("Responsive header logo and wrapping button layout", () => {
       }
       expect(metrics!.wrappedMetrics.textComplete).toBe(true);
     }
+  });
+
+  test("breaks a long unbreakable word inside a real submit button at 320px with enlarged root font size without overflow", async ({
+    page,
+  }) => {
+    const contactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
+    const unbreakableWord = "Cookieeinstellungenkonfiguration";
+
+    await page.setViewportSize({ width: 320, height: 568 });
+    const response = await page.goto(contactPath, {
+      waitUntil: "networkidle",
+    });
+    expect(response?.status(), `${contactPath} should return HTTP 200`).toBe(
+      200,
+    );
+
+    const submitButton = page.locator(
+      'main#main-content form button[type="submit"]',
+    );
+    await expect(submitButton).toBeVisible();
+
+    // 在 320px 窄屏与 24px 放大根字号下，验证真实按钮内的不可断长词能折行且不溢出按钮或文档宽度。
+    const metrics = await page.evaluate((longWord) => {
+      const submit = document.querySelector<HTMLButtonElement>(
+        'main#main-content form button[type="submit"]',
+      );
+      const form = submit?.closest("form");
+      if (!submit || !form) return null;
+
+      const measure = () => {
+        const submitRect = submit.getBoundingClientRect();
+        const formRect = form.getBoundingClientRect();
+        return {
+          overflow:
+            document.documentElement.scrollWidth > window.innerWidth + 1,
+          buttonWidth: submitRect.width,
+          buttonHeight: submitRect.height,
+          buttonScrollWidth: submit.scrollWidth,
+          buttonClientWidth: submit.clientWidth,
+          formWidth: formRect.width,
+        };
+      };
+
+      document.documentElement.style.fontSize = "24px";
+      submit.textContent = "OK";
+      const singleLineMetrics = measure();
+
+      submit.textContent = longWord;
+      const wrappedMetrics = measure();
+
+      return { singleLineMetrics, wrappedMetrics };
+    }, unbreakableWord);
+
+    expect(metrics).not.toBeNull();
+    expect(
+      metrics!.wrappedMetrics.overflow,
+      `unbreakable word overflow on ${contactPath} at 320px with 24px root font size`,
+    ).toBe(false);
+    expect(metrics!.wrappedMetrics.buttonWidth).toBeLessThanOrEqual(
+      metrics!.wrappedMetrics.formWidth + 1,
+    );
+    expect(metrics!.wrappedMetrics.buttonScrollWidth).toBeLessThanOrEqual(
+      metrics!.wrappedMetrics.buttonClientWidth + 1,
+    );
+    expect(metrics!.wrappedMetrics.buttonHeight).toBeGreaterThan(
+      metrics!.singleLineMetrics.buttonHeight,
+    );
   });
 });

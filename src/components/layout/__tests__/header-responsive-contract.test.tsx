@@ -124,7 +124,7 @@ describe("Header responsive derived-site contract", () => {
     expect(mobileCta).toHaveClass(
       "max-w-full",
       "whitespace-normal",
-      "break-words",
+      "[overflow-wrap:anywhere]",
       "min-h-[var(--button-height-sm)]",
     );
     expect(mobileCta).not.toHaveClass("whitespace-nowrap");
@@ -191,7 +191,7 @@ describe("Header responsive derived-site contract", () => {
     expect(submitButton).toHaveClass(
       "max-w-full",
       "whitespace-normal",
-      "break-words",
+      "[overflow-wrap:anywhere]",
       "min-h-[var(--button-height-default)]",
     );
     expect(submitButton).not.toHaveClass("whitespace-nowrap");
