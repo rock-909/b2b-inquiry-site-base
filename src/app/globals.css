@@ -449,6 +449,7 @@ html[data-cookie-banner-flow] [data-cookie-banner] {
     page-break-after: avoid;
   }
 
+  footer,
   table,
   .surface-card {
     break-inside: avoid;
