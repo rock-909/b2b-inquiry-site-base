@@ -50,6 +50,12 @@ function createReadyInput() {
   return { rootDir, publicLaunch: READY_PUBLIC_LAUNCH_FIXTURE };
 }
 
+// 为隔离临时目录生成独立的语言配置，避免回落到仓库实时 i18n-locales.config.js，
+// 导致单语派生站或更改默认语言后误影响占位扫描测试。
+function createLocalesConfigSource(locales: readonly string[]) {
+  return `export const LOCALES_CONFIG = Object.freeze({ locales: Object.freeze(${JSON.stringify(locales)} as const), defaultLocale: ${JSON.stringify(locales[0])} as const } as const);\n`;
+}
+
 describe("template placeholder files", () => {
   const strictEnv = {
     ...createValidProductionEnv(),
@@ -57,6 +63,10 @@ describe("template placeholder files", () => {
     PUBLIC_LAUNCH_STRICT: "true",
   };
   const readyFiles: Record<string, string> = {
+    "src/config/paths/locales-config.ts": createLocalesConfigSource([
+      "en",
+      "es",
+    ]),
     "messages/base/en/messages.json": JSON.stringify(
       { home: { metadata: { description: "Valves made to order." } } },
       null,
@@ -277,6 +287,44 @@ describe("template placeholder files", () => {
     },
   );
 
+  // 单语隔离夹具：仅扫描该夹具启用的语言，未启用语言的残余法务占位文件不误报，
+  // 而启用的第三语言（如 fr）若含模板占位仍须阻断。
+  it("scopes placeholder file scanning to the fixture's enabled locales", () => {
+    const enOnlyWithResidualEs = validateProductionConfig(
+      strictEnv,
+      inputWithFiles({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["en"]),
+        "src/content/pages/es/terms.ts":
+          'export const page = { title: "Condiciones — pendientes de completar" };',
+      }),
+    );
+    expect(enOnlyWithResidualEs.errors).toEqual([]);
+
+    const esOnlyWithResidualEn = validateProductionConfig(
+      strictEnv,
+      inputWithFiles({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["es"]),
+        "src/content/pages/en/privacy.ts":
+          'export const page = { title: "Privacy policy — to be completed" };',
+      }),
+    );
+    expect(esOnlyWithResidualEn.errors).toEqual([]);
+
+    const frBlocked = validateProductionConfig(
+      strictEnv,
+      inputWithFiles({
+        "src/config/paths/locales-config.ts": createLocalesConfigSource(["fr"]),
+        "messages/base/fr/messages.json": JSON.stringify({
+          description: "A non-production B2B inquiry reference site.",
+        }),
+      }),
+    );
+    expect(frBlocked.errors).toEqual([
+      expect.stringContaining("messages/base/fr/messages.json"),
+    ]);
+    expect(frBlocked.errors.every(isSentinelBlocker)).toBe(true);
+  });
+
   // 门禁进程的 NODE_ENV 由 workflow 固定为 production，Worker 真正拿到的是这里的 vars。
   it.each([
     ["NEXT_PUBLIC_TURNSTILE_SITE_KEY", "0x4AAAAAADvC8KDbJ54402pb"],
@@ -362,10 +410,6 @@ describe("default home and contact template copy guard", () => {
       writeFileSync(filePath, content);
     }
     return locales ? { ...input, locales } : input;
-  }
-
-  function createLocalesConfigSource(locales: readonly string[]) {
-    return `export const LOCALES_CONFIG = Object.freeze({ locales: Object.freeze(${JSON.stringify(locales)} as const), defaultLocale: ${JSON.stringify(locales[0])} as const } as const);\n`;
   }
 
   it.each([
