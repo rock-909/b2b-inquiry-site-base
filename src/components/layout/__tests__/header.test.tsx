@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Header } from "@/components/layout/header";
 import type { HeaderNavItem } from "@/components/layout/header-nav-menu";
 import { usePathname } from "@/i18n/routing";
+import { DEFAULT_LOCALE } from "@/test/two-locales";
 
 // 语言切换只在多语言时出现；用固定双语 fixture，和站点当前配几种语言解耦。
 vi.hoisted(() => vi.resetModules());
@@ -61,7 +62,9 @@ const HEADER_LABELS = {
 } as const;
 
 function renderHeader(mainNavItems: HeaderNavItem[] = MAIN_NAV_ITEMS) {
-  return render(Header({ ...HEADER_LABELS, locale: "en", mainNavItems }));
+  return render(
+    Header({ ...HEADER_LABELS, locale: DEFAULT_LOCALE, mainNavItems }),
+  );
 }
 
 describe("Header", () => {
@@ -133,7 +136,11 @@ describe("Header", () => {
   it("server-renders an item with sub-items as a disclosure trigger and its grouped links", () => {
     // 无 JS 的 HTML 里就要有二级链接，搜索引擎和 AI 抓取才能读到。
     const html = renderToStaticMarkup(
-      Header({ ...HEADER_LABELS, locale: "en", mainNavItems: MENU_NAV_ITEMS }),
+      Header({
+        ...HEADER_LABELS,
+        locale: DEFAULT_LOCALE,
+        mainNavItems: MENU_NAV_ITEMS,
+      }),
     );
     const doc = new DOMParser().parseFromString(html, "text/html");
     const nav = doc.querySelector('nav[aria-label="Main navigation"]');

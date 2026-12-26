@@ -1,10 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import messages from "../../../../messages/base/en/messages.json";
 import HomePage, { generateMetadata } from "@/app/[locale]/page";
 import { LOCALES_CONFIG } from "@/config/paths";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
-import { getFlatMessages } from "@/test/i18n-messages";
+import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 
 vi.mock("@/components/seo/json-ld-script", () => ({
   JsonLdGraphScript: () => null,
@@ -18,12 +17,18 @@ const homePathFor = (locale: string) =>
 
 describe("home page", () => {
   it("renders a localized heading and ordinary contact link without a form", async () => {
-    render(await HomePage({ params: Promise.resolve({ locale: "en" }) }));
+    const defaultMessages = getFlatMessages(defaultLocale);
+
+    render(
+      await HomePage({ params: Promise.resolve({ locale: defaultLocale }) }),
+    );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      messages.home.title,
+      lookupMessage(defaultMessages, "home.title"),
     );
     expect(
-      screen.getByRole("link", { name: messages.home.contactLink }),
+      screen.getByRole("link", {
+        name: lookupMessage(defaultMessages, "home.contactLink"),
+      }),
     ).toHaveAttribute("href", "/contact");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
