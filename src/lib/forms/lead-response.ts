@@ -23,7 +23,9 @@ export function readLeadReferenceId(
     candidate.success === true &&
     typeof candidate.data?.referenceId === "string"
   ) {
-    return candidate.data.referenceId;
+    // 空串或纯空白不能视为已确认回执，防止伪成功误触发转化或清空草稿。
+    const referenceId = candidate.data.referenceId.trim();
+    return referenceId.length > 0 ? referenceId : null;
   }
 
   return null;
