@@ -58,7 +58,9 @@
   }
   /* 键盘聚焦或锚点跳转时，浏览器把目标滚到粘性页头之下、底部浮层之上，焦点不被遮住（WCAG 2.4.11）。 */
   html {
-    scroll-padding-top: calc(4rem + 0.5rem + env(safe-area-inset-top, 0px));
+    scroll-padding-top: calc(
+      var(--header-height) + 0.5rem + env(safe-area-inset-top, 0px)
+    );
     scroll-padding-bottom: calc(var(--cookie-banner-height, 0px) + 1.5rem);
   }
   body {
@@ -278,7 +280,7 @@
   }
 
   .header-nav-layout {
-    @apply flex min-h-16 items-center justify-between gap-2 py-2;
+    @apply flex min-h-[var(--header-height)] items-center justify-between gap-2 py-2;
     @media (min-width: 1024px) {
       @apply grid grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] gap-x-4;
     }
@@ -314,6 +316,11 @@
       @apply col-start-3;
     }
   }
+}
+
+/* 语言建议条在页头上方可见时，页头下拉面板的可用视口高度同步扣减建议条高度，避免首屏展开时底部溢出。 */
+[id^="language-suggestion-"]:not([hidden]) ~ header {
+  --header-panel-top-offset: 2.75rem;
 }
 
 /* 低高度视口（横屏手机、200%/400% 缩放等），或页头与同意卡片占用后剩余可用正文高度不足时：
