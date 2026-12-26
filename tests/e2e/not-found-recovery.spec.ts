@@ -2,46 +2,15 @@ import { expect, test } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import {
+  assertRenderedOgMetadata,
+  assertValidOgImageResponse,
+  resolveOgImageTarget,
+} from "./helpers/og-image-contract";
+import {
   DEFAULT_LOCALE,
   getLocaleMessages,
   localizePath,
 } from "./site-page-cases";
-
-function getExpectedImageContract(assetPath: string): {
-  mime: string;
-  verifyMagicBytes: (body: Buffer) => void;
-} {
-  const pathname = assetPath.split("?")[0]?.split("#")[0]?.toLowerCase() ?? "";
-  if (pathname.endsWith(".png")) {
-    return {
-      mime: "image/png",
-      verifyMagicBytes: (body) => {
-        expect(body.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
-      },
-    };
-  }
-  if (pathname.endsWith(".webp")) {
-    return {
-      mime: "image/webp",
-      verifyMagicBytes: (body) => {
-        expect(body.length).toBeGreaterThanOrEqual(12);
-        expect(body.subarray(0, 4).toString("ascii")).toBe("RIFF");
-        expect(body.subarray(8, 12).toString("ascii")).toBe("WEBP");
-      },
-    };
-  }
-  if (pathname.endsWith(".jpg") || pathname.endsWith(".jpeg")) {
-    return {
-      mime: "image/jpeg",
-      verifyMagicBytes: (body) => {
-        expect(body.subarray(0, 3).toString("hex")).toBe("ffd8ff");
-      },
-    };
-  }
-  throw new Error(
-    `Unsupported ogImage extension for "${assetPath}". Expected .png, .webp, .jpg, or .jpeg.`,
-  );
-}
 
 const LOCALE_CASES = LOCALES_CONFIG.locales.map((locale) => {
   const { title, goHome } = getLocaleMessages(locale).errors.notFound;
@@ -125,6 +94,7 @@ for (const { locale, title, homeLabel, homePath } of LOCALE_CASES) {
 test("real resources retain their response bodies and MIME types", async ({
   page,
   request,
+  baseURL,
 }) => {
   for (const [path, mime, marker] of [
     ["/.well-known/security.txt", "text/plain", "Contact:"],
@@ -138,15 +108,59 @@ test("real resources retain their response bodies and MIME types", async ({
     expect(response.headers()["content-type"]).toContain(mime);
     expect(await response.text()).toContain(marker);
   }
-  const ogImagePath = SINGLE_SITE_CONFIG.brandAssets.ogImage;
-  const { mime: ogImageMime, verifyMagicBytes } =
-    getExpectedImageContract(ogImagePath);
-  const image = await request.get(ogImagePath);
-  expect(image.status()).toBe(200);
-  expect(image.headers()["content-type"]).toContain(ogImageMime);
-  verifyMagicBytes(await image.body());
+
+  const serverBaseUrl = baseURL ?? "http://localhost:3000";
+  const serverOrigin = new URL(serverBaseUrl).origin;
+  const configuredOgImage = SINGLE_SITE_CONFIG.brandAssets.ogImage;
+  const ogTarget = resolveOgImageTarget(configuredOgImage, serverBaseUrl);
+
+  const externalRequests: string[] = [];
+  page.on("request", (req) => {
+    const reqUrl = new URL(req.url());
+    if (
+      (reqUrl.protocol === "http:" || reqUrl.protocol === "https:") &&
+      reqUrl.origin !== serverOrigin
+    ) {
+      externalRequests.push(req.url());
+    }
+  });
 
   await page.goto("/");
+
+  assertRenderedOgMetadata(
+    {
+      ogImage: await page
+        .locator('meta[property="og:image"]')
+        .getAttribute("content"),
+      ogTitle: await page
+        .locator('meta[property="og:title"]')
+        .getAttribute("content"),
+      ogSiteName: await page
+        .locator('meta[property="og:site_name"]')
+        .getAttribute("content"),
+      pageTitle: await page.title(),
+    },
+    {
+      configuredOgImage,
+      serverBaseUrl,
+      siteName: SINGLE_SITE_CONFIG.name,
+      expectedPageTitle: getLocaleMessages(DEFAULT_LOCALE).home.title,
+    },
+  );
+
+  if (ogTarget.isSameOrigin && ogTarget.localFetchPath !== null) {
+    const image = await request.get(ogTarget.localFetchPath, {
+      maxRedirects: 0,
+    });
+    expect(image.status()).toBe(200);
+    assertValidOgImageResponse(
+      image.headers()["content-type"],
+      await image.body(),
+    );
+  } else {
+    // 跨源 CDN 地址不发任何外部请求，也不跟随外部重定向。
+    expect(externalRequests).toEqual([]);
+  }
   for (const [selector, attribute, mime] of [
     ['link[rel="stylesheet"]', "href", "text/css"],
     ['script[src^="/_next/"]', "src", "javascript"],
