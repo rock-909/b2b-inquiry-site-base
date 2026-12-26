@@ -4,9 +4,9 @@ const path = require("node:path");
 const ts = require("typescript");
 const {
   isDefaultStarterSiteDescription,
-  listPublishedPageModules,
   loadEnabledLocales,
   loadPublishedPageDefinitions,
+  loadPublishedStaticPages,
   validatePublicLaunchAssets,
 } = require("../launch-asset-readiness");
 const {
@@ -412,7 +412,11 @@ function isSecurityContactReady(contact) {
   );
 }
 
-function listPlaceholderValueFiles(rootDir, enabledLocales, publishedPages) {
+function listPlaceholderValueFiles(
+  rootDir,
+  enabledLocales,
+  publishedStaticPages,
+) {
   const files = [];
   const uniqueLocales = [...new Set(enabledLocales)];
   for (const locale of uniqueLocales) {
@@ -428,8 +432,7 @@ function listPlaceholderValueFiles(rootDir, enabledLocales, publishedPages) {
       }
     }
   }
-  const pages = publishedPages ?? loadPublishedPageDefinitions(rootDir);
-  return [...files, ...listPublishedPageModules(rootDir, uniqueLocales, pages)];
+  return [...files, ...publishedStaticPages];
 }
 
 // CLI 已由 loadPublicLaunchInput 注册 tsx（支持 @/ 别名）；否则靠 Node 原生剥离类型加载。
@@ -508,19 +511,21 @@ function validateTemplatePlaceholderFiles(
   target,
   rootDir,
   enabledLocales,
-  publishedPages,
+  publishedStaticPages,
 ) {
   for (const file of PLACEHOLDER_TEXT_FILES) {
     validatePlaceholderTextFile(target, rootDir, file);
   }
-  for (const { file, locale, pageType } of listPlaceholderValueFiles(
+  for (const entry of listPlaceholderValueFiles(
     rootDir,
     enabledLocales,
-    publishedPages,
+    publishedStaticPages,
   )) {
+    const { file, locale, pageType } = entry;
     let values;
     try {
-      values = loadPublishedValues(rootDir, file);
+      if (entry.loadError) throw entry.loadError;
+      values = entry.values ?? loadPublishedValues(rootDir, file);
     } catch (error) {
       // 读不出就无法证明没有占位：按未就绪处理。
       target.push(
@@ -761,6 +766,11 @@ function validatePublicLaunchTrustContent(env, input) {
   const rootDir = input?.rootDir ?? process.cwd();
   const enabledLocales = loadEnabledLocales(rootDir, input);
   const publishedPages = loadPublishedPageDefinitions(rootDir, input);
+  const publishedStaticPages = loadPublishedStaticPages(
+    rootDir,
+    enabledLocales,
+    publishedPages,
+  );
 
   for (const key of ["NEXT_PUBLIC_SITE_URL", "NEXT_PUBLIC_BASE_URL"]) {
     const value = readEnv(env, key);
@@ -777,12 +787,13 @@ function validatePublicLaunchTrustContent(env, input) {
     target,
     rootDir,
     enabledLocales,
-    publishedPages,
+    publishedStaticPages,
   );
   validatePublicLaunchAssets(target, {
     rootDir,
     enabledLocales,
     publishedPages,
+    publishedStaticPages,
     siteConfig: SINGLE_SITE_CONFIG,
     loadPublishedValues,
   });

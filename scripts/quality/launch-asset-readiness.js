@@ -153,22 +153,121 @@ function validatePageMetadataLaunchReadiness(target, context, values) {
 
 const LOCALES_CONFIG_PATH = "src/config/paths/locales-config.ts";
 const PAGES_CONFIG_PATH = "src/config/pages.config.ts";
+const STATIC_PAGES_REGISTRY_PATH = "src/lib/content/static-pages.ts";
+const RESOLVABLE_MODULE_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".js",
+  ".cjs",
+  ".mjs",
+  ".json",
+];
 
-// 通过独立 Module 编译读取最新配置，避开 Node ESM 模块缓存导致的同路径陈旧读取。
-function requireFreshModule(filePath) {
+function resolveSpecifierBase(rootDir, fromFile, specifier) {
+  if (specifier.startsWith("@/")) {
+    return path.resolve(rootDir, "src", specifier.slice("@/".length));
+  }
+  if (specifier.startsWith("@messages/")) {
+    return path.resolve(
+      rootDir,
+      "messages",
+      specifier.slice("@messages/".length),
+    );
+  }
+  if (specifier.startsWith("./") || specifier.startsWith("../")) {
+    return path.resolve(path.dirname(fromFile), specifier);
+  }
+  return undefined;
+}
+
+function resolveLocalModuleFile(rootDir, basePath) {
+  const candidates = [
+    basePath,
+    ...RESOLVABLE_MODULE_EXTENSIONS.map((ext) => `${basePath}${ext}`),
+    ...RESOLVABLE_MODULE_EXTENSIONS.map((ext) =>
+      path.join(basePath, `index${ext}`),
+    ),
+  ];
+  for (const candidate of candidates) {
+    const relative = path.relative(rootDir, candidate);
+    if (
+      !relative ||
+      relative.startsWith("..") ||
+      path.isAbsolute(relative) ||
+      !fs.existsSync(candidate) ||
+      !fs.statSync(candidate).isFile()
+    ) {
+      continue;
+    }
+    return candidate;
+  }
+  return undefined;
+}
+
+function recordExportSources(objectSources, exportsObj, relPath) {
+  if (!isRecord(exportsObj)) return;
+  if (!objectSources.has(exportsObj)) {
+    objectSources.set(exportsObj, relPath);
+  }
+  for (const value of Object.values(exportsObj)) {
+    if (isRecord(value) && !objectSources.has(value)) {
+      objectSources.set(value, relPath);
+    }
+  }
+}
+
+function createLocalRequire(fromFile, state) {
+  const fallbackRequire = Module.createRequire(fromFile);
+  return function localRequire(specifier) {
+    const basePath = resolveSpecifierBase(state.rootDir, fromFile, specifier);
+    if (!basePath) return fallbackRequire(specifier);
+    const resolved = resolveLocalModuleFile(state.rootDir, basePath);
+    if (!resolved) {
+      throw new Error(
+        `Cannot resolve module "${specifier}" from "${path.relative(state.rootDir, fromFile)}"`,
+      );
+    }
+    if (resolved.endsWith(".ts") || resolved.endsWith(".tsx")) {
+      return loadFreshTypeScriptModule(resolved, state);
+    }
+    if (resolved.endsWith(".json")) {
+      return JSON.parse(fs.readFileSync(resolved, "utf8"));
+    }
+    return fallbackRequire(resolved);
+  };
+}
+
+// 通过独立 Module 编译读取最新 TS 模块并解析站点内 @/ 与相对导入，记录对象来源路径。
+function loadFreshTypeScriptModule(filePath, state) {
+  if (state.cache.has(filePath)) return state.cache.get(filePath);
   const source = fs.readFileSync(filePath, "utf8");
   const { outputText } = ts.transpileModule(source, {
     fileName: filePath,
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
     },
   });
   const compiled = new Module(filePath);
   compiled.filename = filePath;
   compiled.paths = Module._nodeModulePaths(path.dirname(filePath));
+  compiled.require = createLocalRequire(filePath, state);
+  state.cache.set(filePath, compiled.exports);
   compiled._compile(outputText, filePath);
+  state.cache.set(filePath, compiled.exports);
+  const relPath = path.relative(state.rootDir, filePath).replace(/\\/gu, "/");
+  recordExportSources(state.objectSources, compiled.exports, relPath);
   return compiled.exports;
+}
+
+// 通过独立 Module 编译读取最新配置，避开 Node ESM 模块缓存导致的同路径陈旧读取。
+function requireFreshModule(filePath, rootDir = path.dirname(filePath)) {
+  return loadFreshTypeScriptModule(filePath, {
+    rootDir,
+    cache: new Map(),
+    objectSources: new WeakMap(),
+  });
 }
 
 // 从站点既有语言配置读取当前启用的语言集合，不新增派生配置项。
@@ -176,8 +275,8 @@ function loadEnabledLocales(rootDir, input) {
   if (Array.isArray(input?.locales)) return input.locales;
   const localesConfigPath = path.join(rootDir, LOCALES_CONFIG_PATH);
   if (fs.existsSync(localesConfigPath)) {
-    const locales =
-      requireFreshModule(localesConfigPath)?.LOCALES_CONFIG?.locales;
+    const locales = requireFreshModule(localesConfigPath, rootDir)
+      ?.LOCALES_CONFIG?.locales;
     if (Array.isArray(locales)) return locales;
   }
   return require("../../i18n-locales.config").locales;
@@ -188,8 +287,10 @@ function loadPublishedPageDefinitions(rootDir, input) {
   if (Array.isArray(input?.pages)) return input.pages;
   const pagesConfigPath = path.join(rootDir, PAGES_CONFIG_PATH);
   if (fs.existsSync(pagesConfigPath)) {
-    const definitions =
-      requireFreshModule(pagesConfigPath)?.PUBLIC_STATIC_PAGE_DEFINITIONS;
+    const definitions = requireFreshModule(
+      pagesConfigPath,
+      rootDir,
+    )?.PUBLIC_STATIC_PAGE_DEFINITIONS;
     if (Array.isArray(definitions)) return definitions;
   }
   return require("../../src/config/pages.config.ts")
@@ -207,7 +308,18 @@ function normalizeContentSlug(contentSlug) {
   return cleaned;
 }
 
-// 仅列举 pages.config.ts 中已注册且存在于启用语言目录下的页面模块，避免未注册草稿误阻断上线。
+function readRegisteredStaticPage(registryExports, slug, locale) {
+  if (typeof registryExports?.getOptionalStaticPage === "function") {
+    return registryExports.getOptionalStaticPage(slug, locale);
+  }
+  const pagesByLocale = registryExports?.STATIC_PAGES;
+  if (isRecord(pagesByLocale) && Object.hasOwn(pagesByLocale, locale)) {
+    return pagesByLocale[locale]?.[slug];
+  }
+  return undefined;
+}
+
+// 仅列举 pages.config.ts 中已注册且存在于启用语言目录下的页面模块（无 static-pages.ts 的最小夹具回退）。
 function listPublishedPageModules(rootDir, enabledLocales, publishedPages) {
   const modules = [];
   const seen = new Set();
@@ -243,10 +355,58 @@ function listPublishedPageModules(rootDir, enabledLocales, publishedPages) {
   return modules;
 }
 
+// 优先按启用语言和 pages.config.ts 注册 slug 从 static-pages.ts 读取实际发布对象，避免别名模块漏检或同名草稿掩盖。
+function loadPublishedStaticPages(rootDir, enabledLocales, publishedPages) {
+  const registryPath = path.join(rootDir, STATIC_PAGES_REGISTRY_PATH);
+  if (!fs.existsSync(registryPath)) {
+    return listPublishedPageModules(rootDir, enabledLocales, publishedPages);
+  }
+
+  const state = { rootDir, cache: new Map(), objectSources: new WeakMap() };
+  let registryExports;
+  try {
+    registryExports = loadFreshTypeScriptModule(registryPath, state);
+  } catch (loadError) {
+    return [{ file: STATIC_PAGES_REGISTRY_PATH, loadError }];
+  }
+
+  const entries = [];
+  const seen = new Set();
+  for (const locale of new Set(enabledLocales)) {
+    for (const definition of publishedPages) {
+      const slug = normalizeContentSlug(definition?.contentSlug);
+      if (!slug) continue;
+      const key = `${locale}\0${slug}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const page = readRegisteredStaticPage(registryExports, slug, locale);
+      if (page === undefined) continue;
+      const file =
+        (isRecord(page) && state.objectSources.get(page)) ||
+        STATIC_PAGES_REGISTRY_PATH;
+      entries.push({
+        file,
+        locale,
+        pageType: definition.pageType,
+        contentSlug: slug,
+        values: page,
+      });
+    }
+  }
+  return entries;
+}
+
 // 统一编排站点级分享图与启用语言已发布页面元数据/分享图检查，保持 production-config.js 精简。
 function validatePublicLaunchAssets(
   target,
-  { rootDir, enabledLocales, publishedPages, siteConfig, loadPublishedValues },
+  {
+    rootDir,
+    enabledLocales,
+    publishedPages,
+    publishedStaticPages,
+    siteConfig,
+    loadPublishedValues,
+  },
 ) {
   const baseUrl = siteConfig?.baseUrl;
   validateConfiguredShareImage(
@@ -257,21 +417,29 @@ function validatePublicLaunchAssets(
   );
 
   const pages = publishedPages ?? loadPublishedPageDefinitions(rootDir);
-  for (const { file, locale, pageType } of listPublishedPageModules(
-    rootDir,
-    enabledLocales,
-    pages,
-  )) {
-    let values;
-    try {
-      values = loadPublishedValues(rootDir, file);
-    } catch {
-      // 无法加载的文件已由 validateTemplatePlaceholderFiles 报告，这里不重复上报。
-      continue;
+  const staticPages =
+    publishedStaticPages ??
+    loadPublishedStaticPages(rootDir, enabledLocales, pages);
+  for (const entry of staticPages) {
+    if (entry.loadError) continue;
+    let values = entry.values;
+    if (values === undefined) {
+      try {
+        values = loadPublishedValues(rootDir, entry.file);
+      } catch {
+        // 无法加载的文件已由 validateTemplatePlaceholderFiles 报告，这里不重复上报。
+        continue;
+      }
     }
     validatePageMetadataLaunchReadiness(
       target,
-      { rootDir, file, locale, pageType, baseUrl },
+      {
+        rootDir,
+        file: entry.file,
+        locale: entry.locale,
+        pageType: entry.pageType,
+        baseUrl,
+      },
       values,
     );
   }
@@ -282,6 +450,7 @@ module.exports = {
   listPublishedPageModules,
   loadEnabledLocales,
   loadPublishedPageDefinitions,
+  loadPublishedStaticPages,
   validateConfiguredShareImage,
   validatePageMetadataLaunchReadiness,
   validatePublicLaunchAssets,

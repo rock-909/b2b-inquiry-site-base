@@ -688,4 +688,94 @@ describe("default contact metadata and share image strict launch guard", () => {
     });
     expect(realBusinessResult.errors).toEqual([]);
   });
+
+  // 按 static-pages.ts 实际注册对象校验：别名模块模板图必须报错，同名干净草稿不能掩盖，换成品牌图通过，未注册草稿不阻断。
+  it("validates actual published objects from static-pages.ts even when page module filenames are aliased", () => {
+    const aliasModulePath = "src/content/pages/en/privacy-policy-v2.ts";
+    const sameNameDraftPath = "src/content/pages/en/privacy.ts";
+    const staticPagesSource = `import contactPage from "@/content/pages/en/contact";
+import privacyPage from "@/content/pages/en/privacy-policy-v2";
+import termsPage from "@/content/pages/en/terms";
+
+const STATIC_PAGES = {
+  en: { contact: contactPage, privacy: privacyPage, terms: termsPage },
+};
+
+export function getOptionalStaticPage(slug: string, locale: string) {
+  return Object.hasOwn(STATIC_PAGES, locale) ? STATIC_PAGES[locale as keyof typeof STATIC_PAGES]?.[slug as "contact" | "privacy" | "terms"] : undefined;
+}
+
+export { STATIC_PAGES };
+`;
+    const pagesConfigSource = `export const PUBLIC_STATIC_PAGE_DEFINITIONS = [
+  { pageType: "home", path: "/", navigationKey: "navigation.home", sitemap: { include: true }, contentSlug: null },
+  { pageType: "contact", path: "/contact", navigationKey: "navigation.contactSales", sitemap: { include: true }, contentSlug: "contact" },
+  { pageType: "privacy", path: "/privacy", navigationKey: null, sitemap: { include: false }, contentSlug: "privacy" },
+  { pageType: "terms", path: "/terms", navigationKey: null, sitemap: { include: false }, contentSlug: "terms" },
+] as const;\n`;
+
+    const siteInput = createIsolatedSiteInput(
+      {
+        "src/config/pages.config.ts": pagesConfigSource,
+        "src/lib/content/static-pages.ts": staticPagesSource,
+        "public/opengraph-image.png": templateOgImageFixture,
+        "public/images/acme-og.png": customOgImageBytes,
+        "src/content/pages/en/contact.ts":
+          'export default { slug: "contact", metadata: { title: "Contact", description: "Reach our engineering team.", seo: { title: "Contact — Acme Industrial", description: "Request a quote from Acme Industrial." } }, content: "Contact our engineering desk." };\n',
+        [aliasModulePath]:
+          'export default { slug: "privacy", metadata: { title: "Privacy Policy", description: "How Acme handles buyer data.", seo: { title: "Privacy — Acme Industrial", description: "Acme privacy policy.", ogImage: "/opengraph-image.png" } }, content: "We retain inquiry records for 24 months." };\n',
+        "src/content/pages/en/terms.ts":
+          'export default { slug: "terms", metadata: { title: "Terms", description: "Commercial terms." }, content: "Standard B2B sales terms." };\n',
+        "src/content/pages/en/unregistered-draft.ts":
+          'export default { slug: "unregistered-draft", metadata: { title: "Privacy policy — to be completed", seo: { ogImage: "/opengraph-image.png" } }, content: "This privacy policy is incomplete." };\n',
+      },
+      { locales: ["en"], ogImage: "/images/acme-og.png" },
+    );
+
+    const aliasTemplateResult = validateProductionConfig(strictEnv, siteInput);
+    expect(aliasTemplateResult.errors).toHaveLength(1);
+    expect(aliasTemplateResult.errors[0]).toContain(aliasModulePath);
+    expect(aliasTemplateResult.errors[0]).toContain("locale: en");
+    expect(aliasTemplateResult.errors[0]).toContain("metadata.seo.ogImage");
+    expect(aliasTemplateResult.errors[0]).toContain(
+      "public/opengraph-image.png",
+    );
+    expect(aliasTemplateResult.errors.every(isSentinelBlocker)).toBe(true);
+
+    // 同名干净草稿文件不能掩盖真实已发布别名模块中的模板分享图。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 写入同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, sameNameDraftPath),
+      'export default { slug: "privacy", metadata: { title: "Privacy Policy", seo: { ogImage: "/images/acme-og.png" } }, content: "Clean same-name draft." };\n',
+    );
+    const maskedAttemptResult = validateProductionConfig(strictEnv, siteInput);
+    expect(maskedAttemptResult.errors).toHaveLength(1);
+    expect(maskedAttemptResult.errors[0]).toContain(aliasModulePath);
+    expect(maskedAttemptResult.errors[0]).toContain(
+      "public/opengraph-image.png",
+    );
+
+    // 真实别名模块改为品牌分享图后通过，未注册草稿仍不阻断。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, aliasModulePath),
+      'export default { slug: "privacy", metadata: { title: "Privacy Policy", description: "How Acme handles buyer data.", seo: { title: "Privacy — Acme Industrial", description: "Acme privacy policy.", ogImage: "/images/acme-og.png" } }, content: "We retain inquiry records for 24 months." };\n',
+    );
+    expect(validateProductionConfig(strictEnv, siteInput).errors).toEqual([]);
+
+    // 真实别名模块含模板占位文案时，同名干净草稿同样不能掩盖占位检查。
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- 更新同一临时测试夹具
+    writeFileSync(
+      path.join(siteInput.rootDir, aliasModulePath),
+      'export default { slug: "privacy", metadata: { title: "Privacy Policy", seo: { ogImage: "/images/acme-og.png" } }, content: "This privacy policy is incomplete." };\n',
+    );
+    const aliasPlaceholderResult = validateProductionConfig(
+      strictEnv,
+      siteInput,
+    );
+    expect(aliasPlaceholderResult.errors).toEqual([
+      expect.stringContaining(aliasModulePath),
+    ]);
+    expect(aliasPlaceholderResult.errors.every(isSentinelBlocker)).toBe(true);
+  });
 });
