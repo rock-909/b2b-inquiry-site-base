@@ -116,6 +116,10 @@ export function prepareOutboundBearerJsonRequest(params: {
     throw new TypeError("Invalid Authorization header value");
   }
 
+  if (!URL.canParse(params.url)) {
+    throw new TypeError("Invalid outbound request URL");
+  }
+
   const normalizedUrl = new URL(params.url).toString();
   const headers = {
     Authorization: `Bearer ${params.apiKey}`,
