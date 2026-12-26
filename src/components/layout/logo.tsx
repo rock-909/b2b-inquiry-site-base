@@ -7,10 +7,13 @@
 import Image from "next/image";
 import { Link } from "@/i18n/routing";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import { cn } from "@/lib/utils";
 
 export function Logo() {
   const { logo } = SINGLE_SITE_CONFIG.brandAssets;
   if (logo?.status !== "ready") return null;
+
+  const shouldInvertInDark = logo.invertInDark !== false;
 
   return (
     <Link
@@ -24,7 +27,10 @@ export function Logo() {
         alt={`${SINGLE_SITE_CONFIG.name} Logo`}
         width={logo.width}
         height={logo.height}
-        className="h-auto max-h-8 w-auto max-w-full object-contain dark:invert print:invert-0"
+        className={cn(
+          "h-auto max-h-8 w-auto max-w-full object-contain",
+          shouldInvertInDark && "dark:invert print:invert-0",
+        )}
         decoding="async"
         loading="eager"
         unoptimized
