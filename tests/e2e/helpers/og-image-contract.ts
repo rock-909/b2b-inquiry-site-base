@@ -78,19 +78,17 @@ interface ResolveConfiguredSiteOriginOptions {
 }
 
 /**
- * Resolve the expected public site origin for relative metadata URLs without
- * trusting rendered DOM elements (such as link[rel="canonical"]).
+ * 解析相对元数据 URL 对应的预期公开站点 origin，不依赖页面 DOM 元素（如
+ * `link[rel="canonical"]`）进行自证。
  *
- * Per playwright.config.ts:
- * - Built-in webServer mode (neither STAGING_URL nor PLAYWRIGHT_BASE_URL is
- *   set) overrides NEXT_PUBLIC_SITE_URL and NEXT_PUBLIC_BASE_URL to
- *   http://localhost:3000 for the built server process, regardless of any
- *   parent-process env values.
- * - External/standalone server mode (STAGING_URL or PLAYWRIGHT_BASE_URL is
- *   set) runs against a separately built server whose metadataBase comes from
- *   either the explicitly configured public origin (NEXT_PUBLIC_SITE_URL /
- *   SINGLE_SITE_CONFIG.baseUrl) or its genuine https://example.invalid
- *   production fallback (never the loopback sample address unless configured).
+ * 按 `playwright.config.ts` 的运行模式区分：
+ * - 内置 `webServer` 模式（未设置 `STAGING_URL` 与 `PLAYWRIGHT_BASE_URL`）会在构建
+ *   服务进程内将 `NEXT_PUBLIC_SITE_URL` 和 `NEXT_PUBLIC_BASE_URL` 覆盖为
+ *   `http://localhost:3000`，不受父进程环境变量影响。
+ * - 外部/独立服务模式（设置了 `STAGING_URL` 或 `PLAYWRIGHT_BASE_URL`）针对独立
+ *   构建的服务运行，其 `metadataBase` 来自显式配置的公开 origin
+ *   （`NEXT_PUBLIC_SITE_URL` / `SINGLE_SITE_CONFIG.baseUrl`）或生产默认兜底
+ *   `https://example.invalid`（除非显式配置，否则绝不取回环取样地址）。
  */
 export function resolveConfiguredSiteOrigin(
   configuredBaseUrl: string,
@@ -139,10 +137,9 @@ export function resolveConfiguredSiteOrigin(
 }
 
 /**
- * Resolve a DOM- or config-supplied asset URL against the local test server
- * origin and reject any empty, protocol-relative, non-HTTP(S), or cross-origin
- * URL before calling Playwright APIRequestContext (`request.get`), which
- * bypasses browser `page.context().route(...)` interceptors.
+ * 基于本地测试服务 origin 解析来自 DOM 或配置的资源 URL，并在调用绕过浏览器
+ * `page.context().route(...)` 拦截器的 Playwright `APIRequestContext`
+ * （`request.get`）之前，拒绝空值、协议相对、非 HTTP(S) 或跨源 URL。
  */
 export function resolveSameOriginAssetUrl(
   candidateUrl: string,
