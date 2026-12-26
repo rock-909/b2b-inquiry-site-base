@@ -26,7 +26,7 @@ function collectSchemaTypes(value: unknown): string[] {
 }
 
 function formatDocumentTitle(rawTitle: string): string {
-  return SINGLE_SITE_CONFIG.seo.titleTemplate.replace("%s", rawTitle);
+  return SINGLE_SITE_CONFIG.seo.titleTemplate.replaceAll("%s", () => rawTitle);
 }
 
 const SEO_PAGE_CASES = PUBLIC_STATIC_PAGE_DEFINITIONS.map(
