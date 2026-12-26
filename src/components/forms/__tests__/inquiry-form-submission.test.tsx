@@ -527,4 +527,48 @@ describe("InquiryForm submission lifecycle", () => {
       setItemSpy.mockRestore();
     }
   });
+
+  it.each([
+    [
+      "200 carrying RATE_LIMIT_EXCEEDED",
+      200,
+      { success: false, errorCode: "RATE_LIMIT_EXCEEDED" },
+    ],
+    [
+      "503 carrying an unregistered errorCode",
+      503,
+      { success: false, errorCode: "UPSTREAM_MAINTENANCE" },
+    ],
+  ])(
+    "treats %s as an unknown outcome without auto-retrying or clearing inputs",
+    async (_label, status, body) => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(JSON.stringify(body), { status }),
+      );
+
+      const { container, copy } = renderInquiryForm();
+      const { form, fullName, email, message } = fillRequiredFields(container);
+      fireEvent.change(message, {
+        target: { value: "Synthetic protocol mismatch inquiry" },
+      });
+      fireEvent.input(form);
+
+      await act(async () => {
+        fireEvent.submit(form);
+      });
+
+      expect(await screen.findByText(copy.errors.unknownSummary)).toBeVisible();
+      expect(
+        screen.queryByText(copy.errors.rateLimitSummary),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(copy.errors.serverSummary),
+      ).not.toBeInTheDocument();
+      expect(fullName).toHaveValue("Ada Buyer");
+      expect(email).toHaveValue("ada@example.com");
+      expect(message).toHaveValue("Synthetic protocol mismatch inquiry");
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(turnstileWidgetResetSpy).toHaveBeenCalledTimes(1);
+    },
+  );
 });

@@ -1,4 +1,13 @@
 import {
+  HTTP_BAD_REQUEST,
+  HTTP_FORBIDDEN,
+  HTTP_INTERNAL_ERROR,
+  HTTP_PAYLOAD_TOO_LARGE,
+  HTTP_SERVICE_UNAVAILABLE,
+  HTTP_TOO_MANY_REQUESTS,
+  HTTP_UNSUPPORTED_MEDIA_TYPE,
+} from "@/constants";
+import {
   API_ERROR_CODES,
   type ApiErrorCode,
 } from "@/constants/api-error-codes";
@@ -28,6 +37,17 @@ export type InquirySubmitState =
 const SECURITY_ERROR_CODES = new Set<ApiErrorCode>([
   API_ERROR_CODES.TURNSTILE_REQUIRED,
   API_ERROR_CODES.TURNSTILE_REJECTED,
+]);
+
+// 与 /api/inquiry 路由协议一一对应的确认服务端拒绝错误码及状态码；
+// 非协议状态码或未登记错误码不能确认未受理，必须落入 unknown。
+const CONFIRMED_SERVER_ERROR_STATUS_BY_CODE = new Map<ApiErrorCode, number>([
+  [API_ERROR_CODES.INVALID_JSON_BODY, HTTP_BAD_REQUEST],
+  [API_ERROR_CODES.INVALID_REQUEST, HTTP_FORBIDDEN],
+  [API_ERROR_CODES.PAYLOAD_TOO_LARGE, HTTP_PAYLOAD_TOO_LARGE],
+  [API_ERROR_CODES.UNSUPPORTED_MEDIA_TYPE, HTTP_UNSUPPORTED_MEDIA_TYPE],
+  [API_ERROR_CODES.INQUIRY_PROCESSING_ERROR, HTTP_INTERNAL_ERROR],
+  [API_ERROR_CODES.TURNSTILE_UNAVAILABLE, HTTP_SERVICE_UNAVAILABLE],
 ]);
 
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
@@ -65,7 +85,6 @@ function isApiErrorPayload(payload: unknown): payload is ApiErrorResponse {
 }
 
 const HTTP_BAD_GATEWAY = 502;
-const HTTP_SERVICE_UNAVAILABLE = 503;
 const HTTP_GATEWAY_TIMEOUT = 504;
 
 const UNCERTAIN_GATEWAY_STATUSES = new Set([
@@ -76,6 +95,56 @@ const UNCERTAIN_GATEWAY_STATUSES = new Set([
 
 function isUncertainOutcomeStatus(response: Response): boolean {
   return response.ok || UNCERTAIN_GATEWAY_STATUSES.has(response.status);
+}
+
+function decodeApiErrorPayload(
+  response: Response,
+  payload: ApiErrorResponse,
+): InquirySubmitState {
+  if (
+    response.status === HTTP_BAD_REQUEST &&
+    payload.errorCode === API_ERROR_CODES.INQUIRY_VALIDATION_FAILED
+  ) {
+    if (
+      payload.details !== undefined &&
+      (!Array.isArray(payload.details) ||
+        !payload.details.every((detail) => typeof detail === "string"))
+    ) {
+      return { status: "error", errorKind: "server" };
+    }
+    return {
+      status: "error",
+      errorKind: "field",
+      ...(payload.details ? { fieldDetails: payload.details } : {}),
+    };
+  }
+
+  if (
+    response.status === HTTP_TOO_MANY_REQUESTS &&
+    payload.errorCode === API_ERROR_CODES.RATE_LIMIT_EXCEEDED
+  ) {
+    return {
+      status: "error",
+      errorKind: "rateLimit",
+      retryAfterSeconds: readRetryAfterSeconds(response),
+    };
+  }
+
+  if (
+    response.status === HTTP_BAD_REQUEST &&
+    SECURITY_ERROR_CODES.has(payload.errorCode)
+  ) {
+    return { status: "error", errorKind: "security" };
+  }
+
+  if (
+    CONFIRMED_SERVER_ERROR_STATUS_BY_CODE.get(payload.errorCode) ===
+    response.status
+  ) {
+    return { status: "error", errorKind: "server" };
+  }
+
+  return { status: "error", errorKind: "unknown" };
 }
 
 export async function decodeInquirySubmitState(
@@ -101,32 +170,5 @@ export async function decodeInquirySubmitState(
     };
   }
 
-  if (payload.errorCode === API_ERROR_CODES.INQUIRY_VALIDATION_FAILED) {
-    if (
-      payload.details !== undefined &&
-      (!Array.isArray(payload.details) ||
-        !payload.details.every((detail) => typeof detail === "string"))
-    ) {
-      return { status: "error", errorKind: "server" };
-    }
-    return {
-      status: "error",
-      errorKind: "field",
-      ...(payload.details ? { fieldDetails: payload.details } : {}),
-    };
-  }
-
-  if (payload.errorCode === API_ERROR_CODES.RATE_LIMIT_EXCEEDED) {
-    return {
-      status: "error",
-      errorKind: "rateLimit",
-      retryAfterSeconds: readRetryAfterSeconds(response),
-    };
-  }
-
-  if (SECURITY_ERROR_CODES.has(payload.errorCode)) {
-    return { status: "error", errorKind: "security" };
-  }
-
-  return { status: "error", errorKind: "server" };
+  return decodeApiErrorPayload(response, payload);
 }

@@ -247,4 +247,86 @@ describe("decodeInquirySubmitState", () => {
       errorKind: "unknown",
     });
   });
+
+  it.each([
+    [
+      "200 carrying a rate-limit error code",
+      200,
+      { success: false, errorCode: API_ERROR_CODES.RATE_LIMIT_EXCEEDED },
+    ],
+    [
+      "200 carrying a validation error code",
+      200,
+      {
+        success: false,
+        errorCode: API_ERROR_CODES.INQUIRY_VALIDATION_FAILED,
+        details: ["errors.email.invalid"],
+      },
+    ],
+    [
+      "200 carrying a processing error code",
+      200,
+      { success: false, errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR },
+    ],
+    [
+      "502 carrying a fake processing error object",
+      502,
+      { success: false, errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR },
+    ],
+    [
+      "502 carrying a fake Turnstile unavailable object without success flag",
+      502,
+      { errorCode: API_ERROR_CODES.TURNSTILE_UNAVAILABLE },
+    ],
+    [
+      "504 carrying a fake processing error object",
+      504,
+      { success: false, errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR },
+    ],
+    [
+      "504 carrying a fake Turnstile unavailable error object",
+      504,
+      { success: false, errorCode: API_ERROR_CODES.TURNSTILE_UNAVAILABLE },
+    ],
+    [
+      "503 carrying an unregistered error code",
+      503,
+      { success: false, errorCode: "UPSTREAM_MAINTENANCE" },
+    ],
+    [
+      "503 carrying a mismatched processing error code",
+      503,
+      { success: false, errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR },
+    ],
+    [
+      "500 carrying a mismatched rate-limit error code",
+      500,
+      { success: false, errorCode: API_ERROR_CODES.RATE_LIMIT_EXCEEDED },
+    ],
+    [
+      "400 carrying a mismatched rate-limit error code",
+      400,
+      { success: false, errorCode: API_ERROR_CODES.RATE_LIMIT_EXCEEDED },
+    ],
+    [
+      "429 carrying a mismatched processing error code",
+      429,
+      { success: false, errorCode: API_ERROR_CODES.INQUIRY_PROCESSING_ERROR },
+    ],
+    [
+      "500 carrying a mismatched Turnstile rejected error code",
+      500,
+      { success: false, errorCode: API_ERROR_CODES.TURNSTILE_REJECTED },
+    ],
+  ])(
+    "classifies %s as an unknown outcome when status and errorCode violate the /api/inquiry contract",
+    async (_label, status, body) => {
+      const response = new Response(JSON.stringify(body), { status });
+
+      await expect(decodeInquirySubmitState(response)).resolves.toEqual({
+        status: "error",
+        errorKind: "unknown",
+      });
+    },
+  );
 });
