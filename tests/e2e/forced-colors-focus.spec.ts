@@ -237,16 +237,15 @@ test.describe("forced-colors keyboard indicators", () => {
   test("theme switcher distinguishes the active option with a real border and keeps focus outline", async ({
     page,
   }) => {
-    const { theme } = getLocaleMessages(DEFAULT_LOCALE);
     const group = page.getByTestId("footer-theme-toggle");
     const systemButton = group.getByRole("button", {
-      name: theme.switchToSystem,
+      name: t("theme.switchToSystem"),
     });
     const lightButton = group.getByRole("button", {
-      name: theme.switchToLight,
+      name: t("theme.switchToLight"),
     });
     const darkButton = group.getByRole("button", {
-      name: theme.switchToDark,
+      name: t("theme.switchToDark"),
     });
 
     await expect(darkButton).toBeEnabled();
@@ -320,14 +319,15 @@ test.describe("forced-colors cookie banner expanded state", () => {
   test("expanding customize shows non-color boundary and expanded toggle cue on desktop", async ({
     page,
   }) => {
-    const { cookie } = getLocaleMessages(DEFAULT_LOCALE);
-    const banner = page.getByRole("region", { name: cookie.title });
+    const banner = page.getByRole("region", { name: t("cookie.title") });
     await expect(banner).toBeVisible();
 
     const customizeButton = banner.getByRole("button", {
-      name: cookie.customize,
+      name: t("cookie.customize"),
     });
-    const rejectButton = banner.getByRole("button", { name: cookie.rejectAll });
+    const rejectButton = banner.getByRole("button", {
+      name: t("cookie.rejectAll"),
+    });
 
     const readBorders = (locator: Locator) =>
       locator.evaluate((element) => {
@@ -399,12 +399,11 @@ test.describe("forced-colors cookie banner expanded state", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const { cookie } = getLocaleMessages(DEFAULT_LOCALE);
-    const banner = page.getByRole("region", { name: cookie.title });
+    const banner = page.getByRole("region", { name: t("cookie.title") });
     await expect(banner).toBeVisible();
 
     const customizeButton = banner.getByRole("button", {
-      name: cookie.customize,
+      name: t("cookie.customize"),
     });
     await pressTabUntilFocused(page, customizeButton);
     await page.keyboard.press("Enter");
@@ -449,9 +448,10 @@ test("normal mode keeps theme switcher and expanded cookie banner free of forced
   const response = await page.goto("/", { waitUntil: "domcontentloaded" });
   expect(response?.status()).toBe(200);
 
-  const { cookie, theme } = getLocaleMessages(DEFAULT_LOCALE);
   const group = page.getByTestId("footer-theme-toggle");
-  const darkButton = group.getByRole("button", { name: theme.switchToDark });
+  const darkButton = group.getByRole("button", {
+    name: t("theme.switchToDark"),
+  });
   await expect(darkButton).toBeEnabled();
   await darkButton.click();
   await expect(darkButton).toHaveAttribute("aria-pressed", "true");
@@ -462,10 +462,10 @@ test("normal mode keeps theme switcher and expanded cookie banner free of forced
   );
   expect(themeButtonBorderWidth).toBe(0);
 
-  const banner = page.getByRole("region", { name: cookie.title });
+  const banner = page.getByRole("region", { name: t("cookie.title") });
   await expect(banner).toBeVisible();
   const customizeButton = banner.getByRole("button", {
-    name: cookie.customize,
+    name: t("cookie.customize"),
   });
   await customizeButton.click();
   await expect(customizeButton).toHaveAttribute("aria-expanded", "true");
