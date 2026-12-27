@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createTranslator } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 
 export interface CanarySelectors {
@@ -27,7 +28,8 @@ interface CanaryMessageSubset {
 
 /**
  * 按当前站点默认语种（或显式传入语种）动态读取表单按钮与成功提示文案，
- * 避免派生站切换默认语种后继续依赖英文词典。
+ * 并通过与页面一致的 next-intl ICU 翻译还原展示文本后再截取前缀，
+ * 避免派生站切换默认语种或使用 ICU 转义花括号后匹配失败。
  */
 export function buildCanarySelectors(
   options: BuildCanarySelectorsOptions = {},
@@ -44,14 +46,34 @@ export function buildCanarySelectors(
     readFileSync(messagesPath, "utf8"),
   ) as CanaryMessageSubset;
 
-  const submitLabel = parsed.inquiry?.form?.submit;
-  const successText = parsed.inquiry?.form?.success;
-  if (
-    typeof submitLabel !== "string" ||
-    submitLabel.trim().length === 0 ||
-    typeof successText !== "string" ||
-    successText.trim().length === 0
-  ) {
+  const rawSubmit = parsed.inquiry?.form?.submit;
+  const rawSuccess = parsed.inquiry?.form?.success;
+  if (typeof rawSubmit !== "string" || typeof rawSuccess !== "string") {
+    throw new Error(
+      `canary selectors: message truth missing for locale "${locale}"`,
+    );
+  }
+
+  // 与页面一致经 next-intl 解析 ICU 转义字符，传入空对象确保非法语法或缺失变量立即报错。
+  const translate = createTranslator({
+    locale,
+    messages: {
+      inquiry: {
+        form: {
+          submit: rawSubmit,
+          success: rawSuccess,
+        },
+      },
+    },
+    namespace: "inquiry.form",
+    onError(error) {
+      throw error;
+    },
+  });
+
+  const submitLabel = translate("submit", {});
+  const successText = translate("success", {});
+  if (submitLabel.trim().length === 0 || successText.trim().length === 0) {
     throw new Error(
       `canary selectors: message truth missing for locale "${locale}"`,
     );

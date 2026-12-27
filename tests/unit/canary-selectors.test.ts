@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createTranslator } from "next-intl";
 import { afterEach, describe, expect, it } from "vitest";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { buildCanarySelectors } from "../e2e/smoke/canary-selectors";
@@ -40,7 +41,7 @@ afterEach(() => {
 });
 
 describe("buildCanarySelectors", () => {
-  it("reads submitLabel and successPrefix from the active LOCALES_CONFIG.defaultLocale", () => {
+  it("reads rendered submitLabel and successPrefix from the active LOCALES_CONFIG.defaultLocale", () => {
     const defaultLocale = LOCALES_CONFIG.defaultLocale;
     const canonicalPath = join(
       process.cwd(),
@@ -52,10 +53,18 @@ describe("buildCanarySelectors", () => {
     const canonical = JSON.parse(readFileSync(canonicalPath, "utf8")) as {
       inquiry: { form: { submit: string; success: string } };
     };
+    const expectedTranslate = createTranslator({
+      locale: defaultLocale,
+      messages: canonical,
+      namespace: "inquiry.form",
+      onError(error) {
+        throw error;
+      },
+    });
 
     expect(buildCanarySelectors()).toEqual({
-      submitLabel: canonical.inquiry.form.submit,
-      successPrefix: canonical.inquiry.form.success.slice(0, 40),
+      submitLabel: expectedTranslate("submit", {}),
+      successPrefix: expectedTranslate("success", {}).slice(0, 40),
     });
   });
 
@@ -79,50 +88,103 @@ describe("buildCanarySelectors", () => {
     });
   });
 
-  it("reads repository es messages accurately when default locale is switched to es", () => {
-    const esPath = join(process.cwd(), "messages/base/es/messages.json");
-    const esMessages = JSON.parse(readFileSync(esPath, "utf8")) as {
-      inquiry: { form: { submit: string; success: string } };
-    };
+  it("reads an isolated es fixture without requiring repository messages/base/es/messages.json", () => {
+    const esSuccess =
+      "Gracias por su consulta. Nuestro equipo respondera en un dia habil.";
+    const messagesBaseDir = createTempMessagesBaseDir({
+      es: {
+        inquiry: {
+          form: {
+            submit: "Enviar consulta",
+            success: esSuccess,
+          },
+        },
+      },
+    });
 
-    expect(buildCanarySelectors({ locale: "es" })).toEqual({
-      submitLabel: esMessages.inquiry.form.submit,
-      successPrefix: esMessages.inquiry.form.success.slice(0, 40),
+    expect(buildCanarySelectors({ locale: "es", messagesBaseDir })).toEqual({
+      submitLabel: "Enviar consulta",
+      successPrefix: esSuccess.slice(0, 40),
     });
   });
 
-  it("throws when the locale dictionary is missing or required form messages are absent", () => {
-    const emptyBaseDir = createTempMessagesBaseDir({
-      missingSubmit: {
+  it("formats ICU escaped braces and slices successPrefix from rendered display text", () => {
+    // 源串中的单引号转义符在前 40 字符内，用于证明先完成 ICU 翻译再截断 40 字符前缀。
+    const messagesBaseDir = createTempMessagesBaseDir({
+      "fr-CA": {
+        inquiry: {
+          form: {
+            submit: "Envoyer '{RFQ}'",
+            success:
+              "Merci pour votre demande '{REF}' — nous repondrons sous un jour ouvrable.",
+          },
+        },
+      },
+    });
+
+    expect(buildCanarySelectors({ locale: "fr-CA", messagesBaseDir })).toEqual({
+      submitLabel: "Envoyer {RFQ}",
+      successPrefix: "Merci pour votre demande {REF} — nous re",
+    });
+  });
+
+  it("throws when the locale dictionary is missing, required form messages are absent, or ICU syntax is invalid", () => {
+    const missingLocaleDir = createTempMessagesBaseDir({});
+    const missingSubmitDir = createTempMessagesBaseDir({
+      en: {
         inquiry: { form: { submit: "   ", success: "Received" } },
       },
-      missingSuccess: {
+    });
+    const missingSuccessDir = createTempMessagesBaseDir({
+      en: {
         inquiry: { form: { submit: "Send", success: "" } },
+      },
+    });
+    const invalidIcuDir = createTempMessagesBaseDir({
+      "fr-CA": {
+        inquiry: { form: { submit: "Envoyer {RFQ", success: "Recu" } },
+      },
+    });
+    const missingPlaceholderDir = createTempMessagesBaseDir({
+      "fr-CA": {
+        inquiry: { form: { submit: "Envoyer {RFQ}", success: "Recu" } },
       },
     });
 
     expect(() =>
       buildCanarySelectors({
         locale: "invalid-locale",
-        messagesBaseDir: emptyBaseDir,
+        messagesBaseDir: missingLocaleDir,
       }),
     ).toThrow(/ENOENT/u);
     expect(() =>
       buildCanarySelectors({
-        locale: "missingSubmit",
-        messagesBaseDir: emptyBaseDir,
+        locale: "en",
+        messagesBaseDir: missingSubmitDir,
       }),
     ).toThrow(/message truth missing/u);
     expect(() =>
       buildCanarySelectors({
-        locale: "missingSuccess",
-        messagesBaseDir: emptyBaseDir,
+        locale: "en",
+        messagesBaseDir: missingSuccessDir,
       }),
     ).toThrow(/message truth missing/u);
+    expect(() =>
+      buildCanarySelectors({
+        locale: "fr-CA",
+        messagesBaseDir: invalidIcuDir,
+      }),
+    ).toThrow(/INVALID_MESSAGE/u);
+    expect(() =>
+      buildCanarySelectors({
+        locale: "fr-CA",
+        messagesBaseDir: missingPlaceholderDir,
+      }),
+    ).toThrow(/FORMATTING_ERROR/u);
     expect(() =>
       buildCanarySelectors({
         locale: "../en",
-        messagesBaseDir: emptyBaseDir,
+        messagesBaseDir: missingLocaleDir,
       }),
     ).toThrow(/invalid locale/u);
   });
