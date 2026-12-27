@@ -394,6 +394,106 @@ async function assertLanguageSwitcherState(
   await expect(trigger).toContainText(LOCALES_CONFIG.displayNames[locale]);
 }
 
+async function traverseDrawerFocusByTab(
+  page: Page,
+  drawer: Locator,
+  ctaLink: Locator,
+  contactPath: string,
+) {
+  const maxTabSteps = await drawer.evaluate((drawerEl) => {
+    const focusables = drawerEl.querySelectorAll(
+      'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    return Math.max(focusables.length * 2 + 20, 50);
+  });
+
+  let reachedCta = false;
+  let reachedLanguageTrigger = false;
+
+  const visitedKey = "__mobileNavFocusVisited";
+  await drawer.evaluate((drawerEl, key) => {
+    const visited = new Set<Element>();
+    if (
+      document.activeElement instanceof HTMLElement &&
+      drawerEl.contains(document.activeElement) &&
+      document.activeElement !== drawerEl
+    ) {
+      visited.add(document.activeElement);
+    }
+    Reflect.set(drawerEl, key, visited);
+  }, visitedKey);
+
+  try {
+    for (let step = 0; step < maxTabSteps; step += 1) {
+      await page.keyboard.press("Tab");
+      const stepState = await drawer.evaluate(
+        (drawerEl, { expectedHref, key }) => {
+          const active = document.activeElement;
+          if (!(active instanceof HTMLElement) || !drawerEl.contains(active)) {
+            return { status: "escaped" as const };
+          }
+
+          const visited = Reflect.get(drawerEl, key) as
+            Set<Element> | undefined;
+          if (visited?.has(active)) {
+            return { status: "cycled" as const };
+          }
+          visited?.add(active);
+
+          const expectedCta = drawerEl.querySelector(
+            `nav > div > a[href="${expectedHref}"]`,
+          );
+          const expectedLanguageTrigger = drawerEl.querySelector(
+            '[data-testid="mobile-language-trigger"]',
+          );
+
+          return {
+            status: "visited" as const,
+            isInquiryCta: expectedCta !== null && active === expectedCta,
+            isLanguageTrigger:
+              expectedLanguageTrigger !== null &&
+              active === expectedLanguageTrigger,
+          };
+        },
+        { expectedHref: contactPath, key: visitedKey },
+      );
+
+      if (stepState.status !== "visited") {
+        break;
+      }
+
+      if (stepState.isInquiryCta) {
+        await expect(ctaLink).toBeFocused();
+        reachedCta = true;
+        await assertFocusedOutlineWithinBounds(drawer, "CTA focus 32px");
+        if (!HAS_LANGUAGE_SWITCHER) {
+          break;
+        }
+      }
+
+      if (stepState.isLanguageTrigger) {
+        await expect(
+          drawer.getByTestId("mobile-language-trigger"),
+        ).toBeFocused();
+        reachedLanguageTrigger = true;
+        await assertFocusedOutlineWithinBounds(
+          drawer,
+          "language trigger focus 32px",
+        );
+        if (reachedCta) {
+          break;
+        }
+      }
+    }
+  } finally {
+    await drawer.evaluate((drawerEl, key) => {
+      Reflect.deleteProperty(drawerEl, key);
+    }, visitedKey);
+  }
+
+  return { reachedCta, reachedLanguageTrigger };
+}
+
 test.describe("Mobile navigation 200% text scaling and long-label regression", () => {
   for (const locale of LOCALES_CONFIG.locales) {
     const messages = getLocaleMessages(locale);
@@ -476,55 +576,8 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       messages.navigation.language,
     );
 
-    const maxTabSteps = await drawer.evaluate((drawerEl) => {
-      const focusables = drawerEl.querySelectorAll(
-        'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      return Math.max(focusables.length + 10, 25);
-    });
-
-    let reachedCta = false;
-    let reachedLanguageTrigger = false;
-
-    for (let step = 0; step < maxTabSteps; step += 1) {
-      await page.keyboard.press("Tab");
-      const activeTarget = await drawer.evaluate((drawerEl, expectedHref) => {
-        const el = document.activeElement;
-        if (!(el instanceof HTMLElement) || !drawerEl.contains(el)) {
-          return null;
-        }
-        const isInquiryCta =
-          el instanceof HTMLAnchorElement &&
-          !el.closest("ul") &&
-          Boolean(el.closest("nav > div")) &&
-          el.getAttribute("href") === expectedHref;
-        return {
-          testId: el.getAttribute("data-testid"),
-          text: el.textContent?.trim() ?? "",
-          isInquiryCta,
-        };
-      }, contactPath);
-
-      if (
-        activeTarget?.isInquiryCta &&
-        activeTarget.text === messages.navigation.contactSales
-      ) {
-        reachedCta = true;
-        await assertFocusedOutlineWithinBounds(drawer, "CTA focus 32px");
-        if (!HAS_LANGUAGE_SWITCHER) {
-          break;
-        }
-      }
-
-      if (activeTarget?.testId === "mobile-language-trigger") {
-        reachedLanguageTrigger = true;
-        await assertFocusedOutlineWithinBounds(
-          drawer,
-          "language trigger focus 32px",
-        );
-        break;
-      }
-    }
+    const { reachedCta, reachedLanguageTrigger } =
+      await traverseDrawerFocusByTab(page, drawer, ctaLink, contactPath);
 
     expect(reachedCta, "Tab should reach inquiry CTA").toBe(true);
 
@@ -533,7 +586,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         true,
       );
 
-      // Expand language disclosure via keyboard Enter and verify options stay contained.
+      // 通过键盘 Enter 展开语言面板，验证展开后选项仍完全收纳于抽屉内。
       await page.keyboard.press("Enter");
       await expect(
         drawer.getByTestId("mobile-language-switcher"),
@@ -554,7 +607,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       ).toBe(false);
     }
 
-    // Escape closes the drawer and returns focus to the mobile menu button.
+    // 按 Escape 关闭抽屉并将焦点返回至移动端菜单触发按钮。
     await page.keyboard.press("Escape");
     await expect(drawer).not.toBeVisible();
     await expect(menuButton).toBeFocused();
@@ -674,18 +727,25 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       "International Enterprise Procurement & Custom Engineering Consultation";
     const longCtaLabel = `${longMultiWord} ${longUnbreakable}`;
 
+    const contactPath = localizePath(locale, PATHS_CONFIG.contact);
     const mutationResult = await drawer.evaluate(
       (
         drawerEl,
-        { unbreakable, multiWord, ctaText, expectLanguageSwitcher },
+        {
+          unbreakable,
+          multiWord,
+          ctaText,
+          expectLanguageSwitcher,
+          expectedHref,
+        },
       ) => {
         const navLinks = Array.from(drawerEl.querySelectorAll("nav ul a"));
         for (const [index, link] of navLinks.entries()) {
           link.textContent = index % 2 === 0 ? unbreakable : multiWord;
         }
 
-        const ctaLink = Array.from(drawerEl.querySelectorAll("nav a")).find(
-          (link) => !link.closest("ul"),
+        const ctaLink = drawerEl.querySelector(
+          `nav > div > a[href="${expectedHref}"]`,
         );
         if (ctaLink) {
           ctaLink.textContent = ctaText;
@@ -711,7 +771,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
           for (const option of options) {
             const textNode = option.querySelector("span") ?? option;
             if (textNode === option && option.querySelector("svg")) {
-              // Preserve check icon if raw text node.
+              // 若为纯文本节点，仅替换文本并保留勾选图标。
               const firstChild = option.firstChild;
               if (firstChild) {
                 firstChild.textContent = unbreakable;
@@ -734,6 +794,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         multiWord: longMultiWord,
         ctaText: longCtaLabel,
         expectLanguageSwitcher: HAS_LANGUAGE_SWITCHER,
+        expectedHref: contactPath,
       },
     );
 
