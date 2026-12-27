@@ -181,6 +181,19 @@ describe("icon-contract helper", () => {
       expect(() =>
         assertValidIconResponse("image/x-icon", VALID_ICO_BYTES, "image/png"),
       ).toThrow(/conflicts with served Content-Type/u);
+      // 同一 URL 上的多个声明 type 逐一核对：ICO 别名组合放行，冲突组合失败。
+      expect(
+        assertValidIconResponse("image/vnd.microsoft.icon", VALID_ICO_BYTES, [
+          "image/x-icon",
+          "image/vnd.microsoft.icon",
+        ]),
+      ).toBe("image/vnd.microsoft.icon");
+      expect(() =>
+        assertValidIconResponse("image/png", VALID_PNG_BYTES, [
+          "image/png",
+          "image/svg+xml",
+        ]),
+      ).toThrow(/conflicts with served Content-Type/u);
     });
   });
 
@@ -191,6 +204,8 @@ describe("icon-contract helper", () => {
   <HEAD>
     <!-- <link rel="icon" href="/commented.png" type="image/png"> -->
     <script>const fake = '<link rel="icon" href="/from-script.png">';</script>
+    <style>/* <link rel="icon" href="/from-style.png"> */</style>
+    <template><link rel="icon" href="/from-template.png" type="image/png"></template>
     <link rel="stylesheet" href="/styles.css">
     <link rel="apple-touch-icon" href="/apple.png">
     <link rel="mask-icon" href="/mask.svg">
@@ -203,48 +218,93 @@ describe("icon-contract helper", () => {
   </body>
 </html>`;
 
-      expect(extractIconLinksFromHtml(html)).toEqual([
+      expect(extractIconLinksFromHtml(html, "http://localhost:3000/")).toEqual([
         { href: "/icon.svg?v=1&rev=2", type: "image/svg+xml" },
         { href: "/favicon.ico?build=42", type: "image/x-icon" },
         { href: null, type: "image/png" },
       ]);
     });
 
+    it("does not truncate <head> when a head comment contains a literal </head> sequence", () => {
+      const html = `<!doctype html>
+<html>
+  <head>
+    <!-- comment containing literal </head> before real icon -->
+    <link rel="icon" href="/missing-icon.png">
+  </head>
+  <body>
+    <link rel="icon" href="/body-only.png">
+  </body>
+</html>`;
+
+      expect(extractIconLinksFromHtml(html, "http://localhost:3000/")).toEqual([
+        { href: "/missing-icon.png", type: null },
+      ]);
+    });
+
     it("returns an empty list when no icon link is declared", () => {
       const html =
         '<!doctype html><html><head><link rel="canonical" href="/"></head><body></body></html>';
-      expect(extractIconLinksFromHtml(html)).toEqual([]);
+      expect(extractIconLinksFromHtml(html, "http://localhost:3000/")).toEqual(
+        [],
+      );
     });
   });
 
   describe("resolveIconCheckTargets", () => {
-    it("resolves and deduplicates declared same-origin icon targets while keeping distinct declared types", () => {
+    it("deduplicates valid duplicate hrefs into one network target while preserving all declared types", () => {
       expect(
         resolveIconCheckTargets(
           [
             { href: "/icon.png?v=1", type: "image/png" },
-            { href: "http://localhost:3000/icon.png?v=1", type: "image/png" },
-            { href: "/icon.png?v=1", type: "text/plain" },
-            { href: "/favicon.ico", type: null },
+            { href: "http://localhost:3000/icon.png?v=1", type: "IMAGE/PNG" },
+            { href: "/icon.png?v=1", type: "image/svg+xml" },
+            { href: "/favicon.ico", type: "image/x-icon" },
+            { href: "/favicon.ico", type: "image/vnd.microsoft.icon" },
+            { href: "/plain.ico", type: null },
           ],
           "http://localhost:3000",
         ),
       ).toEqual([
         {
           url: "http://localhost:3000/icon.png?v=1",
-          declaredType: "image/png",
+          declaredTypes: ["image/png", "image/svg+xml"],
         },
         {
-          url: "http://localhost:3000/icon.png?v=1",
-          declaredType: "text/plain",
+          url: "http://localhost:3000/favicon.ico",
+          declaredTypes: ["image/x-icon", "image/vnd.microsoft.icon"],
         },
-        { url: "http://localhost:3000/favicon.ico", declaredType: null },
+        { url: "http://localhost:3000/plain.ico", declaredTypes: [] },
       ]);
+    });
+
+    it("validates every declared link independently before URL deduplication (rejects duplicate href with missing type then empty type='')", () => {
+      // 同一 href 先省略 type 再显式声明 type="" 时，不得被去重掩盖，必须失败。
+      expect(() =>
+        resolveIconCheckTargets(
+          [
+            { href: "/icon.png", type: null },
+            { href: "/icon.png", type: "" },
+          ],
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Unsupported or malformed declared icon link\[type\]/u);
+
+      // 同一 href 先声明合法 type 再声明非法 type 时同样必须失败。
+      expect(() =>
+        resolveIconCheckTargets(
+          [
+            { href: "/icon.png?v=1", type: "image/png" },
+            { href: "/icon.png?v=1", type: "text/plain" },
+          ],
+          "http://localhost:3000",
+        ),
+      ).toThrow(/Unsupported or malformed declared icon link\[type\]/u);
     });
 
     it("falls back to same-origin /favicon.ico when no icon link is declared", () => {
       expect(resolveIconCheckTargets([], "http://localhost:3000")).toEqual([
-        { url: "http://localhost:3000/favicon.ico", declaredType: null },
+        { url: "http://localhost:3000/favicon.ico", declaredTypes: [] },
       ]);
     });
 

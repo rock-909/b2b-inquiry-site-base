@@ -218,21 +218,21 @@ test("declared or fallback site icon serves a valid supported format without ext
 
   // 独立解析页面实际声明的图标（rel 含 icon，如 icon / shortcut icon）；
   // 若页面未声明任何图标链接，则回退校验标准 /favicon.ico。
-  const declaredLinks = extractIconLinksFromHtml(html);
+  const declaredLinks = extractIconLinksFromHtml(html, homeUrl);
   const iconTargets = resolveIconCheckTargets(
     declaredLinks,
     initialServerOrigin,
   );
   expect(iconTargets.length).toBeGreaterThan(0);
 
-  for (const { url: iconUrl, declaredType } of iconTargets) {
+  for (const { url: iconUrl, declaredTypes } of iconTargets) {
     expect(new URL(iconUrl).origin).toBe(initialServerOrigin);
     const response = await request.get(iconUrl, { maxRedirects: 0 });
     expect(response.status()).toBe(200);
     assertValidIconResponse(
       response.headers()["content-type"],
       await response.body(),
-      declaredType,
+      declaredTypes,
     );
   }
 });

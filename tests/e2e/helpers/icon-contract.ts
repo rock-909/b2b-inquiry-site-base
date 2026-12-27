@@ -1,3 +1,4 @@
+import { JSDOM } from "jsdom";
 import {
   normalizeMediaType,
   resolveSameOriginAssetUrl,
@@ -13,7 +14,7 @@ export interface DeclaredIconLink {
 
 export interface IconCheckTarget {
   readonly url: string;
-  readonly declaredType: string | null;
+  readonly declaredTypes: readonly SupportedIconMediaType[];
 }
 
 type IconMediaFamily = "svg" | "png" | "ico";
@@ -26,14 +27,6 @@ const ICO_DIR_ENTRY_SIZE = 16;
 const ICO_TYPE_ICON = 1;
 const ICO_ENTRY_SIZE_OFFSET = 8;
 const ICO_ENTRY_DATA_OFFSET = 12;
-
-const HTML_NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  quot: '"',
-};
 
 const SUPPORTED_ICON_MEDIA_TYPES = new Set<SupportedIconMediaType>([
   "image/svg+xml",
@@ -60,243 +53,46 @@ function getIconMediaFamily(
   return "ico";
 }
 
-function decodeHtmlEntities(value: string): string {
-  return value.replace(
-    /&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/giu,
-    (match, token: string) => {
-      const lower = token.toLowerCase();
-      if (lower.startsWith("#x")) {
-        const codePoint = Number.parseInt(lower.slice(2), 16);
-        return Number.isNaN(codePoint)
-          ? match
-          : String.fromCodePoint(codePoint);
-      }
-      if (lower.startsWith("#")) {
-        const codePoint = Number.parseInt(lower.slice(1), 10);
-        return Number.isNaN(codePoint)
-          ? match
-          : String.fromCodePoint(codePoint);
-      }
-      return HTML_NAMED_ENTITIES[lower] ?? match;
-    },
-  );
-}
-
-function stripDelimitedBlocks(
-  source: string,
-  openToken: string,
-  closeToken: string,
-): string {
-  const lower = source.toLowerCase();
-  let output = "";
-  let cursor = 0;
-
-  while (cursor < source.length) {
-    const start = lower.indexOf(openToken, cursor);
-    if (start === -1) {
-      output += source.slice(cursor);
-      break;
-    }
-    output += source.slice(cursor, start);
-    const end = lower.indexOf(closeToken, start + openToken.length);
-    if (end === -1) {
-      break;
-    }
-    cursor = end + closeToken.length;
+function normalizeDeclaredIconType(
+  declaredType: string,
+): SupportedIconMediaType {
+  const normalizedDeclared = normalizeMediaType(declaredType);
+  if (!isSupportedIconMediaType(normalizedDeclared)) {
+    throw new Error(
+      `Unsupported or malformed declared icon link[type] "${declaredType}" (normalized: "${normalizedDeclared}"). Expected image/svg+xml, image/png, image/x-icon, or image/vnd.microsoft.icon.`,
+    );
   }
-
-  return output;
-}
-
-function extractHeadOrDocument(html: string): string {
-  const lower = html.toLowerCase();
-  const headStart = lower.indexOf("<head");
-  if (headStart === -1) {
-    return html;
-  }
-
-  const nextChar = lower[headStart + 5] ?? "";
-  if (nextChar !== ">" && !/\s/u.test(nextChar)) {
-    return html;
-  }
-
-  const openTagEnd = html.indexOf(">", headStart + 5);
-  if (openTagEnd === -1) {
-    return html;
-  }
-
-  const headClose = lower.indexOf("</head>", openTagEnd + 1);
-  if (headClose === -1) {
-    return html;
-  }
-
-  return html.slice(openTagEnd + 1, headClose);
-}
-
-function findTagCloseIndex(html: string, startIndex: number): number {
-  let quote: '"' | "'" | null = null;
-
-  for (let index = startIndex; index < html.length; index += 1) {
-    const char = html[index];
-    if (quote !== null) {
-      if (char === quote) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char === '"' || char === "'") {
-      quote = char;
-      continue;
-    }
-    if (char === ">") {
-      return index;
-    }
-  }
-
-  return -1;
-}
-
-function skipAsciiWhitespace(source: string, startIndex: number): number {
-  let cursor = startIndex;
-  while (cursor < source.length && /\s/u.test(source[cursor] ?? "")) {
-    cursor += 1;
-  }
-  return cursor;
-}
-
-function readAttributeValue(
-  source: string,
-  startIndex: number,
-): { readonly value: string; readonly nextIndex: number } {
-  const quote = source[startIndex];
-  if (quote === '"' || quote === "'") {
-    const closeIndex = source.indexOf(quote, startIndex + 1);
-    if (closeIndex === -1) {
-      return { value: source.slice(startIndex + 1), nextIndex: source.length };
-    }
-    return {
-      value: source.slice(startIndex + 1, closeIndex),
-      nextIndex: closeIndex + 1,
-    };
-  }
-
-  let end = startIndex;
-  while (end < source.length && !/[\s>]/u.test(source[end] ?? "")) {
-    end += 1;
-  }
-
-  let rawValue = source.slice(startIndex, end);
-  if (end === source.length && rawValue.endsWith("/")) {
-    rawValue = rawValue.slice(0, -1);
-  }
-  return { value: rawValue, nextIndex: end };
-}
-
-function parseLinkAttributes(attributesSource: string): Map<string, string> {
-  const attributes = new Map<string, string>();
-  let cursor = 0;
-
-  while (cursor < attributesSource.length) {
-    cursor = skipAsciiWhitespace(attributesSource, cursor);
-    if (cursor >= attributesSource.length) {
-      break;
-    }
-    if (attributesSource[cursor] === "/") {
-      cursor += 1;
-      continue;
-    }
-
-    const nameStart = cursor;
-    while (
-      cursor < attributesSource.length &&
-      !/[\s=/>]/u.test(attributesSource[cursor] ?? "")
-    ) {
-      cursor += 1;
-    }
-    const name = attributesSource.slice(nameStart, cursor).toLowerCase();
-    if (name.length === 0) {
-      cursor += 1;
-      continue;
-    }
-
-    cursor = skipAsciiWhitespace(attributesSource, cursor);
-    let value = "";
-    if (attributesSource[cursor] === "=") {
-      cursor = skipAsciiWhitespace(attributesSource, cursor + 1);
-      const parsed = readAttributeValue(attributesSource, cursor);
-      value = decodeHtmlEntities(parsed.value);
-      cursor = parsed.nextIndex;
-    }
-
-    if (!attributes.has(name)) {
-      attributes.set(name, value);
-    }
-  }
-
-  return attributes;
+  return normalizedDeclared;
 }
 
 /**
- * 在不加载浏览器与任何子资源的前提下，从静态 HTML 文本解析 `<link rel~="icon">` 声明，
- * 忽略注释、`<script>` 与 `<style>` 中的非标签文本，并保留可选的 `type` 属性与查询串。
+ * 使用惰性 `jsdom`（默认不执行脚本、不抓取任何外部子资源）解析真实 `document.head`
+ * 下的 `<link rel~="icon">` 声明，自动忽略注释、`<script>`、`<style>`、`<body>`
+ * 与 `<template>` 中的内容，并按标准 HTML 语义解码属性与查询串。
  */
-export function extractIconLinksFromHtml(html: string): DeclaredIconLink[] {
-  const headHtml = extractHeadOrDocument(html);
-  const sanitized = stripDelimitedBlocks(
-    stripDelimitedBlocks(
-      stripDelimitedBlocks(headHtml, "<!--", "-->"),
-      "<script",
-      "</script>",
-    ),
-    "<style",
-    "</style>",
-  );
-
-  const lower = sanitized.toLowerCase();
-  const declaredLinks: DeclaredIconLink[] = [];
-  let cursor = 0;
-
-  while (cursor < sanitized.length) {
-    const tagStart = lower.indexOf("<link", cursor);
-    if (tagStart === -1) {
-      break;
+export function extractIconLinksFromHtml(
+  html: string,
+  pageUrl = "http://localhost/",
+): DeclaredIconLink[] {
+  const dom = new JSDOM(html, { url: pageUrl });
+  try {
+    const declaredLinks: DeclaredIconLink[] = [];
+    for (const link of dom.window.document.head.querySelectorAll("link")) {
+      const relTokens = (link.getAttribute("rel") ?? "")
+        .trim()
+        .toLowerCase()
+        .split(/\s+/u);
+      if (relTokens.includes("icon")) {
+        declaredLinks.push({
+          href: link.getAttribute("href"),
+          type: link.getAttribute("type"),
+        });
+      }
     }
-
-    const afterTagName = sanitized[tagStart + 5] ?? "";
-    if (
-      afterTagName !== "" &&
-      afterTagName !== ">" &&
-      afterTagName !== "/" &&
-      !/\s/u.test(afterTagName)
-    ) {
-      cursor = tagStart + 5;
-      continue;
-    }
-
-    const tagClose = findTagCloseIndex(sanitized, tagStart + 5);
-    if (tagClose === -1) {
-      break;
-    }
-
-    const attributes = parseLinkAttributes(
-      sanitized.slice(tagStart + 5, tagClose),
-    );
-    const relTokens = (attributes.get("rel") ?? "")
-      .trim()
-      .toLowerCase()
-      .split(/\s+/u);
-
-    if (relTokens.includes("icon")) {
-      declaredLinks.push({
-        href: attributes.has("href") ? (attributes.get("href") ?? "") : null,
-        type: attributes.has("type") ? (attributes.get("type") ?? "") : null,
-      });
-    }
-
-    cursor = tagClose + 1;
+    return declaredLinks;
+  } finally {
+    dom.window.close();
   }
-
-  return declaredLinks;
 }
 
 function hasValidPngSignature(body: Buffer): boolean {
@@ -419,13 +215,7 @@ function assertDeclaredTypeCompatible(
   declaredType: string,
   actualMediaType: SupportedIconMediaType,
 ): void {
-  const normalizedDeclared = normalizeMediaType(declaredType);
-  if (!isSupportedIconMediaType(normalizedDeclared)) {
-    throw new Error(
-      `Unsupported or malformed declared icon link[type] "${declaredType}" (normalized: "${normalizedDeclared}"). Expected image/svg+xml, image/png, image/x-icon, or image/vnd.microsoft.icon.`,
-    );
-  }
-
+  const normalizedDeclared = normalizeDeclaredIconType(declaredType);
   if (
     getIconMediaFamily(normalizedDeclared) !==
     getIconMediaFamily(actualMediaType)
@@ -438,13 +228,13 @@ function assertDeclaredTypeCompatible(
 
 /**
  * 按严格归一化后的 MIME 类型与对应的真实文件头签名校验站点图标，
- * 支持 SVG、PNG 与 ICO；若 `<link>` 声明了可选的 `type` 属性，则同时校验其为受支持类型
+ * 支持 SVG、PNG 与 ICO；若 `<link>` 声明了一个或多个 `type` 属性，则逐一校验其为受支持类型
  * 且与实际响应 MIME 兼容（允许 ICO 的 `image/x-icon` 与 `image/vnd.microsoft.icon` 别名互认）。
  */
 export function assertValidIconResponse(
   contentType: string | undefined,
   body: Buffer,
-  declaredType?: string | null,
+  declaredTypes?: string | readonly string[] | null,
 ): SupportedIconMediaType {
   const mediaType = normalizeMediaType(contentType);
   if (!isSupportedIconMediaType(mediaType)) {
@@ -459,17 +249,21 @@ export function assertValidIconResponse(
     );
   }
 
-  if (declaredType !== undefined && declaredType !== null) {
-    assertDeclaredTypeCompatible(declaredType, mediaType);
+  if (declaredTypes !== undefined && declaredTypes !== null) {
+    const typesToCheck =
+      typeof declaredTypes === "string" ? [declaredTypes] : declaredTypes;
+    for (const declaredType of typesToCheck) {
+      assertDeclaredTypeCompatible(declaredType, mediaType);
+    }
   }
 
   return mediaType;
 }
 
 /**
- * 解析页面实际声明的图标目标（若页面未声明 `<link rel~="icon">`，则回退检查 `/favicon.ico`），
- * 并在发起请求前强制限定为同源 HTTP(S) URL，保留可选的 `type` 声明且按 `(url, type)` 去重，
- * 确保同一 URL 上互相冲突的 `type` 声明不会被去重吞掉。
+ * 先独立校验每一条已声明的 `<link rel~="icon">`（非空 `href`、同源 HTTP(S) URL、
+ * 显式声明 `type` 时禁止空值与不支持的 MIME），再按 URL 合并网络请求并保留该 URL 上
+ * 所有已声明的 `type`，供抓取响应后逐一核对；仅当页面未声明任何图标链接时回退检查 `/favicon.ico`。
  */
 export function resolveIconCheckTargets(
   declaredLinks: readonly DeclaredIconLink[],
@@ -479,26 +273,33 @@ export function resolveIconCheckTargets(
     return [
       {
         url: resolveSameOriginAssetUrl("/favicon.ico", allowedOrigin),
-        declaredType: null,
+        declaredTypes: [],
       },
     ];
   }
 
-  const seen = new Set<string>();
-  const targets: IconCheckTarget[] = [];
+  const targetsByUrl = new Map<string, Set<SupportedIconMediaType>>();
 
   for (const { href, type } of declaredLinks) {
     if (href === null || href.trim().length === 0) {
       throw new Error("Declared icon <link> href must not be empty.");
     }
     const url = resolveSameOriginAssetUrl(href, allowedOrigin);
-    const dedupeKey = `${url}\0${type ?? ""}`;
-    if (seen.has(dedupeKey)) {
-      continue;
+    const normalizedType =
+      type === null ? null : normalizeDeclaredIconType(type);
+
+    let declaredTypes = targetsByUrl.get(url);
+    if (declaredTypes === undefined) {
+      declaredTypes = new Set<SupportedIconMediaType>();
+      targetsByUrl.set(url, declaredTypes);
     }
-    seen.add(dedupeKey);
-    targets.push({ url, declaredType: type });
+    if (normalizedType !== null) {
+      declaredTypes.add(normalizedType);
+    }
   }
 
-  return targets;
+  return Array.from(targetsByUrl, ([url, types]) => ({
+    url,
+    declaredTypes: [...types],
+  }));
 }
