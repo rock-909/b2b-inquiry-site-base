@@ -17,7 +17,7 @@ export function MobileNavigationFallback({
       data-testid="header-mobile-navigation-fallback"
     >
       <summary
-        className="relative inline-flex size-10 cursor-pointer list-none items-center justify-center rounded-[var(--control-radius)] text-foreground transition-colors duration-150 ease-out hover:bg-muted [&::-webkit-details-marker]:hidden"
+        className="relative inline-flex size-[min(2.5rem,44px)] cursor-pointer list-none items-center justify-center rounded-[var(--control-radius)] text-foreground transition-colors duration-150 ease-out hover:bg-muted [&::-webkit-details-marker]:hidden"
         aria-controls="mobile-navigation"
         data-testid="header-mobile-menu-button"
         onClick={onActivate}

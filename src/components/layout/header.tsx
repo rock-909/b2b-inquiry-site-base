@@ -56,7 +56,7 @@ export function Header({
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-50 w-full border-b border-border bg-background/80 pt-[env(safe-area-inset-top,0px)] backdrop-blur-md has-[[data-nav-panel]:not([hidden])]:bg-background print:static print:bg-transparent print:backdrop-blur-none">
-      <div className="mx-auto max-w-site px-6">
+      <div className="mx-auto max-w-site px-[min(1.5rem,24px)] lg:px-6">
         <div className="header-nav-layout">
           {/* Left section: Logo */}
           <div className="header-nav-left">
@@ -150,7 +150,10 @@ function HeaderUtilityControls({
           href={contactHref}
           prefetch={false}
           data-testid="header-mobile-cta"
-          className={HEADER_CTA_CLASS}
+          className={cn(
+            HEADER_CTA_CLASS,
+            "px-[min(0.75rem,12px)] py-[min(0.375rem,6px)]",
+          )}
         >
           <span data-testid="header-mobile-contact-label" translate="no">
             {contactSalesLabel}
@@ -163,7 +166,7 @@ function HeaderUtilityControls({
           <LanguageToggleIsland ariaLabel={languageAriaLabel} locale={locale} />
         </div>
       ) : null}
-      <div className="header-mobile-only h-10 w-10 shrink-0">
+      <div className="header-mobile-only size-[min(2.5rem,44px)] shrink-0">
         <MobileNavigationIsland
           languageSwitcher={mobileLanguageSwitcher}
           openMenuLabel={openMenuLabel}

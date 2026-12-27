@@ -60,7 +60,7 @@ function MobileMenuButton({
     <Button
       variant="ghost"
       size="icon"
-      className={cn("relative", className)}
+      className={cn("relative size-[min(2.5rem,44px)]", className)}
       aria-expanded={isOpen}
       data-testid="header-mobile-menu-button"
       onClick={onClick}
