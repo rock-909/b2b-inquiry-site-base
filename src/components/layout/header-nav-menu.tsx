@@ -49,7 +49,7 @@ const HOVER_OPEN_DELAY_MS = 100;
 const HOVER_CLOSE_DELAY_MS = 150;
 
 const TOP_ITEM_CLASS =
-  "relative inline-flex h-8 items-center rounded-[var(--control-radius)] px-3 text-sm font-medium text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground";
+  "relative inline-flex min-h-8 max-w-full items-center rounded-[var(--control-radius)] px-3 py-1 text-left text-sm font-medium text-muted-foreground [overflow-wrap:anywhere] transition-colors duration-150 ease-out hover:text-foreground";
 
 const SUB_LINK_CLASS =
   "group inline-flex items-center gap-1 rounded-sm text-xl leading-8 font-normal text-foreground";

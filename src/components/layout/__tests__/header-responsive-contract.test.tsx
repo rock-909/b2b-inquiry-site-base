@@ -106,14 +106,18 @@ describe("Header responsive derived-site contract", () => {
       SYNTHETIC_FIVE_NAV_ITEMS.map((item) => item.label),
     );
 
-    // Desktop CTA remains single-line and non-shrinking.
+    // Desktop CTA stays single-line when space allows and wraps cleanly when constrained (e.g. 200% zoom).
     const desktopCta = screen.getByTestId("header-cta");
     expect(desktopCta).toHaveTextContent(SYNTHETIC_LONG_CTA);
     expect(desktopCta).toHaveClass(
       "header-cta-desktop-only",
-      "shrink-0",
-      "whitespace-nowrap",
+      "max-w-full",
+      "whitespace-normal",
+      "[overflow-wrap:anywhere]",
+      "min-h-[var(--button-height-sm)]",
     );
+    expect(desktopCta).not.toHaveClass("whitespace-nowrap");
+    expect(desktopCta).not.toHaveClass("shrink-0");
 
     // Mobile CTA wrapper allows shrinking (min-w-0) and CTA allows wrapping without fixed height.
     const mobileCtaWrapper = screen.getByTestId("header-mobile-cta-wrapper");
