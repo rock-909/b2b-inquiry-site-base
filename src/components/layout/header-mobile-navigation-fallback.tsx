@@ -47,7 +47,7 @@ export function MobileNavigationFallback({
       {children ? (
         <div
           id="mobile-navigation"
-          className="absolute top-full right-0 z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg"
+          className="absolute top-full right-0 z-50 mt-2 max-h-[calc(100dvh-var(--header-height)-var(--header-panel-top-offset,0px)-env(safe-area-inset-top,0px)-1rem)] w-[min(20rem,calc(100vw-2rem))] scroll-py-3 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg"
           data-testid="header-mobile-navigation-fallback-panel"
         >
           {children}
