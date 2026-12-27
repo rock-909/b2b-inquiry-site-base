@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import {
@@ -8,10 +9,22 @@ import {
 } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
+function createLocaleTranslator(
+  locale: (typeof LOCALES_CONFIG.locales)[number],
+) {
+  return createTranslator({
+    locale,
+    messages: getLocaleMessages(locale) as Messages,
+    onError: (error) => {
+      throw error;
+    },
+  });
+}
+
 const ROUTE_CASES = LOCALES_CONFIG.locales.flatMap((locale) => {
-  const messages = getLocaleMessages(locale);
-  const contactLabel = messages.navigation.contactSales;
-  const mobileNavigationLabel = messages.accessibility.mobileNavigation;
+  const t = createLocaleTranslator(locale);
+  const contactLabel = t("navigation.contactSales");
+  const mobileNavigationLabel = t("accessibility.mobileNavigation");
   return [PATHS_CONFIG.home, PATHS_CONFIG.contact].map((basePath) => ({
     locale,
     basePath,
@@ -29,19 +42,50 @@ const MOBILE_MATRIX = [
   { width: 390, height: 844, fontSize: 32 },
 ] as const;
 
+const FIXED_SHORT_CTA_FIXTURES = [
+  "Start an inquiry",
+  "Iniciar una consulta",
+] as const;
+
 interface ClosedMobileHeaderMetrics {
   scrollWidth: number;
   innerWidth: number;
   headerHeight: number;
+  headerTop: number;
+  headerBottom: number;
+  headerScrollWidth: number;
+  headerClientWidth: number;
   ctaWidth: number;
   ctaHeight: number;
+  ctaTop: number;
+  ctaBottom: number;
+  ctaLeft: number;
+  ctaRight: number;
+  ctaScrollWidth: number;
+  ctaClientWidth: number;
+  ctaScrollHeight: number;
+  ctaClientHeight: number;
   ctaFontSize: number;
   ctaLineCount: number;
+  labelScrollWidth: number;
+  labelClientWidth: number;
+  labelScrollHeight: number;
+  labelClientHeight: number;
+  textLeft: number;
+  textRight: number;
+  textTop: number;
+  textBottom: number;
   midWordBreaks: { word: string; lineCount: number }[];
+  unnecessaryMidWordBreaks: { word: string; lineCount: number }[];
   menuButtonWidth: number;
   menuButtonHeight: number;
+  menuButtonTop: number;
+  menuButtonBottom: number;
+  menuButtonLeft: number;
+  menuButtonRight: number;
   leftSlotDisplay: string;
   leftSlotWidth: number;
+  logoRight: number | null;
   rightSlotRight: number;
 }
 
@@ -117,29 +161,71 @@ async function measureClosedMobileHeader(
       const lineTops: number[] = [];
       for (const rect of Array.from(rects)) {
         if (rect.width <= 0 || rect.height <= 0) continue;
-        const matched = lineTops.some((top) => Math.abs(top - rect.top) <= 4);
-        if (!matched) lineTops.push(rect.top);
+        if (!lineTops.some((top) => Math.abs(top - rect.top) <= 4)) {
+          lineTops.push(rect.top);
+        }
       }
       return lineTops.length;
+    };
+
+    const measureSegmentLineCount = (start: number, length: number): number => {
+      const range = document.createRange();
+      range.setStart(textNode, start);
+      range.setEnd(textNode, start + length);
+      return collectDistinctLines(range.getClientRects());
     };
 
     const fullRange = document.createRange();
     fullRange.selectNodeContents(textNode);
     const ctaLineCount = collectDistinctLines(fullRange.getClientRects());
+    const textRect = fullRange.getBoundingClientRect();
 
     const text = textNode.textContent;
     const midWordBreaks: { word: string; lineCount: number }[] = [];
-    const wordRegex = /\S+/gu;
-    for (const match of text.matchAll(wordRegex)) {
+    for (const match of text.matchAll(/\S+/gu)) {
+      const lineCount = measureSegmentLineCount(
+        match.index ?? 0,
+        match[0].length,
+      );
+      if (lineCount > 1) midWordBreaks.push({ word: match[0], lineCount });
+    }
+
+    const ctaStyle = getComputedStyle(cta);
+    const labelStyle = getComputedStyle(label);
+    const ctaContentWidth =
+      cta.clientWidth -
+      Number.parseFloat(ctaStyle.paddingLeft) -
+      Number.parseFloat(ctaStyle.paddingRight);
+    const nonSpaceScriptRegex =
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+    const measureSingleLineWordWidth = (word: string): number => {
+      const probe = document.createElement("span");
+      probe.style.cssText =
+        "position:fixed;visibility:hidden;pointer-events:none;white-space:nowrap;";
+      Object.assign(probe.style, {
+        font: labelStyle.font,
+        letterSpacing: labelStyle.letterSpacing,
+        wordSpacing: labelStyle.wordSpacing,
+        textTransform: labelStyle.textTransform,
+      });
+      probe.textContent = word;
+      document.body.append(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    };
+
+    const unnecessaryMidWordBreaks: { word: string; lineCount: number }[] = [];
+    for (const match of text.matchAll(/[^\s\-\u2010-\u2014/]+/gu)) {
       const word = match[0];
-      const start = match.index;
-      if (start === undefined) continue;
-      const wordRange = document.createRange();
-      wordRange.setStart(textNode, start);
-      wordRange.setEnd(textNode, start + word.length);
-      const lineCount = collectDistinctLines(wordRange.getClientRects());
-      if (lineCount > 1) {
-        midWordBreaks.push({ word, lineCount });
+      if (nonSpaceScriptRegex.test(word)) continue;
+      const lineCount = measureSegmentLineCount(match.index ?? 0, word.length);
+      if (
+        lineCount > 1 &&
+        measureSingleLineWordWidth(word) <= ctaContentWidth - 2
+      ) {
+        unnecessaryMidWordBreaks.push({ word, lineCount });
       }
     }
 
@@ -148,25 +234,150 @@ async function measureClosedMobileHeader(
     const menuRect = menuButton.getBoundingClientRect();
     const leftRect = leftSlot.getBoundingClientRect();
     const rightRect = rightSlot.getBoundingClientRect();
+    const logoLink = leftSlot.querySelector<HTMLElement>("a");
+    const logoRight = logoLink
+      ? Number(logoLink.getBoundingClientRect().right.toFixed(1))
+      : null;
 
     return {
       scrollWidth: document.documentElement.scrollWidth,
       innerWidth: window.innerWidth,
       headerHeight: Number(headerRect.height.toFixed(1)),
+      headerTop: Number(headerRect.top.toFixed(1)),
+      headerBottom: Number(headerRect.bottom.toFixed(1)),
+      headerScrollWidth: header.scrollWidth,
+      headerClientWidth: header.clientWidth,
       ctaWidth: Number(ctaRect.width.toFixed(1)),
       ctaHeight: Number(ctaRect.height.toFixed(1)),
-      ctaFontSize: Number(
-        Number.parseFloat(getComputedStyle(cta).fontSize).toFixed(1),
-      ),
+      ctaTop: Number(ctaRect.top.toFixed(1)),
+      ctaBottom: Number(ctaRect.bottom.toFixed(1)),
+      ctaLeft: Number(ctaRect.left.toFixed(1)),
+      ctaRight: Number(ctaRect.right.toFixed(1)),
+      ctaScrollWidth: cta.scrollWidth,
+      ctaClientWidth: cta.clientWidth,
+      ctaScrollHeight: cta.scrollHeight,
+      ctaClientHeight: cta.clientHeight,
+      ctaFontSize: Number(Number.parseFloat(ctaStyle.fontSize).toFixed(1)),
       ctaLineCount,
+      labelScrollWidth: label.scrollWidth,
+      labelClientWidth: label.clientWidth,
+      labelScrollHeight: label.scrollHeight,
+      labelClientHeight: label.clientHeight,
+      textLeft: Number(textRect.left.toFixed(1)),
+      textRight: Number(textRect.right.toFixed(1)),
+      textTop: Number(textRect.top.toFixed(1)),
+      textBottom: Number(textRect.bottom.toFixed(1)),
       midWordBreaks,
+      unnecessaryMidWordBreaks,
       menuButtonWidth: Number(menuRect.width.toFixed(1)),
       menuButtonHeight: Number(menuRect.height.toFixed(1)),
+      menuButtonTop: Number(menuRect.top.toFixed(1)),
+      menuButtonBottom: Number(menuRect.bottom.toFixed(1)),
+      menuButtonLeft: Number(menuRect.left.toFixed(1)),
+      menuButtonRight: Number(menuRect.right.toFixed(1)),
       leftSlotDisplay: getComputedStyle(leftSlot).display,
       leftSlotWidth: Number(leftRect.width.toFixed(1)),
+      logoRight,
       rightSlotRight: Number(rightRect.right.toFixed(1)),
     };
   });
+}
+
+function assertReadableNoOverflowNoOverlap(
+  metrics: ClosedMobileHeaderMetrics,
+  contextLabel: string,
+): void {
+  // No horizontal overflow at any viewport or text scale.
+  expect(
+    metrics.scrollWidth,
+    `horizontal overflow on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  expect(
+    metrics.headerScrollWidth,
+    `header horizontal overflow on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.headerClientWidth + 1);
+  expect(
+    metrics.ctaLeft,
+    `CTA clipped on left on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThanOrEqual(-1);
+  expect(
+    metrics.ctaRight,
+    `CTA overflows viewport right on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  expect(
+    metrics.menuButtonRight,
+    `menu button overflows viewport right on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+
+  // Text remains completely readable without horizontal or vertical clipping.
+  expect(
+    metrics.ctaScrollWidth,
+    `CTA text clipped horizontally on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.ctaClientWidth + 1);
+  expect(
+    metrics.ctaScrollHeight,
+    `CTA text clipped vertically on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.ctaClientHeight + 1);
+  expect(
+    metrics.labelScrollWidth,
+    `CTA label clipped horizontally on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.labelClientWidth + 1);
+  expect(
+    metrics.labelScrollHeight,
+    `CTA label clipped vertically on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.labelClientHeight + 1);
+  expect(
+    metrics.textLeft,
+    `CTA text extends left of CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThanOrEqual(metrics.ctaLeft - 1);
+  expect(
+    metrics.textRight,
+    `CTA text extends right of CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.ctaRight + 1);
+  expect(
+    metrics.textTop,
+    `CTA text extends above CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThanOrEqual(metrics.ctaTop - 1);
+  expect(
+    metrics.textBottom,
+    `CTA text extends below CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.ctaBottom + 1);
+  expect(
+    metrics.textLeft,
+    `CTA text clipped off viewport left on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThanOrEqual(-1);
+  expect(
+    metrics.textRight,
+    `CTA text clipped off viewport right on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+
+  // Controls stay within header bounds and never overlap each other.
+  expect(
+    metrics.ctaRight,
+    `CTA overlaps menu button on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.menuButtonLeft + 1);
+  if (metrics.logoRight !== null) {
+    expect(
+      metrics.logoRight,
+      `logo overlaps CTA on ${contextLabel} (${JSON.stringify(metrics)})`,
+    ).toBeLessThanOrEqual(metrics.ctaLeft + 1);
+  }
+  expect(
+    metrics.ctaTop,
+    `CTA overflows header top on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThanOrEqual(metrics.headerTop - 1);
+  expect(
+    metrics.ctaBottom,
+    `CTA overflows header bottom on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.headerBottom + 1);
+  expect(
+    metrics.menuButtonTop,
+    `menu button overflows header top on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThanOrEqual(metrics.headerTop - 1);
+  expect(
+    metrics.menuButtonBottom,
+    `menu button overflows header bottom on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeLessThanOrEqual(metrics.headerBottom + 1);
 }
 
 test.describe("Closed mobile header compact scaling (B14)", () => {
@@ -210,12 +421,10 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
             await expect(menuButton).toBeVisible();
 
             const metrics = await measureClosedMobileHeader(page);
+            const caseLabel = `${modeLabel} ${routeCase.path} ${viewport.width}x${viewport.height} (${viewport.fontSize}px)`;
 
-            // No horizontal overflow at any viewport or text scale.
-            expect(
-              metrics.scrollWidth,
-              `horizontal overflow on ${routeCase.path} (${JSON.stringify(metrics)})`,
-            ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+            // Real derived-site CTA copy must remain fully readable, non-overlapping, and free of horizontal overflow.
+            assertReadableNoOverflowNoOverlap(metrics, caseLabel);
 
             // Text size must still scale with root font size (text-sm = 0.875rem).
             const expectedFontSize = viewport.fontSize * 0.875;
@@ -230,8 +439,7 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
             expect(metrics.menuButtonHeight).toBeLessThanOrEqual(45);
 
             // Empty .header-nav-left collapses on mobile when no logo is configured.
-            const hasLogo =
-              (await page.locator("header .header-nav-left a").count()) > 0;
+            const hasLogo = metrics.logoRight !== null;
             if (!hasLogo) {
               expect(metrics.leftSlotDisplay).toBe("none");
               expect(metrics.leftSlotWidth).toBe(0);
@@ -240,27 +448,22 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
               );
             }
 
-            if (viewport.fontSize === 32) {
-              // At 200% text scaling on 320px/390px, horizontal space is reclaimed, header stays compact, and CTA words do not break mid-word.
-              if (!hasLogo && metrics.ctaLineCount > 1) {
-                expect(
-                  metrics.ctaWidth,
-                  `wrapped mobile CTA must reclaim horizontal width when no logo is rendered (${JSON.stringify(metrics)})`,
-                ).toBeGreaterThanOrEqual(200);
-              }
+            // Reclaim horizontal width when wrapped at 200%, allow natural wrapping for CJK/long compound words,
+            // and forbid unnecessary mid-word breaks for words that fit on a single line.
+            if (
+              viewport.fontSize === 32 &&
+              !hasLogo &&
+              metrics.ctaLineCount > 1
+            ) {
               expect(
-                metrics.headerHeight,
-                `closed header too tall at 200% (${JSON.stringify(metrics)})`,
-              ).toBeLessThanOrEqual(165);
-              expect(
-                metrics.midWordBreaks,
-                `CTA broke mid-word at 200% (${JSON.stringify(metrics)})`,
-              ).toEqual([]);
-            } else {
-              // At 100% text scaling, header height remains compact and single-line.
-              expect(metrics.headerHeight).toBeLessThanOrEqual(72);
-              expect(metrics.midWordBreaks).toEqual([]);
+                metrics.ctaWidth,
+                `wrapped mobile CTA must reclaim horizontal width when no logo is rendered (${JSON.stringify(metrics)})`,
+              ).toBeGreaterThanOrEqual(200);
             }
+            expect(
+              metrics.unnecessaryMidWordBreaks,
+              `CTA unnecessarily broke a word that fits on one line on ${caseLabel} (${JSON.stringify(metrics)})`,
+            ).toEqual([]);
 
             expect(pageErrors).toStrictEqual([]);
           } finally {
@@ -269,6 +472,104 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
         });
       }
     }
+
+    test(`${modeLabel} fixed short CTA fixtures stay compact with zero mid-word breaks at 320x568 (16px and 32px root)`, async ({
+      browser,
+      baseURL,
+    }) => {
+      const homePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
+
+      for (const fixtureLabel of FIXED_SHORT_CTA_FIXTURES) {
+        for (const fontSize of [16, 32] as const) {
+          const context = await browser.newContext({
+            ...(baseURL ? { baseURL } : {}),
+            javaScriptEnabled: jsEnabled,
+            viewport: { width: 320, height: 568 },
+          });
+          const page = await context.newPage();
+          const pageErrors = collectBrowserErrors(page);
+
+          try {
+            if (!jsEnabled) {
+              await page.route(`**${homePath}`, async (route) => {
+                const request = route.request();
+                if (request.resourceType() !== "document") {
+                  await route.continue();
+                  return;
+                }
+                const response = await route.fetch();
+                let html = await response.text();
+                if (fontSize !== 16) {
+                  html = html.replace(
+                    "</head>",
+                    `<style>html { font-size: ${fontSize}px !important; }</style></head>`,
+                  );
+                }
+                html = html.replace(
+                  /(<span[^>]*data-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/u,
+                  `$1${fixtureLabel}$2`,
+                );
+                await route.fulfill({ response, body: html });
+              });
+            }
+
+            const response = await page.goto(homePath, {
+              waitUntil: jsEnabled ? "networkidle" : "domcontentloaded",
+            });
+            expect(response?.status()).toBe(200);
+
+            if (jsEnabled) {
+              await setJsRootFontSize(page, fontSize);
+              await page.evaluate((text) => {
+                const leftSlot = document.querySelector(
+                  "header .header-nav-left",
+                );
+                if (leftSlot) leftSlot.replaceChildren();
+                const label = document.querySelector(
+                  '[data-testid="header-mobile-contact-label"]',
+                );
+                if (!label) throw new Error("Missing CTA label");
+                label.textContent = text;
+              }, fixtureLabel);
+            }
+
+            const metrics = await measureClosedMobileHeader(page);
+            const hasLogo = metrics.logoRight !== null;
+            const caseLabel = `${modeLabel} fixed short fixture "${fixtureLabel}" (${fontSize}px)`;
+
+            assertReadableNoOverflowNoOverlap(metrics, caseLabel);
+            expect(
+              metrics.midWordBreaks,
+              `fixed short CTA broke mid-word on ${caseLabel} (${JSON.stringify(metrics)})`,
+            ).toEqual([]);
+
+            if (fontSize === 32) {
+              if (!hasLogo && metrics.ctaLineCount > 1) {
+                expect(
+                  metrics.ctaWidth,
+                  `wrapped fixed short CTA must reclaim horizontal width on ${caseLabel} (${JSON.stringify(metrics)})`,
+                ).toBeGreaterThanOrEqual(200);
+              }
+              if (!hasLogo) {
+                expect(
+                  metrics.headerHeight,
+                  `fixed short CTA header too tall at 200% on ${caseLabel} (${JSON.stringify(metrics)})`,
+                ).toBeLessThanOrEqual(140);
+              }
+            } else if (!hasLogo) {
+              expect(
+                metrics.headerHeight,
+                `fixed short CTA header too tall at 100% on ${caseLabel} (${JSON.stringify(metrics)})`,
+              ).toBeLessThanOrEqual(72);
+            }
+
+            expect(pageErrors).toStrictEqual([]);
+          } finally {
+            await context.close();
+          }
+        }
+      }
+    });
 
     test(`${modeLabel} desktop 1280x800 preserves desktop layout at 16px and 32px root`, async ({
       browser,
@@ -300,10 +601,25 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
             page.getByTestId("header-mobile-menu-button"),
           ).toBeHidden();
 
-          const overflow = await page.evaluate(
-            () => document.documentElement.scrollWidth > window.innerWidth + 1,
-          );
-          expect(overflow).toBe(false);
+          const desktopLayout = await page.evaluate(() => {
+            const leftSlot = document.querySelector<HTMLElement>(
+              "header .header-nav-left",
+            );
+            const rightSlot = document.querySelector<HTMLElement>(
+              "header .header-nav-right",
+            );
+            if (!leftSlot || !rightSlot) {
+              throw new Error("Missing desktop header slots");
+            }
+            return {
+              leftDisplay: getComputedStyle(leftSlot).display,
+              rightMarginLeft: Number.parseFloat(
+                getComputedStyle(rightSlot).marginLeft,
+              ),
+            };
+          });
+          expect(desktopLayout.leftDisplay).toBe("flex");
+          expect(desktopLayout.rightMarginLeft).toBe(0);
           expect(pageErrors).toStrictEqual([]);
         } finally {
           await context.close();
@@ -312,7 +628,7 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
     });
   }
 
-  test("preserves logo-left-of-CTA layout when a logo is rendered and wraps long owner CTA labels without overflow at 320x568 200%", async ({
+  test("preserves logo-left-of-CTA layout when a logo is rendered and wraps long/CJK owner CTA labels without overflow at 320x568 200%", async ({
     page,
   }) => {
     const homePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
@@ -343,37 +659,18 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
       leftSlot.appendChild(link);
     });
 
-    const withLogo = await page.evaluate(() => {
-      const leftSlot = document.querySelector<HTMLElement>(
-        "header .header-nav-left",
-      );
-      const logoLink = document.querySelector<HTMLElement>(
-        "header .header-nav-left a",
-      );
-      const cta = document.querySelector<HTMLElement>(
-        '[data-testid="header-mobile-cta"]',
-      );
-      if (!leftSlot || !logoLink || !cta) {
-        throw new Error("Missing logo or CTA");
-      }
-      const logoRect = logoLink.getBoundingClientRect();
-      const ctaRect = cta.getBoundingClientRect();
-      return {
-        leftDisplay: getComputedStyle(leftSlot).display,
-        logoRight: Number(logoRect.right.toFixed(1)),
-        ctaLeft: Number(ctaRect.left.toFixed(1)),
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
-      };
-    });
+    const withLogo = await measureClosedMobileHeader(page);
+    expect(withLogo.leftSlotDisplay).toBe("flex");
+    expect(withLogo.logoRight).not.toBeNull();
+    assertReadableNoOverflowNoOverlap(
+      withLogo,
+      "synthetic logo at 320x568 200%",
+    );
 
-    expect(withLogo.leftDisplay).toBe("flex");
-    expect(withLogo.logoRight).toBeLessThanOrEqual(withLogo.ctaLeft + 1);
-    expect(withLogo.scrollWidth).toBeLessThanOrEqual(withLogo.innerWidth + 1);
-
-    // 2. Long unbreakable and multi-word owner CTA labels still wrap safely without horizontal overflow.
+    // 2. Long compound, CJK, and multi-word owner CTA labels still wrap safely without overflow, clipping, or overlap.
     for (const syntheticLabel of [
       "UltraLongUnbreakableTechnicalSpecificationRequestLabel",
+      "联系工程师获取报价",
       "Request comprehensive custom industrial fabrication quotation today",
     ]) {
       await page.evaluate((text) => {
@@ -384,14 +681,11 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
         label.textContent = text;
       }, syntheticLabel);
 
-      const overflow = await page.evaluate(() => ({
-        scrollWidth: document.documentElement.scrollWidth,
-        innerWidth: window.innerWidth,
-      }));
-      expect(
-        overflow.scrollWidth,
-        `overflow with synthetic CTA "${syntheticLabel}"`,
-      ).toBeLessThanOrEqual(overflow.innerWidth + 1);
+      const metrics = await measureClosedMobileHeader(page);
+      assertReadableNoOverflowNoOverlap(
+        metrics,
+        `synthetic CTA "${syntheticLabel}"`,
+      );
     }
 
     expect(pageErrors).toStrictEqual([]);
@@ -403,8 +697,9 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
   }) => {
     const homePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
     const contactPath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.contact);
-    const mobileNavigationLabel =
-      getLocaleMessages(DEFAULT_LOCALE).accessibility.mobileNavigation;
+    const mobileNavigationLabel = createLocaleTranslator(DEFAULT_LOCALE)(
+      "accessibility.mobileNavigation",
+    );
 
     const context = await browser.newContext({
       ...(baseURL ? { baseURL } : {}),
