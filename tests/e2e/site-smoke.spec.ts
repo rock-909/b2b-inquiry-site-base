@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { createTranslator, type Messages } from "next-intl";
+import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
+import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { verifyLocalDownloadLinks } from "./helpers/local-download-links";
 import {
   DEFAULT_LOCALE,
   getLocaleMessages,
+  getSitePageCases,
   SITE_PAGE_CASES,
 } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
@@ -73,4 +77,54 @@ test.describe("router prefetch", () => {
       expect(rscRequests).toStrictEqual([]);
     });
   }
+});
+
+const REGISTERED_STATIC_PATHS = PUBLIC_STATIC_PAGE_DEFINITIONS.map(
+  ({ path }) => path,
+);
+const LOCALIZED_SITE_PATHS = LOCALES_CONFIG.locales.flatMap((locale) =>
+  getSitePageCases(locale).map(([path]) => path),
+);
+
+// 仅检查各配置语种已注册页面主内容区真实渲染出的本地下载链接，不虚构文件、不放行跨源请求。
+test.describe("local download links", () => {
+  test("rendered local download links across configured locales resolve on the local server", async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const allowedOrigin = new URL(baseURL ?? "http://localhost:3000").origin;
+
+    for (const path of LOCALIZED_SITE_PATHS) {
+      const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+      expect(response?.status(), `${path} should return HTTP 200`).toBe(200);
+
+      const links = await page
+        .locator("#main-content a[href]")
+        .evaluateAll((elements) =>
+          elements.map((element) => ({
+            href: element.getAttribute("href"),
+            hasDownloadAttribute: element.hasAttribute("download"),
+          })),
+        );
+
+      await verifyLocalDownloadLinks({
+        links,
+        pageUrl: page.url(),
+        allowedOrigin,
+        registeredPaths: REGISTERED_STATIC_PATHS,
+        locales: LOCALES_CONFIG.locales,
+        probe: async (url, method) => {
+          const probeResponse = await request.fetch(url, {
+            method,
+            maxRedirects: 0,
+          });
+          return {
+            status: probeResponse.status(),
+            location: probeResponse.headers().location ?? null,
+          };
+        },
+      });
+    }
+  });
 });
