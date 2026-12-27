@@ -1,14 +1,19 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- 仅写入 OS 临时隔离构建目录内的测试配置与词典 */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import {
+  CONSENT_STORAGE_KEY,
+  CONSENT_VERSION,
+} from "@/lib/cookie-consent/types";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
 import {
   prepareTurnstileLiveBuild,
   resolveInstalledNextCli,
+  writeIsolatedBuildFile,
   type TurnstileLiveBuildHandle,
 } from "./helpers/turnstile-live-build";
 import { DEFAULT_LOCALE, localizePath, SECOND_LOCALE } from "./site-page-cases";
@@ -27,10 +32,16 @@ const DESKTOP_VIEWPORTS = [
 
 const FONT_ROOTS = [16, 32] as const;
 
+const GROUP_LINK_COUNT = 18;
+
 const LONG_CTA_ICU_BY_LOCALE = {
   default: "Request technical quotation & ''B2B'' spec sheet",
   secondary: "Solicitar presupuesto técnico y cotización ''B2B''",
 } as const;
+
+function padIndex(index: number): string {
+  return String(index).padStart(2, "0");
+}
 
 interface RectBox {
   label: string;
@@ -86,24 +97,97 @@ async function waitForServerReady(baseUrl: string, timeoutMs = 45_000) {
 
 function writeDerivedHeaderFixture(buildRoot: string): void {
   const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="32" viewBox="0 0 140 32"><rect width="140" height="32" rx="4" fill="#1d4ed8"/><text x="70" y="21" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold">ACME IND.</text></svg>\n`;
-  writeFileSync(
-    join(buildRoot, "public", "synthetic-logo-140x32.svg"),
+  writeIsolatedBuildFile(
+    buildRoot,
+    join("public", "synthetic-logo-140x32.svg"),
     logoSvg,
-    "utf8",
   );
 
-  const siteConfigPath = join(buildRoot, "src", "config", "single-site.ts");
-  const siteConfigSource = readFileSync(siteConfigPath, "utf8");
-  const updatedSiteConfig = siteConfigSource.replace(
-    'favicon: "/icon.svg",',
-    `favicon: "/icon.svg",\n    logo: { status: "ready", horizontal: "/synthetic-logo-140x32.svg", width: 140, height: 32 },`,
+  // 通过独立配置叠加层覆写 brandAssets.logo，不匹配模板字面量（兼容自定义 favicon 与已有 ready logo 的合法派生站）。
+  const siteConfigSource = readFileSync(
+    join(buildRoot, "src", "config", "single-site.ts"),
+    "utf8",
   );
-  if (updatedSiteConfig === siteConfigSource) {
-    throw new Error(
-      "Failed to inject 140x32 logo into single-site.ts fixture config",
-    );
+  writeIsolatedBuildFile(
+    buildRoot,
+    join("src", "config", "single-site.fixture-base.ts"),
+    siteConfigSource,
+  );
+  const siteConfigOverlay = `import {
+  SINGLE_SITE_CONFIG as BASE_SITE_CONFIG,
+  SINGLE_SITE_FOOTER_COLUMNS,
+  type SiteConfig,
+} from "./single-site.fixture-base";
+import {
+  assertLogoFileExists,
+  assertValidSiteConfig,
+} from "@/config/site-config-schema";
+import { getPublicRuntimeEnvString } from "@/lib/public-runtime-env";
+
+export type {
+  CompanyInfo,
+  ContactInfo,
+  SiteConfig,
+  SiteNavigationItem,
+  SiteSeoConfig,
+  SocialLinks,
+} from "./single-site.fixture-base";
+export { SINGLE_SITE_FOOTER_COLUMNS };
+
+const fixtureSiteConfig: SiteConfig = {
+  ...BASE_SITE_CONFIG,
+  brandAssets: {
+    ...BASE_SITE_CONFIG.brandAssets,
+    logo: {
+      status: "ready",
+      horizontal: "/synthetic-logo-140x32.svg",
+      width: 140,
+      height: 32,
+    },
+  },
+};
+
+assertValidSiteConfig(fixtureSiteConfig);
+const publicAssetPathsJson = getPublicRuntimeEnvString("PUBLIC_ASSET_PATHS");
+assertLogoFileExists(
+  fixtureSiteConfig,
+  publicAssetPathsJson
+    ? (JSON.parse(publicAssetPathsJson) as string[])
+    : undefined,
+);
+
+export const SINGLE_SITE_CONFIG: SiteConfig = fixtureSiteConfig;
+`;
+  writeIsolatedBuildFile(
+    buildRoot,
+    join("src", "config", "single-site.ts"),
+    siteConfigOverlay,
+  );
+
+  const groupALinks: { key: string; href: string; messageKey: string }[] = [];
+  const groupBLinks: { key: string; href: string; messageKey: string }[] = [];
+  const groupNavEntriesEn: [string, string][] = [];
+  const groupNavEntriesSecondary: [string, string][] = [];
+
+  for (let i = 1; i <= GROUP_LINK_COUNT; i += 1) {
+    const id = padIndex(i);
+    const keyA = `catalogA${id}`;
+    const keyB = `catalogB${id}`;
+    groupNavEntriesEn.push([keyA, `Series A Unit ${id}`]);
+    groupNavEntriesEn.push([keyB, `Series B Unit ${id}`]);
+    groupNavEntriesSecondary.push([keyA, `Serie A Unidad ${id}`]);
+    groupNavEntriesSecondary.push([keyB, `Serie B Unidad ${id}`]);
+    groupALinks.push({
+      key: `series-a-${id}`,
+      href: i === GROUP_LINK_COUNT ? "/privacy" : "/terms",
+      messageKey: keyA,
+    });
+    groupBLinks.push({
+      key: `series-b-${id}`,
+      href: i === GROUP_LINK_COUNT ? "/contact" : "/privacy",
+      messageKey: keyB,
+    });
   }
-  writeFileSync(siteConfigPath, updatedSiteConfig, "utf8");
 
   const navConfigSource = `import type { SiteNavigationItem } from "@/config/site-types";
 
@@ -116,12 +200,14 @@ export const SINGLE_SITE_NAVIGATION: readonly SiteNavigationItem[] = [
     messageKey: "catalogMenu",
     groups: [
       {
-        key: "lines",
-        messageKey: "catalogGroup",
-        links: [
-          { key: "overview", href: "/privacy", messageKey: "catalogOverview" },
-          { key: "specs", href: "/terms", messageKey: "catalogSpecs" },
-        ],
+        key: "lines-a",
+        messageKey: "catalogGroupA",
+        links: ${JSON.stringify(groupALinks, null, 8)},
+      },
+      {
+        key: "lines-b",
+        messageKey: "catalogGroupB",
+        links: ${JSON.stringify(groupBLinks, null, 8)},
       },
     ],
   },
@@ -129,40 +215,128 @@ export const SINGLE_SITE_NAVIGATION: readonly SiteNavigationItem[] = [
   { key: "resources", href: "/terms", messageKey: "resources" },
 ];
 `;
-  writeFileSync(
-    join(buildRoot, "src", "config", "single-site-navigation.ts"),
+  writeIsolatedBuildFile(
+    buildRoot,
+    join("src", "config", "single-site-navigation.ts"),
     navConfigSource,
-    "utf8",
   );
 
-  for (const locale of LOCALES_CONFIG.locales) {
-    const messagesPath = join(
-      buildRoot,
+  // site-types.ts 的 NavigationLabelKey 来自 messages/base/en/messages.json；
+  // 即使合法派生站仅启用 es（es-only），也同步补齐 en 词典源以保持类型检查一致。
+  const localesToPatch = new Set<string>([...LOCALES_CONFIG.locales, "en"]);
+  for (const locale of localesToPatch) {
+    const relativeMessagesPath = join(
       "messages",
       "base",
       locale,
       "messages.json",
     );
+    const messagesPath = join(buildRoot, relativeMessagesPath);
+    if (!existsSync(messagesPath)) continue;
     const parsed = JSON.parse(readFileSync(messagesPath, "utf8")) as {
       navigation: Record<string, string>;
     };
-    const isSecondary = locale === SECOND_LOCALE;
+    const isSecondary = locale !== "en";
     parsed.navigation = {
       ...parsed.navigation,
       contactSales: isSecondary
         ? LONG_CTA_ICU_BY_LOCALE.secondary
         : LONG_CTA_ICU_BY_LOCALE.default,
       catalogMenu: isSecondary ? "Catálogo industrial" : "Industrial Catalog",
-      catalogGroup: isSecondary ? "Líneas de producto" : "Product Lines",
-      catalogOverview: isSecondary ? "Resumen técnico" : "Technical Overview",
-      catalogSpecs: isSecondary ? "Especificaciones" : "Specifications",
+      catalogGroupA: isSecondary
+        ? "Líneas principales"
+        : "Primary Product Lines",
+      catalogGroupB: isSecondary
+        ? "Líneas secundarias"
+        : "Secondary Product Lines",
       solutions: isSecondary ? "Soluciones a medida" : "Custom Solutions",
       resources: isSecondary
         ? "Documentación técnica"
         : "Technical Documentation",
+      ...Object.fromEntries(
+        isSecondary ? groupNavEntriesSecondary : groupNavEntriesEn,
+      ),
     };
-    writeFileSync(messagesPath, `${JSON.stringify(parsed, null, 2)}\n`, "utf8");
+    writeIsolatedBuildFile(
+      buildRoot,
+      relativeMessagesPath,
+      `${JSON.stringify(parsed, null, 2)}\n`,
+    );
   }
+}
+
+async function wheelElementToBottom(
+  page: Page,
+  element: Locator,
+  maxSteps = 40,
+): Promise<{
+  finalScrollTop: number;
+  maxScrollTop: number;
+  windowScrollY: number;
+}> {
+  const box = await element.boundingBox();
+  if (!box) {
+    throw new Error("Scrollable container has no bounding box");
+  }
+  await page.mouse.move(
+    box.x + Math.min(box.width / 2, 120),
+    box.y + Math.min(box.height / 2, 120),
+  );
+  for (let step = 0; step < maxSteps; step += 1) {
+    const state = await element.evaluate((el) => ({
+      scrollTop: el.scrollTop,
+      maxScrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
+    }));
+    if (state.maxScrollTop === 0 || state.scrollTop >= state.maxScrollTop - 2) {
+      break;
+    }
+    await page.mouse.wheel(0, 240);
+  }
+  return element.evaluate((el) => ({
+    finalScrollTop: el.scrollTop,
+    maxScrollTop: Math.max(0, el.scrollHeight - el.clientHeight),
+    windowScrollY: window.scrollY,
+  }));
+}
+
+async function assertElementInsidePanelViewport(
+  element: Locator,
+  panelSelector: string,
+  label: string,
+): Promise<void> {
+  const result = await element.evaluate((el, selector) => {
+    const rect = el.getBoundingClientRect();
+    const panel = el.closest(selector);
+    if (!panel) throw new Error(`Panel not found for selector ${selector}`);
+    const panelRect = panel.getBoundingClientRect();
+    const hit = document.elementFromPoint(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+    );
+    return {
+      top: Number(rect.top.toFixed(2)),
+      bottom: Number(rect.bottom.toFixed(2)),
+      panelTop: Number(panelRect.top.toFixed(2)),
+      panelBottom: Number(panelRect.bottom.toFixed(2)),
+      viewportHeight: window.innerHeight,
+      hitSelf: hit !== null && el.contains(hit),
+    };
+  }, panelSelector);
+
+  expect(
+    result.top,
+    `${label} must be below panel top (${JSON.stringify(result)})`,
+  ).toBeGreaterThanOrEqual(result.panelTop - 1);
+  expect(
+    result.bottom,
+    `${label} must be inside viewport (${JSON.stringify(result)})`,
+  ).toBeLessThanOrEqual(
+    Math.min(result.panelBottom, result.viewportHeight) + 1,
+  );
+  expect(
+    result.hitSelf,
+    `${label} must be unobstructed (${JSON.stringify(result)})`,
+  ).toBe(true);
 }
 
 async function measureDesktopHeader(page: Page) {
@@ -479,6 +653,117 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
       }
     });
   }
+
+  test("keeps long grouped submenu inside viewport and last link hittable under multi-row wrapped desktop header at 1024x800 and 32px root", async ({
+    page,
+  }) => {
+    const targetLocale = SECOND_LOCALE ?? DEFAULT_LOCALE;
+    const routePath = localizePath(targetLocale, "/");
+    const contactPath = localizePath(targetLocale, "/contact");
+
+    // 决定 Cookie 同意状态并固定当前语言偏好（无语言建议条），确保本用例不落入矮屏/横幅流式回退分支，页头保持 sticky 多行状态。
+    await page.addInitScript(
+      ({ storageKey, version, locale }) => {
+        window.localStorage.setItem(
+          storageKey,
+          JSON.stringify({
+            version,
+            updatedAt: new Date().toISOString(),
+            consent: { necessary: true, analytics: false, advertising: false },
+          }),
+        );
+        window.localStorage.setItem("preferred-locale", locale);
+      },
+      {
+        storageKey: CONSENT_STORAGE_KEY,
+        version: CONSENT_VERSION,
+        locale: targetLocale,
+      },
+    );
+
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const response = await page.goto(`${fixtureServer.baseUrl}${routePath}`, {
+      waitUntil: "networkidle",
+    });
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("[data-cookie-banner]")).toBeHidden();
+
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "32px";
+    });
+
+    const trigger = page.locator('header button[data-nav-trigger="catalog"]');
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    const outerPanel = page.locator("#header-nav-panel-catalog");
+    await expect(outerPanel).toBeVisible();
+
+    const metrics = await page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>("body > header");
+      const outer = document.getElementById("header-nav-panel-catalog");
+      const inner = outer?.firstElementChild as HTMLElement | null;
+      if (!header || !outer || !inner) {
+        throw new Error("Missing header or catalog panel elements");
+      }
+      const headerRect = header.getBoundingClientRect();
+      const outerRect = outer.getBoundingClientRect();
+      const outerStyle = getComputedStyle(outer);
+      return {
+        viewportHeight: window.innerHeight,
+        headerPosition: getComputedStyle(header).position,
+        headerHeight: Number(headerRect.height.toFixed(2)),
+        outerTop: Number(outerRect.top.toFixed(2)),
+        outerBottom: Number(outerRect.bottom.toFixed(2)),
+        outerOverflowY: outerStyle.overflowY,
+        innerClientHeight: inner.clientHeight,
+        innerScrollHeight: inner.scrollHeight,
+      };
+    });
+
+    // 确认页头处于 sticky 且实际多行高度大于名义 --header-height (4rem = 128px @ 32px root)。
+    expect(metrics.headerPosition).toBe("sticky");
+    expect(
+      metrics.headerHeight,
+      `expected wrapped multi-row header taller than nominal 128px (${JSON.stringify(metrics)})`,
+    ).toBeGreaterThan(140);
+    expect(metrics.outerOverflowY).toBe("visible");
+    expect(
+      metrics.outerBottom,
+      `long submenu panel bottom must stay within viewport under multi-row header (${JSON.stringify(metrics)})`,
+    ).toBeLessThanOrEqual(metrics.viewportHeight + 1);
+    expect(
+      metrics.innerScrollHeight,
+      `long submenu panel must scroll internally (${JSON.stringify(metrics)})`,
+    ).toBeGreaterThan(metrics.innerClientHeight);
+
+    const scrollContainer = outerPanel.locator("> div").first();
+    const wheelResult = await wheelElementToBottom(page, scrollContainer);
+    expect(wheelResult.finalScrollTop).toBeGreaterThan(0);
+    expect(wheelResult.windowScrollY).toBe(0);
+
+    // 回到顶部并按 End，验证末项位于视口内且可通过 elementFromPoint 命中。
+    await scrollContainer.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    const firstLink = outerPanel.locator("a").first();
+    const lastLink = outerPanel.locator("a").last();
+    await firstLink.focus();
+    await expect(firstLink).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(lastLink).toBeFocused();
+    await assertElementInsidePanelViewport(
+      lastLink,
+      "[data-nav-panel]",
+      "End-focused last link under multi-row 32px header",
+    );
+
+    // 真实点击末项确认可导航至 /contact。
+    await lastLink.click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe(contactPath);
+    await expect(outerPanel).toBeHidden();
+  });
 
   test("preserves mobile header behavior at 320px and 390px without regression", async ({
     page,

@@ -200,14 +200,15 @@ function MenuPanel({
 }) {
   return (
     // 相对 sticky 页头定位，整宽贴在页头下方；before 桥接按钮与面板间的空隙，after 是页面遮罩。
-    // 外层保持 overflow: visible 以免裁切 before/after，滚动与高度约束只加在内层面板容器上。
+    // 外层保持 overflow: visible 以免裁切 before/after，并用 100% 扣减页头实际渲染高度（含多行换行与 safe-area）
+    // 约束内层可滚容器，确保长分组在多行桌面页头下仍不超出视口底部。
     <div
       id={id}
       data-nav-panel=""
       hidden={!isOpen}
-      className="absolute inset-x-0 top-full border-b border-border bg-background before:absolute before:inset-x-0 before:bottom-full before:h-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-dvh after:bg-background/50"
+      className="absolute inset-x-0 top-full max-h-[calc(100dvh-100%-var(--header-panel-top-offset,0px)-2px)] flex-col border-b border-border bg-background before:absolute before:inset-x-0 before:bottom-full before:h-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-dvh after:bg-background/50 [&:not([hidden])]:flex"
     >
-      <div className="max-h-[calc(100dvh-var(--header-height)-var(--header-panel-top-offset,0px)-env(safe-area-inset-top,0px)-2px)] scroll-py-3 overflow-y-auto overscroll-contain">
+      <div className="min-h-0 scroll-py-3 overflow-y-auto overscroll-contain">
         <div className="mx-auto flex max-w-site flex-wrap gap-x-4 gap-y-6 px-6 pt-1 pb-6">
           {groups.map((group) => (
             <div key={group.key} className="min-w-[250px]">
