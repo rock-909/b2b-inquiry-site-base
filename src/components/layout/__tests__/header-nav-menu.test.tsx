@@ -204,4 +204,110 @@ describe("HeaderNavMenuBar", () => {
       screen.getByRole("link", { name: "Protocol Relative" }),
     ).toHaveAttribute("href", "/es//evil.com/downloads/catalog.pdf");
   });
+
+  it("hides empty-only grouped items and preserves non-empty groups in original order for mixed items", async () => {
+    const user = userEvent.setup();
+    const syntheticItems: HeaderNavItem[] = [
+      { key: "empty-groups", label: "Empty Groups", groups: [] },
+      {
+        key: "empty-links-only",
+        label: "Empty Links Only",
+        groups: [
+          { key: "g-empty-1", label: "Empty One", links: [] },
+          { key: "g-empty-2", label: "Empty Two", links: [] },
+        ],
+      },
+      {
+        key: "mixed-catalog",
+        label: "Mixed Catalog",
+        groups: [
+          { key: "g-removed", label: "Removed Series", links: [] },
+          {
+            key: "g-alpha",
+            label: "Alpha Series",
+            links: [
+              { key: "a1", href: "/alpha-1", label: "Alpha Unit 1" },
+              {
+                key: "a2",
+                href: "https://example.com/spec",
+                label: "Alpha Spec",
+                external: true,
+              },
+            ],
+          },
+          { key: "g-archived", label: "Archived Series", links: [] },
+          {
+            key: "g-beta",
+            label: "Beta Series",
+            links: [{ key: "b1", href: "/beta-1", label: "Beta Unit 1" }],
+          },
+        ],
+      },
+      { key: "flat-item", label: "Flat Item", href: "/flat" },
+    ];
+
+    render(<HeaderNavMenuBar items={syntheticItems} />);
+
+    // 全空菜单项不渲染触发按钮和面板。
+    expect(
+      screen.queryByRole("button", { name: "Empty Groups" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Empty Links Only" }),
+    ).not.toBeInTheDocument();
+    expect(document.getElementById("header-nav-panel-empty-groups")).toBeNull();
+    expect(
+      document.getElementById("header-nav-panel-empty-links-only"),
+    ).toBeNull();
+
+    // 混合菜单项保留触发按钮并按原顺序只渲染非空分组。
+    const mixedTrigger = screen.getByRole("button", { name: "Mixed Catalog" });
+    await user.click(mixedTrigger);
+    expect(mixedTrigger).toHaveAttribute("aria-expanded", "true");
+
+    const panel = document.getElementById("header-nav-panel-mixed-catalog");
+    expect(panel).not.toBeNull();
+    const groupLists = [...(panel?.querySelectorAll("ul") ?? [])].map((ul) =>
+      ul.getAttribute("aria-label"),
+    );
+    expect(groupLists).toEqual(["Alpha Series", "Beta Series"]);
+    expect(panel).not.toHaveTextContent("Removed Series");
+    expect(panel).not.toHaveTextContent("Archived Series");
+
+    // 面板内键盘上下导航与外链标记均正常工作。
+    const externalLink = screen.getByRole("link", { name: /Alpha Spec/ });
+    expect(externalLink).toHaveAttribute("target", "_blank");
+    expect(externalLink).toHaveAttribute("rel", "noopener noreferrer");
+
+    mixedTrigger.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("link", { name: "Alpha Unit 1" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(externalLink).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("link", { name: "Beta Unit 1" })).toHaveFocus();
+
+    // 平级链接保持不变。
+    expect(screen.getByRole("link", { name: "Flat Item" })).toHaveAttribute(
+      "href",
+      "/flat",
+    );
+  });
+
+  it("renders nothing when all navigation items only contain empty groups", () => {
+    const { container } = render(
+      <HeaderNavMenuBar
+        items={[
+          { key: "empty-a", label: "Empty A", groups: [] },
+          {
+            key: "empty-b",
+            label: "Empty B",
+            groups: [{ key: "g1", label: "Group 1", links: [] }],
+          },
+        ]}
+      />,
+    );
+
+    expect(container.firstChild).toBeNull();
+  });
 });

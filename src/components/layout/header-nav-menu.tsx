@@ -13,7 +13,10 @@ import { ChevronDown } from "lucide-react";
 import { HeaderNavLink } from "@/components/layout/header-nav-link";
 import { NavigationPending } from "@/components/navigation/navigation-pending";
 import { usePathname } from "@/i18n/routing";
-import { resolvePublicStaticAssetHref } from "@/lib/navigation";
+import {
+  filterVisibleNavigationItems,
+  resolvePublicStaticAssetHref,
+} from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
 export interface HeaderNavSubLink {
@@ -274,6 +277,12 @@ function MenuItem({
 // 桌面主导航。二级菜单按 WAI-ARIA disclosure 模式实现：按钮 + aria-expanded，
 // 面板始终在服务端 HTML 里（关闭时 hidden），搜索引擎和 AI 抓取不依赖 JS。
 export function HeaderNavMenuBar({ items }: { items: HeaderNavItem[] }) {
+  const visibleItems = filterVisibleNavigationItems(items);
+  if (visibleItems.length === 0) return null;
+  return <HeaderNavMenuBarContent items={visibleItems} />;
+}
+
+function HeaderNavMenuBarContent({ items }: { items: HeaderNavItem[] }) {
   const pathname = usePathname();
   const listRef = useRef<HTMLUListElement>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
