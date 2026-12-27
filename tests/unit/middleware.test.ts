@@ -239,4 +239,49 @@ describe("middleware next-intl boundary", () => {
       expect(unstable_doesMiddlewareMatch({ config, url })).toBe(false);
     }
   });
+
+  // 文档支持的根级 App Router 图标约定（含 Next.js 附带的查询串）必须绕过 middleware，
+  // 而非根级、带语言前缀或未登记扩展名的路径仍由 middleware 拦截并返回真实 404。
+  it("bypasses documented root-level App Router icon paths while keeping non-root and unrelated paths matched", async () => {
+    const { config, middleware } = await import("@/middleware");
+    for (const url of [
+      "/icon.svg",
+      "/icon.svg?icon.0k15zak9n-i7u.svg",
+      "/icon.png",
+      "/icon.png?icon.2vzluo6ramu6q.png",
+      "/favicon.ico",
+      "/favicon.ico?favicon.3zdy_rbawxorg.ico",
+      "/icon.ico",
+      "/icon.jpg",
+      "/icon.jpeg",
+      "/apple-icon.png",
+      "/apple-icon.jpg",
+      "/apple-icon.jpeg",
+    ]) {
+      expect(unstable_doesMiddlewareMatch({ config, url }), url).toBe(false);
+    }
+
+    const guardedMissingPaths = [
+      "/icon.webp",
+      "/apple-icon.svg",
+      "/favicon.png",
+      "/custom-icon.png",
+      "/images/icon.png",
+      "/icon.png/extra",
+      "/nonexistent-route-check",
+      ...locales.flatMap((locale) => [
+        `/${locale}/icon.png`,
+        `/${locale}/favicon.ico`,
+      ]),
+    ];
+
+    for (const url of guardedMissingPaths) {
+      expect(unstable_doesMiddlewareMatch({ config, url }), url).toBe(true);
+      const response = middleware(
+        new NextRequest(`http://localhost:3000${url}`),
+      );
+      expect(response.status, url).toBe(404);
+    }
+    expect(intlMiddlewareMock).not.toHaveBeenCalled();
+  });
 });
