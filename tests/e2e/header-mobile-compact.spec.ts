@@ -95,32 +95,34 @@ interface ClosedMobileHeaderMetrics {
   rightSlotRight: number;
 }
 
+async function routeDocumentHtml(
+  page: Page,
+  path: string,
+  transform: (html: string) => string,
+): Promise<void> {
+  await page.route(`**${path}`, async (route) => {
+    if (route.request().resourceType() !== "document") {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    await route.fulfill({ response, body: transform(await response.text()) });
+  });
+}
+
 async function applyRootFontSize(
   page: Page,
   path: string,
   fontSize: number,
   jsEnabled: boolean,
 ): Promise<void> {
-  if (fontSize === 16) return;
-
-  if (!jsEnabled) {
-    await page.route(`**${path}`, async (route) => {
-      const request = route.request();
-      if (request.resourceType() !== "document") {
-        await route.continue();
-        return;
-      }
-      const response = await route.fetch();
-      const html = await response.text();
-      await route.fulfill({
-        response,
-        body: html.replace(
-          "</head>",
-          `<style>html { font-size: ${fontSize}px !important; }</style></head>`,
-        ),
-      });
-    });
-  }
+  if (fontSize === 16 || jsEnabled) return;
+  await routeDocumentHtml(page, path, (html) =>
+    html.replace(
+      "</head>",
+      `<style>html { font-size: ${fontSize}px !important; }</style></head>`,
+    ),
+  );
 }
 
 async function setJsRootFontSize(page: Page, fontSize: number): Promise<void> {
@@ -291,127 +293,58 @@ async function measureClosedMobileHeader(
 }
 
 function assertReadableNoOverflowNoOverlap(
-  metrics: ClosedMobileHeaderMetrics,
+  m: ClosedMobileHeaderMetrics,
   contextLabel: string,
 ): void {
-  // No horizontal overflow at any viewport or text scale.
-  expect(
-    metrics.scrollWidth,
-    `horizontal overflow on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
-  expect(
-    metrics.headerScrollWidth,
-    `header horizontal overflow on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.headerClientWidth + 1);
-  expect(
-    metrics.ctaLeft,
-    `CTA clipped on left on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThanOrEqual(-1);
-  expect(
-    metrics.ctaRight,
-    `CTA overflows viewport right on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
-  expect(
-    metrics.menuButtonRight,
-    `menu button overflows viewport right on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
+  const details = `${contextLabel} (${JSON.stringify(m)})`;
+  const lte = (v: number, max: number, msg: string) =>
+    expect(v, `${msg} on ${details}`).toBeLessThanOrEqual(max);
+  const gte = (v: number, min: number, msg: string) =>
+    expect(v, `${msg} on ${details}`).toBeGreaterThanOrEqual(min);
 
-  // Text remains completely readable without horizontal or vertical clipping.
-  expect(
-    metrics.labelVisibility,
-    `CTA label hidden via visibility on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBe("visible");
-  expect(
-    metrics.labelOpacity,
-    `CTA label invisible via opacity on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThan(0);
-  expect(
-    metrics.ctaScrollWidth,
-    `CTA text clipped horizontally on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.ctaClientWidth + 1);
-  expect(
-    metrics.ctaScrollHeight,
-    `CTA text clipped vertically on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.ctaClientHeight + 1);
-  expect(
-    metrics.labelScrollWidth,
-    `CTA label clipped horizontally on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.labelClientWidth + 1);
-  expect(
-    metrics.labelScrollHeight,
-    `CTA label clipped vertically on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.labelClientHeight + 1);
-  expect(
-    metrics.textLeft,
-    `CTA text extends left of CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThanOrEqual(metrics.ctaLeft - 1);
-  expect(
-    metrics.textRight,
-    `CTA text extends right of CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.ctaRight + 1);
-  expect(
-    metrics.textTop,
-    `CTA text extends above CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThanOrEqual(metrics.ctaTop - 1);
-  expect(
-    metrics.textBottom,
-    `CTA text extends below CTA box on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.ctaBottom + 1);
-  expect(
-    metrics.textLeft,
-    `CTA text clipped off viewport left on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThanOrEqual(-1);
-  expect(
-    metrics.textRight,
-    `CTA text clipped off viewport right on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.innerWidth + 1);
-
-  // Controls stay within header bounds and never overlap each other.
-  expect(
-    metrics.ctaRight,
-    `CTA overlaps menu button on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.menuButtonLeft + 1);
+  lte(m.scrollWidth, m.innerWidth + 1, "horizontal overflow");
+  lte(m.headerScrollWidth, m.headerClientWidth + 1, "header overflow");
+  gte(m.ctaLeft, -1, "CTA clipped on left");
+  lte(m.ctaRight, m.innerWidth + 1, "CTA overflows viewport right");
+  lte(m.menuButtonRight, m.innerWidth + 1, "menu button overflows right");
+  expect(m.labelVisibility, `CTA label hidden on ${details}`).toBe("visible");
+  expect(m.labelOpacity, `CTA label invisible on ${details}`).toBeGreaterThan(
+    0,
+  );
+  lte(m.ctaScrollWidth, m.ctaClientWidth + 1, "CTA text clipped X");
+  lte(m.ctaScrollHeight, m.ctaClientHeight + 1, "CTA text clipped Y");
+  lte(m.labelScrollWidth, m.labelClientWidth + 1, "CTA label clipped X");
+  lte(m.labelScrollHeight, m.labelClientHeight + 1, "CTA label clipped Y");
+  gte(m.textLeft, m.ctaLeft - 1, "CTA text extends left of CTA");
+  lte(m.textRight, m.ctaRight + 1, "CTA text extends right of CTA");
+  gte(m.textTop, m.ctaTop - 1, "CTA text extends above CTA");
+  lte(m.textBottom, m.ctaBottom + 1, "CTA text extends below CTA");
+  gte(m.textLeft, -1, "CTA text clipped off viewport left");
+  lte(m.textRight, m.innerWidth + 1, "CTA text clipped off viewport right");
+  lte(m.ctaRight, m.menuButtonLeft + 1, "CTA overlaps menu button");
   if (
-    metrics.logoLeft !== null &&
-    metrics.logoRight !== null &&
-    metrics.logoTop !== null &&
-    metrics.logoBottom !== null
+    m.logoLeft !== null &&
+    m.logoRight !== null &&
+    m.logoTop !== null &&
+    m.logoBottom !== null
   ) {
-    const horizontalOverlap =
-      metrics.logoRight > metrics.ctaLeft + 1 &&
-      metrics.logoLeft < metrics.ctaRight - 1;
-    const verticalOverlap =
-      metrics.logoBottom > metrics.ctaTop + 1 &&
-      metrics.logoTop < metrics.ctaBottom - 1;
-    expect(
-      horizontalOverlap && verticalOverlap,
-      `logo overlaps CTA on ${contextLabel} (${JSON.stringify(metrics)})`,
-    ).toBe(false);
-    expect(
-      metrics.logoTop,
-      `logo overflows header top on ${contextLabel} (${JSON.stringify(metrics)})`,
-    ).toBeGreaterThanOrEqual(metrics.headerTop - 1);
-    expect(
-      metrics.logoBottom,
-      `logo overflows header bottom on ${contextLabel} (${JSON.stringify(metrics)})`,
-    ).toBeLessThanOrEqual(metrics.headerBottom + 1);
+    const overlap =
+      m.logoRight > m.ctaLeft + 1 &&
+      m.logoLeft < m.ctaRight - 1 &&
+      m.logoBottom > m.ctaTop + 1 &&
+      m.logoTop < m.ctaBottom - 1;
+    expect(overlap, `logo overlaps CTA on ${details}`).toBe(false);
+    gte(m.logoTop, m.headerTop - 1, "logo overflows header top");
+    lte(m.logoBottom, m.headerBottom + 1, "logo overflows header bottom");
   }
-  expect(
-    metrics.ctaTop,
-    `CTA overflows header top on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThanOrEqual(metrics.headerTop - 1);
-  expect(
-    metrics.ctaBottom,
-    `CTA overflows header bottom on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.headerBottom + 1);
-  expect(
-    metrics.menuButtonTop,
-    `menu button overflows header top on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeGreaterThanOrEqual(metrics.headerTop - 1);
-  expect(
-    metrics.menuButtonBottom,
-    `menu button overflows header bottom on ${contextLabel} (${JSON.stringify(metrics)})`,
-  ).toBeLessThanOrEqual(metrics.headerBottom + 1);
+  gte(m.ctaTop, m.headerTop - 1, "CTA overflows header top");
+  lte(m.ctaBottom, m.headerBottom + 1, "CTA overflows header bottom");
+  gte(m.menuButtonTop, m.headerTop - 1, "menu button overflows header top");
+  lte(
+    m.menuButtonBottom,
+    m.headerBottom + 1,
+    "menu button overflows header bottom",
+  );
 }
 
 test.describe("Closed mobile header compact scaling (B14)", () => {
@@ -517,29 +450,23 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
 
           try {
             if (!jsEnabled) {
-              await page.route(`**${homePath}`, async (route) => {
-                const request = route.request();
-                if (request.resourceType() !== "document") {
-                  await route.continue();
-                  return;
-                }
-                const response = await route.fetch();
-                let html = await response.text();
+              await routeDocumentHtml(page, homePath, (rawHtml) => {
+                let html = rawHtml;
                 if (fontSize !== 16) {
                   html = html.replace(
                     "</head>",
                     `<style>html { font-size: ${fontSize}px !important; }</style></head>`,
                   );
                 }
-                html = html.replace(
-                  /<div class="header-nav-left">[\s\S]*?<\/div>/u,
-                  '<div class="header-nav-left"></div>',
-                );
-                html = html.replace(
-                  /(<span[^>]*data-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/u,
-                  `$1${fixtureLabel}$2`,
-                );
-                await route.fulfill({ response, body: html });
+                return html
+                  .replace(
+                    /<div class="header-nav-left">[\s\S]*?<\/div>/u,
+                    '<div class="header-nav-left"></div>',
+                  )
+                  .replace(
+                    /(<span[^>]*data-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/u,
+                    `$1${fixtureLabel}$2`,
+                  );
               });
             }
 
@@ -778,6 +705,172 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
       expect(pageErrors).toStrictEqual([]);
     } finally {
       await context.close();
+    }
+  });
+
+  test("keeps no-JS fallback panel within viewport bounds and keeps focused mobile-language-trigger reachable at 320x360, 320x568, and 320x844 (32px root)", async ({
+    browser,
+    baseURL,
+  }) => {
+    const hasLanguageSwitch = LOCALES_CONFIG.locales.length > 1;
+    const secondaryOrDefaultLocale =
+      LOCALES_CONFIG.locales.find((locale) => locale !== DEFAULT_LOCALE) ??
+      DEFAULT_LOCALE;
+    const defaultHomePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
+    const contactPath = localizePath(
+      secondaryOrDefaultLocale,
+      PATHS_CONFIG.contact,
+    );
+    const wrappedCtaText =
+      "Solicitar información técnica y presupuesto para proyectos industriales";
+    const syntheticLogoSvg = `data:image/svg+xml,${encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="32"><rect width="140" height="32" fill="#0f172a"/></svg>',
+    )}`;
+    const syntheticLogoHtml = `<a aria-label="Synthetic Brand" class="flex max-w-full min-w-0 items-center rounded-sm transition-opacity hover:opacity-80" href="${localizePath(secondaryOrDefaultLocale, PATHS_CONFIG.home)}"><img alt="Synthetic Brand Logo" loading="eager" width="140" height="32" decoding="async" class="h-auto max-h-8 w-auto max-w-full object-contain" src="${syntheticLogoSvg}"/></a>`;
+    const contactOriginalLabel = createLocaleTranslator(
+      secondaryOrDefaultLocale,
+    )("navigation.contactSales");
+
+    const scenarios = [
+      {
+        name: "default-copy home",
+        path: defaultHomePath,
+        wrappedHeader: false,
+      },
+      { name: "default-copy contact", path: contactPath, wrappedHeader: false },
+      {
+        name: "wrapped-header contact",
+        path: contactPath,
+        wrappedHeader: true,
+      },
+    ] as const;
+
+    const viewports = [
+      { width: 320, height: 360 },
+      { width: 320, height: 568 },
+      { width: 320, height: 844 },
+    ] as const;
+
+    for (const scenario of scenarios) {
+      for (const viewport of viewports) {
+        const context = await browser.newContext({
+          ...(baseURL ? { baseURL } : {}),
+          javaScriptEnabled: false,
+          viewport,
+        });
+        const page = await context.newPage();
+        const pageErrors = collectBrowserErrors(page);
+
+        try {
+          await routeDocumentHtml(page, scenario.path, (rawHtml) => {
+            let html = rawHtml.replace(
+              "</head>",
+              "<style>html { font-size: 32px !important; }</style></head>",
+            );
+            if (scenario.wrappedHeader) {
+              html = html
+                .replace(
+                  /<div class="header-nav-left">[\s\S]*?<\/div>/u,
+                  `<div class="header-nav-left">${syntheticLogoHtml}</div>`,
+                )
+                .replaceAll(contactOriginalLabel, wrappedCtaText);
+            }
+            return html;
+          });
+
+          const response = await page.goto(scenario.path, {
+            waitUntil: "domcontentloaded",
+          });
+          expect(response?.status()).toBe(200);
+
+          const menuSummary = page.getByTestId("header-mobile-menu-button");
+          await expect(menuSummary).toBeVisible();
+          await menuSummary.focus();
+          await page.keyboard.press("Enter");
+
+          const fallbackPanel = page.getByTestId(
+            "header-mobile-navigation-fallback-panel",
+          );
+          await expect(fallbackPanel).toBeVisible();
+
+          const focusTarget = hasLanguageSwitch
+            ? fallbackPanel.getByTestId("mobile-language-trigger")
+            : fallbackPanel.locator("a[href], summary").last();
+          await pressTabUntilFocused(page, focusTarget);
+
+          const metrics = await focusTarget.evaluate((targetEl) => {
+            const panelEl = document.querySelector<HTMLElement>(
+              '[data-testid="header-mobile-navigation-fallback-panel"]',
+            );
+            if (!panelEl) throw new Error("Missing fallback panel");
+            const panelRect = panelEl.getBoundingClientRect();
+            const targetRect = targetEl.getBoundingClientRect();
+            const targetStyle = getComputedStyle(targetEl);
+            const outlineWidth =
+              Number.parseFloat(targetStyle.outlineWidth) || 0;
+            const outlineOffset =
+              Number.parseFloat(targetStyle.outlineOffset) || 0;
+            const ringExpand = outlineWidth + outlineOffset;
+            const range = document.createRange();
+            range.selectNodeContents(targetEl);
+            const textRect = range.getBoundingClientRect();
+
+            return {
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+              panelTop: Number(panelRect.top.toFixed(1)),
+              panelBottom: Number(panelRect.bottom.toFixed(1)),
+              panelLeft: Number(panelRect.left.toFixed(1)),
+              panelRight: Number(panelRect.right.toFixed(1)),
+              scrollTop: Number(panelEl.scrollTop.toFixed(1)),
+              maxScroll: Number(
+                Math.max(
+                  0,
+                  panelEl.scrollHeight - panelEl.clientHeight,
+                ).toFixed(1),
+              ),
+              textTop: Number(textRect.top.toFixed(1)),
+              textBottom: Number(textRect.bottom.toFixed(1)),
+              focusRingTop: Number((targetRect.top - ringExpand).toFixed(1)),
+              focusRingBottom: Number(
+                (targetRect.bottom + ringExpand).toFixed(1),
+              ),
+            };
+          });
+
+          const details = `no-JS ${scenario.name} at ${viewport.width}x${viewport.height} (32px) (${JSON.stringify(metrics)})`;
+          const visibleBottom = Math.min(
+            metrics.panelBottom,
+            metrics.viewportHeight,
+          );
+          const lte = (v: number, max: number, msg: string) =>
+            expect(v, `${msg} on ${details}`).toBeLessThanOrEqual(max);
+          const gte = (v: number, min: number, msg: string) =>
+            expect(v, `${msg} on ${details}`).toBeGreaterThanOrEqual(min);
+          gte(metrics.panelTop, -1, "panel top clipped");
+          lte(metrics.panelBottom, metrics.viewportHeight + 1, "panel bottom");
+          gte(metrics.panelLeft, -1, "panel left overflow");
+          lte(metrics.panelRight, metrics.viewportWidth + 1, "panel right");
+          gte(metrics.textTop, metrics.panelTop - 1, "trigger text top");
+          lte(metrics.textBottom, visibleBottom + 1, "trigger text bottom");
+          gte(
+            metrics.focusRingTop,
+            Math.max(0, metrics.panelTop) - 1,
+            "focus ring top",
+          );
+          lte(metrics.focusRingBottom, visibleBottom + 1, "focus ring bottom");
+          if (metrics.maxScroll > 0) {
+            expect(
+              metrics.scrollTop,
+              `panel must scroll to trigger on ${details}`,
+            ).toBeGreaterThan(0);
+          }
+
+          expect(pageErrors).toStrictEqual([]);
+        } finally {
+          await context.close();
+        }
+      }
     }
   });
 });

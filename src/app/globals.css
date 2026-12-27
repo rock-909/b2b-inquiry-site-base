@@ -329,6 +329,28 @@
   --header-panel-top-offset: var(--language-suggestion-height, 2.75rem);
 }
 
+/* 无 JS 移动导航回退面板展开时，取消页头 backdrop-filter 以免其成为 fixed 定位包含块，
+   并让回退面板锚定在触发按钮下方且受限于视口底边，避免折行页头下底部裁切。 */
+body > header:has(.header-mobile-nav-fallback[open]) {
+  background-color: var(--background);
+  backdrop-filter: none;
+}
+
+@supports (position-area: bottom span-left) {
+  .header-mobile-nav-fallback > .header-mobile-nav-fallback-trigger {
+    anchor-name: --mobile-nav-fallback-trigger;
+  }
+
+  .header-mobile-nav-fallback-panel {
+    position: fixed;
+    position-anchor: --mobile-nav-fallback-trigger;
+    position-area: bottom span-left;
+    inset: auto;
+    margin-block: min(0.5rem, 8px);
+    max-height: calc(100% - min(1rem, 16px));
+  }
+}
+
 /* 低高度视口（横屏手机、200%/400% 缩放等），或页头与同意卡片占用后剩余可用正文高度不足时：
    页头与同意卡片回落到正常文档流，避免顶部和底部粘性区域相互重叠或夹住正文与表单，
    并清除对应的滚动留白（WCAG 2.4.11）。
