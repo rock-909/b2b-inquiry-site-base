@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
+import { SINGLE_SITE_NAVIGATION } from "@/config/single-site-navigation";
+import type {
+  NavigationLabelKey,
+  SiteNavigationGroup,
+  SiteNavigationItem,
+} from "@/config/site-types";
 import {
-  SINGLE_SITE_NAVIGATION,
-  type SiteNavigationItem,
-} from "@/config/single-site-navigation";
-import { isActivePath, resolvePublicStaticAssetHref } from "../navigation";
+  filterVisibleNavigationItems,
+  isActivePath,
+  resolvePublicStaticAssetHref,
+} from "../navigation";
 
 // Use vi.hoisted to ensure proper mock setup
 const { mockLocalesConfig } = vi.hoisted(() => ({
@@ -20,6 +26,80 @@ vi.mock("@/config/paths/locales-config", () => ({
   LOCALES_CONFIG: mockLocalesConfig,
 }));
 
+type FlatSiteNavigationItem = Extract<SiteNavigationItem, { href: string }>;
+type GroupedSiteNavigationItem = Extract<
+  SiteNavigationItem,
+  { groups: readonly SiteNavigationGroup[] }
+>;
+
+function isFlatNavigationItem(
+  item: SiteNavigationItem,
+): item is FlatSiteNavigationItem {
+  return !item.groups;
+}
+
+function isGroupedNavigationItem(
+  item: SiteNavigationItem,
+): item is GroupedSiteNavigationItem {
+  return Array.isArray(item.groups);
+}
+
+// 校验原始二级菜单项、分组与链接的必填字段，防止破损配置被过滤掩盖。
+function assertValidRawGroupedItem(item: GroupedSiteNavigationItem) {
+  expect(item.key.trim()).not.toBe("");
+  expect(item.messageKey.trim()).not.toBe("");
+  for (const group of item.groups) {
+    expect(group.key.trim()).not.toBe("");
+    expect(group.messageKey.trim()).not.toBe("");
+    for (const link of group.links) {
+      expect(link.key.trim()).not.toBe("");
+      expect(link.href.trim()).not.toBe("");
+      expect(link.messageKey.trim()).not.toBe("");
+    }
+  }
+}
+
+// 校验真实可见投影：首页居首、平级项顺序不变、可见分组与链接均非空且保留非空原序。
+function assertVisibleNavigationProjection(
+  flatItems: readonly FlatSiteNavigationItem[],
+  groupedItems: readonly GroupedSiteNavigationItem[],
+  visibleItems: readonly SiteNavigationItem[],
+) {
+  expect(visibleItems[0]).toEqual({
+    key: "home",
+    href: "/",
+    messageKey: "home",
+  });
+
+  const visibleFlatItems = visibleItems.filter(isFlatNavigationItem);
+  const visibleGroupedItems = visibleItems.filter(isGroupedNavigationItem);
+
+  expect(visibleFlatItems).toEqual(flatItems);
+  for (const item of visibleGroupedItems) {
+    expect(item.groups.length).toBeGreaterThan(0);
+    for (const group of item.groups) {
+      expect(group.links.length).toBeGreaterThan(0);
+    }
+  }
+
+  const expectedNonEmptyGroups = groupedItems.flatMap((item) => {
+    const nonEmptyGroups = item.groups.filter(
+      (group) => group.links.length > 0,
+    );
+    return nonEmptyGroups.length > 0
+      ? [{ key: item.key, groups: nonEmptyGroups }]
+      : [];
+  });
+  expect(
+    visibleGroupedItems.map((item) => ({
+      key: item.key,
+      groups: item.groups,
+    })),
+  ).toEqual(expectedNonEmptyGroups);
+
+  return { visibleFlatItems, visibleGroupedItems };
+}
+
 function assertNavigationContract(items: readonly SiteNavigationItem[]) {
   expect(items[0]).toEqual({
     key: "home",
@@ -27,33 +107,27 @@ function assertNavigationContract(items: readonly SiteNavigationItem[]) {
     messageKey: "home",
   });
 
-  const flatItems = items.filter(
-    (item): item is Extract<SiteNavigationItem, { href: string }> =>
-      !item.groups,
-  );
-  const groupedItems = items.filter(
-    (
-      item,
-    ): item is Extract<SiteNavigationItem, { groups: readonly unknown[] }> =>
-      Array.isArray(item.groups),
-  );
+  const flatItems = items.filter(isFlatNavigationItem);
+  const groupedItems = items.filter(isGroupedNavigationItem);
 
   expect(flatItems.map((item) => item.href)).not.toContain("/contact");
-  for (const item of groupedItems) {
+  for (const item of flatItems) {
     expect(item.key.trim()).not.toBe("");
-    expect(item.groups.length).toBeGreaterThan(0);
-    for (const group of item.groups) {
-      expect(group.key.trim()).not.toBe("");
-      expect(group.links.length).toBeGreaterThan(0);
-      for (const link of group.links) {
-        expect(link.key.trim()).not.toBe("");
-        expect(link.href.trim()).not.toBe("");
-        expect(link.messageKey.trim()).not.toBe("");
-      }
-    }
+    expect(item.href.trim()).not.toBe("");
+    expect(item.messageKey.trim()).not.toBe("");
+  }
+  for (const item of groupedItems) {
+    assertValidRawGroupedItem(item);
   }
 
-  return { flatItems, groupedItems };
+  const visibleItems = filterVisibleNavigationItems(items);
+  const { visibleGroupedItems } = assertVisibleNavigationProjection(
+    flatItems,
+    groupedItems,
+    visibleItems,
+  );
+
+  return { flatItems, groupedItems, visibleItems, visibleGroupedItems };
 }
 
 describe("navigation", () => {
@@ -96,13 +170,13 @@ describe("navigation", () => {
         },
       ];
 
-      const { flatItems, groupedItems } =
+      const { flatItems, visibleGroupedItems } =
         assertNavigationContract(mixedNavigation);
 
       expect(flatItems).toHaveLength(1);
-      expect(groupedItems).toHaveLength(1);
+      expect(visibleGroupedItems).toHaveLength(1);
       expect(
-        groupedItems[0]?.groups.flatMap((group) =>
+        visibleGroupedItems[0]?.groups.flatMap((group) =>
           group.links.map((link) => link.href),
         ),
       ).toEqual(["/solutions/mining", "https://acme.example/catalog"]);
@@ -112,6 +186,242 @@ describe("navigation", () => {
       expect(isActivePath("/solutions/energy", "/solutions/mining")).toBe(
         false,
       );
+    });
+
+    it("accepts optional empty grouped items and empty submenu groups via the visible projection", () => {
+      // 派生站留空可选二级菜单或空分组时，原始结构有效且运行时可见投影只保留平级页面。
+      const navigationWithEmptyGroups: readonly SiteNavigationItem[] = [
+        { key: "home", href: "/", messageKey: "home" },
+        {
+          key: "resources",
+          messageKey: "language",
+          groups: [],
+        },
+        {
+          key: "downloads",
+          messageKey: "siteDescription",
+          groups: [
+            {
+              key: "brochures",
+              messageKey: "language",
+              links: [],
+            },
+          ],
+        },
+      ];
+
+      const { flatItems, visibleItems, visibleGroupedItems } =
+        assertNavigationContract(navigationWithEmptyGroups);
+      expect(flatItems).toEqual([
+        { key: "home", href: "/", messageKey: "home" },
+      ]);
+      expect(visibleItems).toEqual([
+        { key: "home", href: "/", messageKey: "home" },
+      ]);
+      expect(visibleGroupedItems).toEqual([]);
+    });
+
+    it("projects mixed empty and non-empty submenu groups while preserving visible item and link order", () => {
+      // 混合配置同时包含空二级菜单、空分组与真实链接，可见投影须剔除空项并保持原有顺序。
+      const mixedWithEmptyGroups: readonly SiteNavigationItem[] = [
+        { key: "home", href: "/", messageKey: "home" },
+        {
+          key: "emptyMenu",
+          messageKey: "language",
+          groups: [],
+        },
+        {
+          key: "solutions",
+          messageKey: "language",
+          groups: [
+            {
+              key: "upcoming",
+              messageKey: "siteDescription",
+              links: [],
+            },
+            {
+              key: "industries",
+              messageKey: "siteDescription",
+              links: [
+                {
+                  key: "mining",
+                  href: "/solutions/mining",
+                  messageKey: "language",
+                },
+                {
+                  key: "catalog",
+                  href: "https://acme.example/catalog",
+                  messageKey: "siteDescription",
+                  external: true,
+                },
+              ],
+            },
+          ],
+        },
+        { key: "about", href: "/about", messageKey: "language" },
+      ];
+
+      const { visibleItems } = assertNavigationContract(mixedWithEmptyGroups);
+      expect(visibleItems).toEqual([
+        { key: "home", href: "/", messageKey: "home" },
+        {
+          key: "solutions",
+          messageKey: "language",
+          groups: [
+            {
+              key: "industries",
+              messageKey: "siteDescription",
+              links: [
+                {
+                  key: "mining",
+                  href: "/solutions/mining",
+                  messageKey: "language",
+                },
+                {
+                  key: "catalog",
+                  href: "https://acme.example/catalog",
+                  messageKey: "siteDescription",
+                  external: true,
+                },
+              ],
+            },
+          ],
+        },
+        { key: "about", href: "/about", messageKey: "language" },
+      ]);
+    });
+
+    // 反例校验：破损的非空分组、非法链接字段、缺失首页或把联系页放进主导航都必须失败。
+    it.each([
+      [
+        "blank href inside a non-empty group",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          {
+            key: "solutions",
+            messageKey: "language",
+            groups: [
+              {
+                key: "industries",
+                messageKey: "siteDescription",
+                links: [{ key: "mining", href: "   ", messageKey: "language" }],
+              },
+            ],
+          },
+        ],
+      ],
+      [
+        "blank link key inside a non-empty group",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          {
+            key: "solutions",
+            messageKey: "language",
+            groups: [
+              {
+                key: "industries",
+                messageKey: "siteDescription",
+                links: [
+                  {
+                    key: " ",
+                    href: "/solutions/mining",
+                    messageKey: "language",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+      [
+        "blank link messageKey inside a non-empty group",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          {
+            key: "solutions",
+            messageKey: "language",
+            groups: [
+              {
+                key: "industries",
+                messageKey: "siteDescription",
+                links: [
+                  {
+                    key: "mining",
+                    href: "/solutions/mining",
+                    messageKey: " " as NavigationLabelKey,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+      [
+        "blank group key on a non-empty group",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          {
+            key: "solutions",
+            messageKey: "language",
+            groups: [
+              {
+                key: "",
+                messageKey: "siteDescription",
+                links: [
+                  {
+                    key: "mining",
+                    href: "/solutions/mining",
+                    messageKey: "language",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+      [
+        "blank group messageKey on a non-empty group",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          {
+            key: "solutions",
+            messageKey: "language",
+            groups: [
+              {
+                key: "industries",
+                messageKey: "" as NavigationLabelKey,
+                links: [
+                  {
+                    key: "mining",
+                    href: "/solutions/mining",
+                    messageKey: "language",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      ],
+      [
+        "blank item key on an empty grouped item",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          { key: " ", messageKey: "language", groups: [] },
+        ],
+      ],
+      [
+        "contact page duplicated in flat main navigation",
+        [
+          { key: "home", href: "/", messageKey: "home" },
+          { key: "contact", href: "/contact", messageKey: "contactSales" },
+        ],
+      ],
+      [
+        "home missing from first navigation slot",
+        [{ key: "about", href: "/about", messageKey: "language" }],
+      ],
+    ] as const)("rejects %s", (_label, invalidNavigation) => {
+      expect(() => assertNavigationContract(invalidNavigation)).toThrow();
     });
   });
 
