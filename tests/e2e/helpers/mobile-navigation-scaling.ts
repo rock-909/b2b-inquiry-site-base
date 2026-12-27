@@ -29,18 +29,18 @@ export async function waitForPanelSettled(
       new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
     for (let pass = 0; pass < 3; pass += 1) {
+      el.getBoundingClientRect();
       const animations = el.getAnimations({ subtree: true });
       if (animations.length > 0) {
-        await Promise.all(
-          animations.map((animation) =>
-            animation.finished.catch(() => undefined),
-          ),
+        await Promise.allSettled(
+          animations.map((animation) => animation.finished),
         );
       }
       if (!shouldWaitForFrames) {
         break;
       }
       await nextFrame();
+      el.getBoundingClientRect();
       if (
         el
           .getAnimations({ subtree: true })
@@ -55,6 +55,31 @@ export async function waitForPanelSettled(
     }
     return el.getBoundingClientRect().width;
   }, waitForFrames);
+}
+
+export async function waitForLanguageSwitcherSettled(
+  panel: Locator,
+  options?: { waitForTransform?: boolean },
+) {
+  const waitForTransform = options?.waitForTransform ?? true;
+  const switcher = panel.getByTestId("mobile-language-switcher");
+  await expect(switcher).toHaveAttribute("open", "");
+
+  if (waitForTransform) {
+    const chevron = panel
+      .locator('[data-testid="mobile-language-trigger"] svg')
+      .last();
+    await expect
+      .poll(async () =>
+        chevron.evaluate((svg) => {
+          const style = getComputedStyle(svg);
+          return style.rotate !== "none" || style.transform !== "none";
+        }),
+      )
+      .toBe(true);
+  }
+
+  await waitForPanelSettled(panel, { waitForFrames: waitForTransform });
 }
 
 export async function dismissCookieBannerIfVisible(

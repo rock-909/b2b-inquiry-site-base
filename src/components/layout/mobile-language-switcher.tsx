@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Check, ChevronDown, Globe } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { FinalUrlLink, usePathname } from "@/i18n/routing";
@@ -29,11 +30,13 @@ export function MobileLanguageSwitcher({
   const tNavigation = useTranslations("navigation");
   const currentLocale = locale;
   const currentLanguageLabel = LOCALES_CONFIG.displayNames[currentLocale];
+  const [open, setOpen] = useState(false);
 
   return (
     <details
       className="group max-w-full min-w-0"
       data-testid="mobile-language-switcher"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
       translate="no"
     >
       <summary
@@ -58,7 +61,10 @@ export function MobileLanguageSwitcher({
           </span>
           <ChevronDown
             aria-hidden="true"
-            className="size-4 shrink-0 transition-transform duration-150 ease-out group-open:-scale-y-100 motion-reduce:transition-none"
+            className={cn(
+              "size-4 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
+              open && "rotate-180",
+            )}
           />
         </span>
       </summary>

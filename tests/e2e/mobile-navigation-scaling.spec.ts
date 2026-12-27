@@ -10,6 +10,7 @@ import {
   measurePanelContainment,
   setRootFontSize,
   traverseDrawerFocusByTab,
+  waitForLanguageSwitcherSettled,
   waitForPanelSettled,
 } from "./helpers/mobile-navigation-scaling";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
@@ -122,10 +123,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
       // 通过键盘 Enter 展开语言面板，验证展开后选项仍完全收纳于抽屉内。
       await page.keyboard.press("Enter");
-      await expect(
-        drawer.getByTestId("mobile-language-switcher"),
-      ).toHaveAttribute("open", "");
-      await waitForPanelSettled(drawer);
+      await waitForLanguageSwitcherSettled(drawer);
       const expandedReport = await measurePanelContainment(
         drawer,
         messages.navigation.contactSales,
@@ -189,9 +187,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         const languageTrigger = drawer.getByTestId("mobile-language-trigger");
         await languageTrigger.scrollIntoViewIfNeeded();
         await languageTrigger.tap();
-        await expect(
-          drawer.getByTestId("mobile-language-switcher"),
-        ).toHaveAttribute("open", "");
+        await waitForLanguageSwitcherSettled(drawer);
 
         const otherLocale = LOCALES_CONFIG.locales.find((l) => l !== locale);
         expect(
@@ -250,10 +246,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
     if (HAS_LANGUAGE_SWITCHER) {
       await drawer.getByTestId("mobile-language-trigger").click();
-      await expect(
-        drawer.getByTestId("mobile-language-switcher"),
-      ).toHaveAttribute("open", "");
-      await waitForPanelSettled(drawer);
+      await waitForLanguageSwitcherSettled(drawer);
     }
 
     const longUnbreakable =
@@ -409,8 +402,9 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
               "mobile-language-switcher",
             );
             await trigger.click();
-            await expect(switcher).toHaveAttribute("open", "");
-            await waitForPanelSettled(fallbackPanel, { waitForFrames: false });
+            await waitForLanguageSwitcherSettled(fallbackPanel, {
+              waitForTransform: false,
+            });
             const expandedReport = await measurePanelContainment(
               fallbackPanel,
               messages.navigation.contactSales,
