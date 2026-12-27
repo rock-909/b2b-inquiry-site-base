@@ -37,6 +37,10 @@ export async function generateLocaleMetadata({
   }
 
   const t = await getTranslations({ locale, namespace: "home.metadata" });
+  const rawDescription = t("description");
+  // 空白描述不写入父布局，避免省略 description 的子页经 Next.js 分段合并继承空白 meta 标签。
+  const descriptionField =
+    rawDescription.trim().length > 0 ? { description: rawDescription } : {};
   const metadataBaseUrl = SINGLE_SITE_CONFIG.baseUrl || "http://localhost:3000";
 
   return {
@@ -45,7 +49,7 @@ export async function generateLocaleMetadata({
       default: SINGLE_SITE_CONFIG.name,
       template: SINGLE_SITE_CONFIG.seo.titleTemplate,
     },
-    description: t("description"),
+    ...descriptionField,
     robots:
       getRuntimeAppEnv() === "production" ? INDEXABLE_ROBOTS : NOINDEX_ROBOTS,
     verification: buildVerification(),

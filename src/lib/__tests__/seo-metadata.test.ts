@@ -390,13 +390,20 @@ describe("SEO Metadata", () => {
       expect(schema.name).toBe(explicitSeoTitle);
     });
 
-    // 非默认语言页面省略描述时，应回退到该语言自己的 home.metadata.description，不泄漏站点默认英文描述。
+    const expectedIndexableFor = (pageType: "contact" | "privacy"): boolean => {
+      const page = PUBLIC_STATIC_PAGE_DEFINITIONS.find(
+        (entry) => entry.pageType === pageType,
+      );
+      expect(page).toBeDefined();
+      return page!.sitemap.include;
+    };
+
+    // 非默认语言页面省略描述时，按该语言词典的 home.metadata.description 回退（为空则省略），不泄漏站点默认英文描述，也不写死派生文案或注册页索引策略。
     it.skipIf(otherLocale === undefined).each([
       {
         pageType: "contact" as const,
         path: "/contact",
         slug: "contact",
-        expectIndexable: true,
         label: "description and seo.description omitted",
         description: undefined,
         seo: undefined,
@@ -405,7 +412,6 @@ describe("SEO Metadata", () => {
         pageType: "privacy" as const,
         path: "/privacy",
         slug: "privacy",
-        expectIndexable: false,
         label: "description and seo.description omitted",
         description: undefined,
         seo: undefined,
@@ -414,18 +420,18 @@ describe("SEO Metadata", () => {
         pageType: "privacy" as const,
         path: "/privacy",
         slug: "privacy",
-        expectIndexable: false,
         label: "description empty and seo.description whitespace-only",
         description: "",
         seo: { description: "   \t\n " },
       },
     ])(
-      "uses the locale's home.metadata.description on non-default $pageType page when $label",
-      ({ pageType, path, slug, expectIndexable, description, seo }) => {
+      "follows the configured non-default locale home.metadata.description on $pageType page when $label",
+      ({ pageType, path, slug, description, seo }) => {
         process.env.APP_ENV = "production";
         const locale = otherLocale!;
         const localizedTitle = `${slug} (${locale})`;
-        const expectedLocalizedDescription = createTranslator({
+        const expectIndexable = expectedIndexableFor(pageType);
+        const configuredHomeDescription = createTranslator({
           locale,
           messages: loadCompleteMessages(locale) as Messages,
           namespace: "home.metadata",
@@ -454,15 +460,25 @@ describe("SEO Metadata", () => {
           pageUrl: localeUrl(locale, path),
         });
 
-        expect(expectedLocalizedDescription.trim().length).toBeGreaterThan(0);
-        expect(metadata.description).toBe(expectedLocalizedDescription);
         expect(metadata.description).not.toBe("Default Description");
-        expect(metadata.openGraph?.description).toBe(
-          expectedLocalizedDescription,
-        );
-        expect(metadata.twitter?.description).toBe(
-          expectedLocalizedDescription,
-        );
+        if (configuredHomeDescription.trim().length > 0) {
+          expect(metadata.description).toBe(configuredHomeDescription);
+          expect(metadata.openGraph?.description).toBe(
+            configuredHomeDescription,
+          );
+          expect(metadata.twitter?.description).toBe(configuredHomeDescription);
+        } else {
+          expect(metadata.description).toBeUndefined();
+          expect("description" in metadata).toBe(false);
+          expect(metadata.openGraph?.description).toBeUndefined();
+          expect(
+            metadata.openGraph ? "description" in metadata.openGraph : false,
+          ).toBe(false);
+          expect(metadata.twitter?.description).toBeUndefined();
+          expect(
+            metadata.twitter ? "description" in metadata.twitter : false,
+          ).toBe(false);
+        }
         expect(metadata.title).toBe(localizedTitle);
         expect(metadata.robots).toMatchObject({
           index: expectIndexable,
@@ -517,7 +533,7 @@ describe("SEO Metadata", () => {
       },
     );
 
-    // 自定义非默认语言（如 fr）不依赖写死的 es，同样读取自身消息并在缺失有效文案时省略 description。
+    // 使用独立 fixture 验证非默认语言（以自定义 fr 为例）在有值/全空白两种词典下的回退与省略行为，不依赖真实词典是否填写文案。
     it("uses localized home.metadata.description for a custom non-default locale and omits description when blank", async () => {
       const customLocale = "fr";
       const customDescription =
@@ -553,44 +569,82 @@ describe("SEO Metadata", () => {
         } = await import("../seo-metadata");
 
         process.env.APP_ENV = "production";
-        const localized = generateMeta({
+        const contactIndexable = expectedIndexableFor("contact");
+        const privacyIndexable = expectedIndexableFor("privacy");
+
+        const localizedContact = generateMeta({
           locale: customLocale as never,
           pageType: "contact",
           path: "/contact",
           config: createConfig({ title: "Contact (fr)" }),
         });
 
-        expect(localized.description).toBe(customDescription);
-        expect(localized.description).not.toBe("Default Description");
-        expect(localized.openGraph?.description).toBe(customDescription);
-        expect(localized.twitter?.description).toBe(customDescription);
-        expect(localized.title).toBe("Contact (fr)");
-        expect(localized.alternates?.canonical).toBe(
+        expect(localizedContact.description).toBe(customDescription);
+        expect(localizedContact.description).not.toBe("Default Description");
+        expect(localizedContact.openGraph?.description).toBe(customDescription);
+        expect(localizedContact.twitter?.description).toBe(customDescription);
+        expect(localizedContact.title).toBe("Contact (fr)");
+        expect(localizedContact.alternates?.canonical).toBe(
           "https://example.com/fr/contact",
         );
-        expect(localized.robots).toMatchObject({ index: true, follow: true });
+        expect(localizedContact.robots).toMatchObject({
+          index: contactIndexable,
+          follow: contactIndexable,
+        });
 
-        // 自定义语言的 home.metadata.description 为空白时，应省略 description 而非回退英文默认描述。
-        frHomeDescription = "   ";
-        const omitted = generateMeta({
+        const localizedPrivacy = generateMeta({
           locale: customLocale as never,
           pageType: "privacy",
           path: "/privacy",
-          config: createConfig({ title: "Confidentialité" }),
+          config: createConfig({
+            title: "Confidentialité",
+            description: "",
+            seo: { description: "   \t\n " },
+          }),
         });
 
-        expect(omitted.description).toBeUndefined();
-        expect("description" in omitted).toBe(false);
-        expect(omitted.openGraph?.description).toBeUndefined();
-        expect(
-          omitted.openGraph ? "description" in omitted.openGraph : false,
-        ).toBe(false);
-        expect(omitted.twitter?.description).toBeUndefined();
-        expect(omitted.twitter ? "description" in omitted.twitter : false).toBe(
-          false,
+        expect(localizedPrivacy.description).toBe(customDescription);
+        expect(localizedPrivacy.description).not.toBe("Default Description");
+        expect(localizedPrivacy.openGraph?.description).toBe(customDescription);
+        expect(localizedPrivacy.twitter?.description).toBe(customDescription);
+        expect(localizedPrivacy.title).toBe("Confidentialité");
+        expect(localizedPrivacy.alternates?.canonical).toBe(
+          "https://example.com/fr/privacy",
         );
-        expect(omitted.title).toBe("Confidentialité");
-        expect(omitted.robots).toMatchObject({ index: false, follow: false });
+        expect(localizedPrivacy.robots).toMatchObject({
+          index: privacyIndexable,
+          follow: privacyIndexable,
+        });
+
+        // 自定义语言的 home.metadata.description 为空或全空白时，应省略 description 而非回退英文默认描述。
+        for (const blankValue of ["", "   \t\n "]) {
+          frHomeDescription = blankValue;
+          const omitted = generateMeta({
+            locale: customLocale as never,
+            pageType: "privacy",
+            path: "/privacy",
+            config: createConfig({ title: "Confidentialité" }),
+          });
+
+          expect(omitted.description).toBeUndefined();
+          expect("description" in omitted).toBe(false);
+          expect(omitted.openGraph?.description).toBeUndefined();
+          expect(
+            omitted.openGraph ? "description" in omitted.openGraph : false,
+          ).toBe(false);
+          expect(omitted.twitter?.description).toBeUndefined();
+          expect(
+            omitted.twitter ? "description" in omitted.twitter : false,
+          ).toBe(false);
+          expect(omitted.title).toBe("Confidentialité");
+          expect(omitted.alternates?.canonical).toBe(
+            "https://example.com/fr/privacy",
+          );
+          expect(omitted.robots).toMatchObject({
+            index: privacyIndexable,
+            follow: privacyIndexable,
+          });
+        }
       } finally {
         vi.doUnmock("@/config/paths/locales-config");
         vi.doUnmock("@/i18n/routing-config");
