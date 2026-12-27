@@ -393,6 +393,32 @@ async function measureAndAssertFocus(
   return { fitsInsidePanel: metrics.fitsInsidePanel };
 }
 
+async function verifyPanelHomeEndScroll(
+  page: Page,
+  fallbackPanel: Locator,
+  isScrollable: boolean,
+): Promise<void> {
+  await page.keyboard.press("Home");
+  if (isScrollable) {
+    await expect
+      .poll(() => fallbackPanel.evaluate((el) => el.scrollTop))
+      .toBe(0);
+  }
+  const firstPanelItem = fallbackPanel.locator("a[href], summary").first();
+  await firstPanelItem.focus();
+  await expect(firstPanelItem).toBeFocused();
+  await page.keyboard.press("End");
+  if (isScrollable) {
+    await expect
+      .poll(() =>
+        fallbackPanel.evaluate((el) =>
+          Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)),
+        ),
+      )
+      .toBeLessThanOrEqual(2);
+  }
+}
+
 async function assertKeyboardActivationAndClose(
   page: Page,
   menuSummary: Locator,
@@ -597,28 +623,7 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
           const isScrollable = await fallbackPanel.evaluate(
             (el) => el.scrollHeight > el.clientHeight + 1,
           );
-          await page.keyboard.press("Home");
-          if (isScrollable) {
-            await expect
-              .poll(() =>
-                fallbackPanel.evaluate((el) => Math.round(el.scrollTop)),
-              )
-              .toBe(0);
-          }
-          const firstPanelItem = fallbackPanel
-            .locator("a[href], summary")
-            .first();
-          await firstPanelItem.focus();
-          await page.keyboard.press("End");
-          if (isScrollable) {
-            await expect
-              .poll(() =>
-                fallbackPanel.evaluate((el) =>
-                  Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)),
-                ),
-              )
-              .toBeLessThanOrEqual(2);
-          }
+          await verifyPanelHomeEndScroll(page, fallbackPanel, isScrollable);
           await menuSummary.focus();
           await pressTabUntilFocused(page, focusTarget);
           await measureAndAssertFocus(
@@ -726,20 +731,7 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
         "long owner CTA at 320x360 32px must exceed panel clip height to exercise oversized branch",
       ).toBe(false);
 
-      await page.keyboard.press("Home");
-      await expect
-        .poll(() => fallbackPanel.evaluate((el) => Math.round(el.scrollTop)))
-        .toBe(0);
-      const firstPanelItem = fallbackPanel.locator("a[href], summary").first();
-      await firstPanelItem.focus();
-      await page.keyboard.press("End");
-      await expect
-        .poll(() =>
-          fallbackPanel.evaluate((el) =>
-            Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)),
-          ),
-        )
-        .toBeLessThanOrEqual(2);
+      await verifyPanelHomeEndScroll(page, fallbackPanel, true);
 
       await menuSummary.focus();
       await pressTabUntilFocused(page, focusTarget);
