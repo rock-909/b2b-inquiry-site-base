@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateLocaleMetadata } from "@/app/[locale]/layout-metadata";
 import { LOCALES_CONFIG } from "@/config/paths";
@@ -43,12 +44,16 @@ describe("Locale layout metadata", () => {
       default: "Test Site",
       template: "%s | Test Site",
     });
-    expect(metadata.description).toBe(
-      lookupMessage(
-        getFlatMessages(defaultLocale),
-        "home.metadata.description",
-      ),
+    const defaultHomeDescription = lookupMessage(
+      getFlatMessages(defaultLocale),
+      "home.metadata.description",
     );
+    if (defaultHomeDescription.trim().length > 0) {
+      expect(metadata.description).toBe(defaultHomeDescription);
+    } else {
+      expect(metadata.description).toBeUndefined();
+      expect("description" in metadata).toBe(false);
+    }
     expect(metadata.alternates).toBeUndefined();
     expect(metadata.openGraph).toBeUndefined();
 
@@ -79,9 +84,13 @@ describe("Locale layout metadata", () => {
           default: "Test Site",
           template: "%s | Test Site",
         });
-        expect(metadata.description).toBe(
-          messages.get("home.metadata.description"),
-        );
+        const homeDescription = messages.get("home.metadata.description") ?? "";
+        if (homeDescription.trim().length > 0) {
+          expect(metadata.description).toBe(homeDescription);
+        } else {
+          expect(metadata.description).toBeUndefined();
+          expect("description" in metadata).toBe(false);
+        }
         expect(metadata.alternates).toBeUndefined();
         expect(metadata.openGraph).toBeUndefined();
       }
@@ -115,4 +124,37 @@ describe("Locale layout metadata", () => {
       },
     });
   });
+
+  // 词典中 home.metadata.description 为空或全空白时，父布局不发布 description，避免无描述子页继承空白标签。
+  it.each([
+    { label: "empty string", blankDescription: "" },
+    { label: "whitespace-only", blankDescription: "   \t\n " },
+  ])(
+    "omits description when home.metadata.description is $label",
+    async ({ blankDescription }) => {
+      process.env.APP_ENV = "production";
+      const targetLocale = otherLocales[0] ?? defaultLocale;
+      vi.mocked(getTranslations).mockResolvedValueOnce(((key: string) =>
+        key === "description" ? blankDescription : key) as unknown as Awaited<
+        ReturnType<typeof getTranslations>
+      >);
+
+      const metadata = await generateLocaleMetadata({
+        params: Promise.resolve({ locale: targetLocale }),
+      });
+
+      expect(metadata.description).toBeUndefined();
+      expect("description" in metadata).toBe(false);
+      expect(metadata.title).toEqual({
+        default: "Test Site",
+        template: "%s | Test Site",
+      });
+      expect(metadata.alternates).toBeUndefined();
+      expect(metadata.openGraph).toBeUndefined();
+      expect(metadata.robots).toMatchObject({
+        index: true,
+        follow: true,
+      });
+    },
+  );
 });

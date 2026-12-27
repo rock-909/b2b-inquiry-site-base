@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTranslator, type Messages } from "next-intl";
 import { buildShellPageSchema } from "@/components/content/legal-page-shell";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { loadCompleteMessages } from "@/lib/i18n/load-messages";
 import {
   buildCanonicalForPath,
   createStaticPageMetadataConfig,
@@ -295,20 +297,79 @@ describe("SEO Metadata", () => {
       });
     });
 
-    it("falls back to the site default description when seo.description is empty", () => {
+    it("falls back to the site default description on default locale when both description and seo.description are blank", () => {
       const metadata = generateMetadataForPath({
         locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: createStaticPageMetadataConfig({
           title: "Page title",
-          description: "Page description",
+          description: "   ",
           seo: { description: "" },
         }),
       });
+      const schema = buildShellPageSchema({
+        metadata: {
+          title: "Page title",
+          description: "   ",
+          slug: "privacy",
+          publishedAt: "2026-08-06",
+          seo: { description: "   " },
+        },
+        locale: defaultLocale,
+        pageUrl: localeUrl(defaultLocale, "/privacy"),
+      });
 
       expect(metadata.description).toBe("Default Description");
+      expect(metadata.openGraph?.description).toBe("Default Description");
+      expect(metadata.twitter?.description).toBe("Default Description");
+      expect("description" in schema).toBe(false);
     });
+
+    // seo.description 为空或纯空白时，应保留本页有意义的 metadata.description，覆盖 meta/OG/Twitter 与 WebPage JSON-LD。
+    it.each([
+      { label: "empty string", seoDescription: "" },
+      { label: "whitespace-only", seoDescription: "   \t\n " },
+    ])(
+      "preserves meaningful metadata.description when seo.description is $label across default and non-default locales",
+      ({ seoDescription }) => {
+        const targetLocales = otherLocale
+          ? [defaultLocale, otherLocale]
+          : [defaultLocale];
+
+        for (const locale of targetLocales) {
+          const explicitDescription = `Explicit page description (${locale})`;
+          const pageConfig = createStaticPageMetadataConfig({
+            title: `Privacy (${locale})`,
+            description: explicitDescription,
+            seo: { description: seoDescription },
+          });
+          const metadata = generateMetadataForPath({
+            locale,
+            pageType: "privacy",
+            path: "/privacy",
+            config: pageConfig,
+          });
+          const schema = buildShellPageSchema({
+            metadata: {
+              title: `Privacy (${locale})`,
+              description: explicitDescription,
+              slug: "privacy",
+              publishedAt: "2026-08-06",
+              seo: { description: seoDescription },
+            },
+            locale,
+            pageUrl: localeUrl(locale, "/privacy"),
+          });
+
+          expect(pageConfig.description).toBe(explicitDescription);
+          expect(metadata.description).toBe(explicitDescription);
+          expect(metadata.openGraph?.description).toBe(explicitDescription);
+          expect(metadata.twitter?.description).toBe(explicitDescription);
+          expect(schema.description).toBe(explicitDescription);
+        }
+      },
+    );
 
     it.each([
       { label: "seo omitted", seo: undefined },
@@ -386,6 +447,299 @@ describe("SEO Metadata", () => {
       expect(pageConfig.title).toBe(explicitSeoTitle);
       expect(metadata.title).toBe(explicitSeoTitle);
       expect(schema.name).toBe(explicitSeoTitle);
+    });
+
+    const registeredPageFor = (pageType: "contact" | "privacy") => {
+      const page = PUBLIC_STATIC_PAGE_DEFINITIONS.find(
+        (entry) => entry.pageType === pageType,
+      );
+      expect(page).toBeDefined();
+      return page!;
+    };
+
+    // 非默认语言页面省略描述时，按该语言词典的 home.metadata.description 回退（为空则省略），不泄漏站点默认英文描述，也不写死派生文案或注册页路径与索引策略。
+    it.skipIf(otherLocale === undefined).each([
+      {
+        pageType: "contact" as const,
+        label: "description and seo.description omitted",
+        description: undefined,
+        seo: undefined,
+      },
+      {
+        pageType: "privacy" as const,
+        label: "description and seo.description omitted",
+        description: undefined,
+        seo: undefined,
+      },
+      {
+        pageType: "privacy" as const,
+        label: "description empty and seo.description whitespace-only",
+        description: "",
+        seo: { description: "   \t\n " },
+      },
+    ])(
+      "follows the configured non-default locale home.metadata.description on $pageType page when $label",
+      ({ pageType, description, seo }) => {
+        process.env.APP_ENV = "production";
+        const locale = otherLocale!;
+        const page = registeredPageFor(pageType);
+        const path = page.path;
+        const slug = page.contentSlug ?? pageType;
+        const localizedTitle = `${slug} (${locale})`;
+        const expectIndexable = page.sitemap.include;
+        const expectedCanonical = localeUrl(locale, path === "/" ? "" : path);
+        const configuredHomeDescription = createTranslator({
+          locale,
+          messages: loadCompleteMessages(locale) as Messages,
+          namespace: "home.metadata",
+        })("description");
+
+        const pageConfig = createStaticPageMetadataConfig({
+          title: localizedTitle,
+          ...(description !== undefined ? { description } : {}),
+          ...(seo !== undefined ? { seo } : {}),
+        });
+        const metadata = generateMetadataForPath({
+          locale,
+          pageType,
+          path,
+          config: pageConfig,
+        });
+        const schema = buildShellPageSchema({
+          metadata: {
+            title: localizedTitle,
+            slug,
+            publishedAt: "2026-08-06",
+            ...(description !== undefined ? { description } : {}),
+            ...(seo !== undefined ? { seo } : {}),
+          },
+          locale,
+          pageUrl: expectedCanonical,
+        });
+
+        expect(metadata.description).not.toBe("Default Description");
+        if (configuredHomeDescription.trim().length > 0) {
+          expect(metadata.description).toBe(configuredHomeDescription);
+          expect(metadata.openGraph?.description).toBe(
+            configuredHomeDescription,
+          );
+          expect(metadata.twitter?.description).toBe(configuredHomeDescription);
+        } else {
+          expect(metadata.description).toBeUndefined();
+          expect("description" in metadata).toBe(false);
+          expect(metadata.openGraph?.description).toBeUndefined();
+          expect(
+            metadata.openGraph ? "description" in metadata.openGraph : false,
+          ).toBe(false);
+          expect(metadata.twitter?.description).toBeUndefined();
+          expect(
+            metadata.twitter ? "description" in metadata.twitter : false,
+          ).toBe(false);
+        }
+        expect(metadata.title).toBe(localizedTitle);
+        expect(metadata.robots).toMatchObject({
+          index: expectIndexable,
+          follow: expectIndexable,
+        });
+        expect(metadata.alternates?.canonical).toBe(expectedCanonical);
+        expect(metadata.alternates?.languages).toHaveProperty("x-default");
+        expect(schema).toMatchObject({
+          "@type": "WebPage",
+          name: localizedTitle,
+          url: expectedCanonical,
+          inLanguage: locale,
+        });
+      },
+    );
+
+    it.skipIf(otherLocale === undefined)(
+      "preserves explicit metadata.seo.description and metadata.description on non-default locales",
+      () => {
+        const locale = otherLocale!;
+        const contactPage = registeredPageFor("contact");
+        const privacyPage = registeredPageFor("privacy");
+
+        const fromSeo = generateMetadataForPath({
+          locale,
+          pageType: "contact",
+          path: contactPage.path,
+          config: createStaticPageMetadataConfig({
+            title: `Contact (${locale})`,
+            description: "Explicit page description",
+            seo: { description: "Explicit SEO description" },
+          }),
+        });
+        expect(fromSeo.description).toBe("Explicit SEO description");
+        expect(fromSeo.openGraph?.description).toBe("Explicit SEO description");
+        expect(fromSeo.twitter?.description).toBe("Explicit SEO description");
+
+        const fromMetadata = generateMetadataForPath({
+          locale,
+          pageType: "privacy",
+          path: privacyPage.path,
+          config: createStaticPageMetadataConfig({
+            title: `Privacy (${locale})`,
+            description: "Explicit page description",
+          }),
+        });
+        expect(fromMetadata.description).toBe("Explicit page description");
+        expect(fromMetadata.openGraph?.description).toBe(
+          "Explicit page description",
+        );
+        expect(fromMetadata.twitter?.description).toBe(
+          "Explicit page description",
+        );
+      },
+    );
+
+    // 使用独立 fixture（含自有语言、词典与页面注册表）验证自定义非默认语言（fr）的描述回退/省略，
+    // 以及注册路径改为 /privacy-policy 并启用索引时，新路径可索引而旧路径 /privacy 保持 noindex。
+    it("uses isolated locale, messages, and page registry for a custom non-default locale", async () => {
+      const customLocale = "fr";
+      const customDescription =
+        "Site de référence B2B pour demandes commerciales.";
+      let frHomeDescription = customDescription;
+      const fixturePages = [
+        {
+          pageType: "home",
+          path: "/",
+          navigationKey: "navigation.home",
+          sitemap: { include: true },
+          contentSlug: null,
+        },
+        {
+          pageType: "contact",
+          path: "/contact",
+          navigationKey: "navigation.contactSales",
+          sitemap: { include: true },
+          contentSlug: "contact",
+        },
+        {
+          pageType: "privacy",
+          path: "/privacy-policy",
+          navigationKey: null,
+          sitemap: { include: true },
+          contentSlug: "privacy",
+        },
+        {
+          pageType: "terms",
+          path: "/terms",
+          navigationKey: null,
+          sitemap: { include: false },
+          contentSlug: "terms",
+        },
+      ] as const;
+
+      try {
+        vi.resetModules();
+        vi.doMock("@/config/pages.config", () => ({
+          PUBLIC_STATIC_PAGE_DEFINITIONS: fixturePages,
+        }));
+        vi.doMock("@/config/paths/locales-config", () => ({
+          LOCALES_CONFIG: {
+            locales: ["en", "fr"] as const,
+            defaultLocale: "en",
+            displayNames: { en: "English", fr: "Français" },
+          },
+        }));
+        vi.doMock("@/i18n/routing-config", () => ({
+          routing: {
+            locales: ["en", "fr"] as const,
+            defaultLocale: "en",
+            localePrefix: "as-needed",
+          },
+        }));
+        vi.doMock("@/lib/i18n/load-messages", () => ({
+          loadCompleteMessages: (locale: string) =>
+            locale === customLocale
+              ? { home: { metadata: { description: frHomeDescription } } }
+              : { home: { metadata: { description: "English home desc" } } },
+        }));
+
+        const {
+          createStaticPageMetadataConfig: createConfig,
+          generateMetadataForPath: generateMeta,
+        } = await import("../seo-metadata");
+
+        process.env.APP_ENV = "production";
+
+        // 已注册到 /privacy-policy 且开启 sitemap.include 的页面应返回新路径 canonical 与 index/follow。
+        const localizedPrivacy = generateMeta({
+          locale: customLocale as never,
+          pageType: "privacy",
+          path: "/privacy-policy",
+          config: createConfig({
+            title: "Confidentialité",
+            description: "",
+            seo: { description: "   \t\n " },
+          }),
+        });
+
+        expect(localizedPrivacy.description).toBe(customDescription);
+        expect(localizedPrivacy.description).not.toBe("Default Description");
+        expect(localizedPrivacy.openGraph?.description).toBe(customDescription);
+        expect(localizedPrivacy.twitter?.description).toBe(customDescription);
+        expect(localizedPrivacy.title).toBe("Confidentialité");
+        expect(localizedPrivacy.alternates?.canonical).toBe(
+          "https://example.com/fr/privacy-policy",
+        );
+        expect(localizedPrivacy.robots).toMatchObject({
+          index: true,
+          follow: true,
+        });
+
+        // 旧路径 /privacy 不再匹配已注册的规范路径，即使 sitemap.include 为 true 仍应保持 noindex。
+        const stalePrivacyPath = generateMeta({
+          locale: customLocale as never,
+          pageType: "privacy",
+          path: "/privacy",
+          config: createConfig({ title: "Confidentialité" }),
+        });
+
+        expect(stalePrivacyPath.alternates?.canonical).toBe(
+          "https://example.com/fr/privacy",
+        );
+        expect(stalePrivacyPath.robots).toMatchObject({
+          index: false,
+          follow: false,
+        });
+
+        // 自定义语言的 home.metadata.description 为空或全空白时，应省略 description 而非回退英文默认描述。
+        for (const blankValue of ["", "   \t\n "]) {
+          frHomeDescription = blankValue;
+          const omitted = generateMeta({
+            locale: customLocale as never,
+            pageType: "privacy",
+            path: "/privacy-policy",
+            config: createConfig({ title: "Confidentialité" }),
+          });
+
+          expect(omitted.description).toBeUndefined();
+          expect("description" in omitted).toBe(false);
+          expect(omitted.openGraph?.description).toBeUndefined();
+          expect(
+            omitted.openGraph ? "description" in omitted.openGraph : false,
+          ).toBe(false);
+          expect(omitted.twitter?.description).toBeUndefined();
+          expect(
+            omitted.twitter ? "description" in omitted.twitter : false,
+          ).toBe(false);
+          expect(omitted.title).toBe("Confidentialité");
+          expect(omitted.alternates?.canonical).toBe(
+            "https://example.com/fr/privacy-policy",
+          );
+          expect(omitted.robots).toMatchObject({
+            index: true,
+            follow: true,
+          });
+        }
+      } finally {
+        vi.doUnmock("@/config/pages.config");
+        vi.doUnmock("@/config/paths/locales-config");
+        vi.doUnmock("@/i18n/routing-config");
+        vi.doUnmock("@/lib/i18n/load-messages");
+        vi.resetModules();
+      }
     });
   });
 });
