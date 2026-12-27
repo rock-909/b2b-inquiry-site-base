@@ -23,34 +23,31 @@ const switchToSystemLabel = t("switchToSystem");
 
 const MAX_HOPS = 5;
 const TIMEOUT_MS = 10_000;
-const MAX_DOC_BYTES = 2 * 1024 * 1024;
-const LOOPBACK_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u;
+const LOOPBACK_RE =
+  /^(?:localhost|\[::1\]|::1|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$/iu;
 const SCHEME_RE = /^[a-z][a-z0-9+.-]*:/iu;
 const DL_EXT_RE =
   /\.(?:pdf|zip|csv|xlsx?|docx?|pptx?|txt|tar|gz|7z|rar|st(?:p|ep)|dxf|dwg)$/iu;
 const EXT_RE = /^[^/.][^/]*\.[a-z0-9]{1,10}$/iu;
 const HTML_EXT_RE = /\.(?:html?|xhtml)$/iu;
-const norm = (p: string) =>
-  (p.startsWith("/") ? p : `/${p}`).replace(/(?<=.)\/$/u, "");
+const norm = (p: string) => p.replace(/^\/?/u, "/").replace(/(?<=.)\/$/u, "");
 const mime = (h?: string | null) =>
   h?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 const isHtml = (m: string) =>
   m === "text/html" || m === "application/xhtml+xml";
 const isHttp = (u: URL) => u.protocol === "http:" || u.protocol === "https:";
 const stripHash = (u: URL) => `${u.origin}${u.pathname}${u.search}`;
-
-function resolveLoopbackOrigin(raw?: string): string | null {
+const parseUrl = (raw?: string, base?: string | URL) => {
   try {
-    const u = new URL(raw ?? "");
-    const h = u.hostname.toLowerCase();
-    return isHttp(u) &&
-      (h === "localhost" || h === "[::1]" || h === "::1" || LOOPBACK_V4.test(h))
-      ? u.origin
-      : null;
+    return new URL(raw ?? "", base);
   } catch {
     return null;
   }
-}
+};
+const resolveLoopbackOrigin = (raw?: string) => {
+  const u = parseUrl(raw);
+  return u && isHttp(u) && LOOPBACK_RE.test(u.hostname) ? u.origin : null;
+};
 
 const { locales } = LOCALES_CONFIG;
 const localePaths = (ls: readonly (typeof locales)[number][]) =>
@@ -60,9 +57,7 @@ const localePaths = (ls: readonly (typeof locales)[number][]) =>
 const EXTRA_LOCALE_PATHS = localePaths(
   locales.filter((l) => l !== DEFAULT_LOCALE),
 );
-const REGISTERED_PATHS: ReadonlySet<string> = new Set(
-  localePaths(locales).map(norm),
-);
+const REGISTERED_PATHS = new Set(localePaths(locales).map(norm));
 type RenderedLink = { href: string | null; hasDownload: boolean };
 type ProbeKey = "location" | "contentType" | "contentDisposition" | "html";
 type ProbeRes = { status: number } & Partial<Record<ProbeKey, string | null>>;
@@ -75,14 +70,10 @@ function resolveCandidate(
 ) {
   const raw = href?.trim() ?? "";
   if (!raw || raw.startsWith("#") || raw.startsWith("//")) return null;
-  let u: URL;
-  try {
-    u = SCHEME_RE.test(raw) ? new URL(raw) : new URL(raw, pageUrl);
-  } catch {
-    return null;
-  }
+  const u = parseUrl(raw, SCHEME_RE.test(raw) ? undefined : pageUrl);
+  if (!u || !isHttp(u) || u.origin !== pageUrl.origin) return null;
   const n = norm(u.pathname);
-  if (!isHttp(u) || u.origin !== pageUrl.origin || reg.has(n)) return null;
+  if (reg.has(n)) return null;
   let seg = u.pathname.slice(u.pathname.lastIndexOf("/") + 1);
   try {
     seg = decodeURIComponent(seg);
@@ -91,11 +82,8 @@ function resolveCandidate(
   }
   if (!hasDownload && !n.startsWith("/downloads/") && !DL_EXT_RE.test(seg))
     return null;
-  return {
-    href: raw,
-    probeUrl: stripHash(u),
-    isNonHtml: EXT_RE.test(seg) && !HTML_EXT_RE.test(seg),
-  };
+  const isNonHtml = EXT_RE.test(seg) && !HTML_EXT_RE.test(seg);
+  return { href: raw, probeUrl: stripHash(u), isNonHtml };
 }
 
 // 逐跳手动跟随回环重定向并在连接前校验 origin：下载探针跨源静默停止，主文档跨源可见拒绝。
@@ -114,13 +102,8 @@ async function followLoopback(
     const res = await fetchHop(cur);
     if (res.status < 300 || res.status > 399) return { url: cur, res };
     const loc = res.location?.trim() ?? "";
-    let next: URL;
-    try {
-      if (!loc) return fail(`HTTP ${res.status} without Location`);
-      next = new URL(loc, cur);
-    } catch {
-      return fail(`HTTP ${res.status} invalid Location "${loc}"`);
-    }
+    const next = loc ? parseUrl(loc, cur) : null;
+    if (!next) return fail(`HTTP ${res.status} invalid Location "${loc}"`);
     if (!isHttp(next)) return fail(`unsupported protocol "${next.protocol}"`);
     if (next.origin !== origin)
       return mode === "stop"
@@ -134,61 +117,41 @@ async function followLoopback(
   }
 }
 
-// 仅允许回环请求；探针仅读响应头后取消流并中止连接，主文档 GET 仅在 200 HTML 时有界读取正文。
+// 仅允许回环请求；探针读头后立即取消流并中止，主文档仅在 200 HTML 时读正文。
 async function fetchLoopback(
   url: string,
   method: "HEAD" | "GET",
   readHtml = false,
 ): Promise<ProbeRes> {
-  if (resolveLoopbackOrigin(url) === null)
+  if (!resolveLoopbackOrigin(url))
     throw new Error(`Refused non-loopback probe "${url}"`);
   const ctrl = new AbortController();
-  const { signal } = ctrl;
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, { method, redirect: "manual", signal });
-    const h = res.headers;
+    const opts = { method, redirect: "manual" as const, signal: ctrl.signal };
+    const res = await fetch(url, opts);
     const out: ProbeRes = {
       status: res.status,
-      location: h.get("location"),
-      contentType: h.get("content-type"),
-      contentDisposition: h.get("content-disposition"),
+      location: res.headers.get("location"),
+      contentType: res.headers.get("content-type"),
+      contentDisposition: res.headers.get("content-disposition"),
     };
-    if (!readHtml || out.status !== 200 || !isHtml(mime(out.contentType))) {
-      await res.body?.cancel().catch(() => undefined);
-      ctrl.abort();
-      return out;
-    }
-    const reader = res.body?.getReader();
-    if (!reader) return { ...out, html: "" };
-    const dec = new TextDecoder();
-    let html = "";
-    let bytes = 0;
-    try {
-      for (let r = await reader.read(); !r.done; r = await reader.read()) {
-        bytes += r.value.byteLength;
-        if (bytes > MAX_DOC_BYTES) {
-          await reader.cancel();
-          ctrl.abort();
-          throw new Error(`Document "${url}" exceeded ${MAX_DOC_BYTES}B`);
-        }
-        html += dec.decode(r.value, { stream: true });
-      }
-      return { ...out, html: html + dec.decode() };
-    } finally {
-      reader.releaseLock();
-    }
+    if (readHtml && out.status === 200 && isHtml(mime(out.contentType)))
+      return { ...out, html: await res.text() };
+    await res.body?.cancel().catch(() => undefined);
+    ctrl.abort();
+    return out;
   } finally {
     clearTimeout(timer);
   }
 }
 
-// 仅校验主内容区内明确的本地下载链接：显式 download 属性、/downloads/... 或常见文档/压缩包/CAD 后缀。
+// 仅校验主内容区内明确的本地下载链接：download 属性、/downloads/... 或常见文档/压缩包/CAD 后缀。
 async function verifyLocalDownloadLinks(
   links: readonly RenderedLink[],
   pageUrl: string,
   baseOrigin: string,
-  probe: ProbeFn = (u, m) => fetchLoopback(u, m),
+  probe: ProbeFn = fetchLoopback,
   reg: ReadonlySet<string> = REGISTERED_PATHS,
 ): Promise<void> {
   const origin = resolveLoopbackOrigin(baseOrigin);
@@ -202,26 +165,22 @@ async function verifyLocalDownloadLinks(
     return r.status === 405 || r.status === 501 ? probe(u, "GET") : r;
   };
   for (const link of links) {
-    const cand = resolveCandidate(link, parsed, reg);
-    if (!cand || seen.has(cand.probeUrl)) continue;
-    seen.add(cand.probeUrl);
-    const out = await followLoopback(cand.probeUrl, origin, headOrGet, "stop");
-    const tag = `sourcePage="${src}" href="${cand.href}" probeUrl="${out.url}"`;
+    const c = resolveCandidate(link, parsed, reg);
+    if (!c || seen.has(c.probeUrl)) continue;
+    seen.add(c.probeUrl);
+    const out = await followLoopback(c.probeUrl, origin, headOrGet, "stop");
+    const tag = `sourcePage="${src}" href="${c.href}" probeUrl="${out.url}"`;
     if (out.error) fails.push(`${tag} ${out.error}`);
     else if (out.res) {
       const { status: s, contentType: ct, contentDisposition: cd } = out.res;
       const mt = mime(ct);
       const toReg =
-        out.url !== cand.probeUrl && reg.has(norm(new URL(out.url).pathname));
+        out.url !== c.probeUrl && reg.has(norm(new URL(out.url).pathname));
+      const badHtml =
+        isHtml(mt) && mime(cd) !== "attachment" && (c.isNonHtml || toReg);
       if (s !== 200 && s !== 206) fails.push(`${tag} returned HTTP ${s}`);
-      else if (
-        isHtml(mt) &&
-        mime(cd) !== "attachment" &&
-        (cand.isNonHtml || toReg)
-      )
-        fails.push(
-          `${tag} returned HTTP ${s} with unexpected content-type "${mt}"`,
-        );
+      else if (badHtml)
+        fails.push(`${tag} returned HTTP ${s} unexpected content-type "${mt}"`);
     }
   }
   if (fails.length > 0)
@@ -231,24 +190,20 @@ async function verifyLocalDownloadLinks(
 async function scanLoopbackLocalePage(
   path: string,
   origin: string,
-  fetchDoc?: (url: string) => Promise<ProbeRes>,
+  fetchDoc: (url: string) => Promise<ProbeRes> = (u) =>
+    fetchLoopback(u, "GET", true),
   probe?: ProbeFn,
 ): Promise<void> {
   const init = new URL(path, origin);
   if (resolveLoopbackOrigin(origin) !== origin || init.origin !== origin)
     throw new Error(`Refused cross-origin document redirect: "${init.href}"`);
-  const getDoc = fetchDoc ?? ((u: string) => fetchLoopback(u, "GET", true));
-  const out = await followLoopback(stripHash(init), origin, getDoc, "refuse");
+  const out = await followLoopback(stripHash(init), origin, fetchDoc, "refuse");
   const mt = mime(out.res?.contentType);
   const st = out.res?.status;
-  if (out.error || st !== 200 || !isHtml(mt)) {
-    const why =
-      out.error ??
-      (st !== 200
-        ? `HTTP ${st ?? "invalid"}`
-        : `HTTP 200 unexpected content-type "${mt || "(missing)"}"`);
-    throw new Error(`sourcePage="${path}" (${out.url}): ${why}`);
-  }
+  if (out.error || st !== 200 || !isHtml(mt))
+    throw new Error(
+      `sourcePage="${path}" (${out.url}): ${out.error ?? (st !== 200 ? `HTTP ${st ?? "invalid"}` : `HTTP 200 unexpected content-type "${mt || "(missing)"}"`)}`,
+    );
   // 用默认惰性 JSDOM 解析链接（不执行脚本、不抓取子资源）。
   const dom = new JSDOM(out.res?.html ?? "", { url: out.url });
   try {
@@ -291,128 +246,111 @@ test.describe("site smoke", () => {
 
       const origin = resolveLoopbackOrigin(baseURL);
       if (origin && resolveLoopbackOrigin(page.url()) === origin) {
-        const links = await page
-          .locator("#main-content a[href]")
-          .evaluateAll((es) =>
-            es.map((e) => ({
-              href: e.getAttribute("href"),
-              hasDownload: e.hasAttribute("download"),
-            })),
-          );
+        const links = await page.$$eval("#main-content a[href]", (es) =>
+          es.map((e) => ({
+            href: e.getAttribute("href"),
+            hasDownload: e.hasAttribute("download"),
+          })),
+        );
         await verifyLocalDownloadLinks(links, page.url(), origin);
       }
     });
   }
 
-  test("non-default locale pages have valid local download links", async ({
-    baseURL,
-  }) => {
-    const origin = resolveLoopbackOrigin(baseURL);
-    test.skip(!origin, "非回环 baseURL 跳过额外语种本地下载链接扫描");
-    if (origin)
-      for (const p of EXTRA_LOCALE_PATHS)
-        await scanLoopbackLocalePage(p, origin);
-  });
+  for (const path of EXTRA_LOCALE_PATHS) {
+    test(`${path} has valid local download links`, async ({ baseURL }) => {
+      const origin = resolveLoopbackOrigin(baseURL);
+      test.skip(!origin, "非回环 baseURL 跳过额外语种本地下载链接扫描");
+      if (origin) await scanLoopbackLocalePage(path, origin);
+    });
+  }
 
   test("local download link check handles valid downloads, non-downloads, redirects, and broken targets", async () => {
-    const origin = "http://localhost:3000";
+    const o = "http://localhost:3000";
     const ext = "https://staging.example.com";
     const reg = new Set([...REGISTERED_PATHS, "/docs/release.2026.1"]);
-    const stubs: Record<string, [number, string?]> = {
+    const doc = (href: string, nav = false) =>
+      `${nav ? '<nav><a href="/downloads/nav.pdf">N</a></nav>' : ""}<main id="main-content"><a href="${href}">X</a></main>`;
+    const stubs: Record<string, [number, string?, string?]> = {
       "/downloads/a%20b.pdf?v=2": [200, "application/pdf"],
       "/downloads/cat%C3%A1logo.pdf?v=1": [200, "application/octet-stream"],
       "/downloads/raw.pdf": [200],
+      "/downloads/part.zip": [206, "application/zip"],
+      "/downloads/att.pdf": [200, "text/html", 'attachment; filename="a.html"'],
       "/old.pdf": [308, "/downloads/a%20b.pdf?v=2#ignored"],
-      "/old.zip": [308, "/downloads/cat%C3%A1logo.pdf?v=1"],
       "/exports/printable": [200, "text/html; charset=utf-8"],
       "/downloads/guide.html": [200, "text/html; charset=utf-8"],
       "/ext.pdf": [302, "https://cdn.example.com/spec.pdf"],
       "/downloads/to-contact.pdf": [308, "/contact"],
       "/downloads/soft-404.zip": [200, "application/xhtml+xml"],
       "/contact": [200, "text/html"],
+      "/downloads/gone.pdf": [410],
+      "/downloads/err.pdf": [500],
       "/downloads/empty.pdf": [204],
       "/downloads/reset.pdf": [205],
       "/downloads/loop.pdf": [302, "/downloads/loop.pdf"],
       "/es/x": [302, "http://127.0.0.1:4999/landing"],
       "/es/p": [308, "/es/p2"],
-      "/es/p2": [
-        200,
-        '<nav><a href="/downloads/nav.pdf">N</a></nav><main id="main-content"><a href="/downloads/raw.pdf">S</a></main>',
-      ],
+      "/es/p2": [200, doc("/downloads/raw.pdf", true)],
       "/es/json": [200, "application/json"],
-      "/es/bad": [
-        200,
-        '<main id="main-content"><a href="/downloads/missing.pdf">X</a></main>',
-      ],
+      "/es/bad": [200, doc("/downloads/missing.pdf")],
       "/es/loop": [302, "/es/loop"],
     };
-    const toRes = (url: string): ProbeRes => {
+    const log: string[] = [];
+    const req = async (url: string, m?: "HEAD" | "GET"): Promise<ProbeRes> => {
+      log.push(`${m ?? "DOC"} ${url}`);
+      if (m === "HEAD" && url.endsWith("a%20b.pdf?v=2")) return { status: 405 };
+      if (m === "HEAD" && url.includes("cat%C3%A1logo")) return { status: 501 };
       const u = new URL(url);
-      const [status, b] = stubs[`${u.pathname}${u.search}`] ?? [404];
+      const [status, b, cd] = stubs[`${u.pathname}${u.search}`] ?? [404];
       if (status >= 300 && status <= 399)
         return { status, location: b ?? null };
       return b?.startsWith("<")
         ? { status, contentType: "text/html", html: b }
-        : { status, contentType: b ?? null };
+        : { status, contentType: b ?? null, contentDisposition: cd ?? null };
     };
-    const probed: string[] = [];
-    const stubProbe: ProbeFn = async (u, m) => {
-      probed.push(`${m} ${u}`);
-      return m === "HEAD" && u.endsWith("a%20b.pdf?v=2")
-        ? { status: 405 }
-        : toRes(u);
-    };
-    const check = (s: string, p = "/", o = origin) => {
-      const links = s.split(" ").map((x) => ({
+    const toLinks = (s: string) =>
+      s.split(" ").map((x) => ({
         href: x.replace(/^@/u, ""),
         hasDownload: x.startsWith("@"),
       }));
-      return verifyLocalDownloadLinks(links, `${o}${p}`, o, stubProbe, reg);
-    };
+    const check = (s: string, p = "/", b = o) =>
+      verifyLocalDownloadLinks(toLinks(s), `${b}${p}`, b, req, reg);
 
     // 1. 回环限制、外部 staging 零探测、单语种零额外路径与无下载页零请求
-    for (const u of [origin, "http://127.0.0.1:3000", "http://[::1]:3000"])
+    for (const u of [o, "http://127.0.0.1:3000", "http://[::1]:3000"])
       expect(resolveLoopbackOrigin(u)).toBe(u);
-    for (const u of [
-      ext,
-      "http://localhost.example.com",
-      "http://0.0.0.0:3000",
-    ])
+    for (const u of [ext, "http://localhost.example.com", "http://0.0.0.0"])
       expect(resolveLoopbackOrigin(u)).toBeNull();
     expect(resolveLoopbackOrigin()).toBeNull();
     await check("/downloads/raw.pdf", "/", ext);
     await expect(fetchLoopback(`${ext}/a.pdf`, "HEAD")).rejects.toThrow(
-      /Refused non-loopback probe/u,
+      /Refused non-loopback/u,
     );
     expect(localePaths([])).toStrictEqual([]);
     await check("/contact");
-    expect(probed).toStrictEqual([]);
+    expect(log).toStrictEqual([]);
 
-    // 2. 绿例与红例（空格/Unicode+query、本地重定向、合法 HTML、HEAD 405->GET、跨源停止、跳过非下载/外链、各类失败）
+    // 2. 绿例与红例（206/octet-stream/缺省 CT/attachment/HEAD 405&501->GET/跨源静默停止/各类失败）
     await check(
-      "/downloads/a%20b.pdf?v=2#p /downloads/catálogo.pdf?v=1#t /downloads/raw.pdf /old.zip /downloads/guide.html /ext.pdf /docs/release.2026.1?tab=1 /products/sample.v2 /contact #faq //cdn.example.com/a.pdf mailto:a@b.com tel:+1 javascript:void(0) data:text/plain,x @/old.pdf @/exports/printable @https://example.com/spec.pdf",
+      "/downloads/a%20b.pdf?v=2#p /downloads/catálogo.pdf?v=1#t /downloads/raw.pdf /downloads/part.zip /downloads/att.pdf /downloads/guide.html /ext.pdf /docs/release.2026.1?tab=1 /products/sample.v2 /contact #faq //cdn.example.com/a.pdf mailto:a@b.com tel:+1 javascript:void(0) data:text/plain,x @/old.pdf @/exports/printable @https://example.com/spec.pdf",
       "/products",
     );
-    expect(probed.some((e) => e.includes("example.com"))).toBe(false);
-    expect(probed).toContain(`GET ${origin}/downloads/a%20b.pdf?v=2`);
-    expect(probed).toContain(`HEAD ${origin}/downloads/cat%C3%A1logo.pdf?v=1`);
-    const badDl =
-      "/downloads/missing.pdf /downloads/empty.pdf /downloads/reset.pdf /downloads/to-contact.pdf /downloads/soft-404.zip /downloads/loop.pdf";
-    await expect(check(badDl, "/privacy")).rejects.toThrow(
-      /sourcePage="\/privacy" href="\/downloads\/missing\.pdf".*HTTP 404[\s\S]*empty\.pdf".*HTTP 204[\s\S]*reset\.pdf".*HTTP 205[\s\S]*to-contact\.pdf".*unexpected content-type "text\/html"[\s\S]*soft-404\.zip".*unexpected content-type "application\/xhtml\+xml"[\s\S]*loop\.pdf".*redirect loop/u,
+    expect(log.some((e) => e.includes("example.com"))).toBe(false);
+    expect(log).toContain(`GET ${o}/downloads/a%20b.pdf?v=2`);
+    expect(log).toContain(`GET ${o}/downloads/cat%C3%A1logo.pdf?v=1`);
+    const bad =
+      "/downloads/missing.pdf /downloads/gone.pdf /downloads/err.pdf /downloads/empty.pdf /downloads/reset.pdf /downloads/to-contact.pdf /downloads/soft-404.zip /downloads/loop.pdf";
+    await expect(check(bad, "/privacy")).rejects.toThrow(
+      /sourcePage="\/privacy" href="\/downloads\/missing\.pdf".*HTTP 404[\s\S]*gone\.pdf".*HTTP 410[\s\S]*err\.pdf".*HTTP 500[\s\S]*empty\.pdf".*HTTP 204[\s\S]*reset\.pdf".*HTTP 205[\s\S]*to-contact\.pdf".*unexpected content-type "text\/html"[\s\S]*soft-404\.zip".*unexpected content-type "application\/xhtml\+xml"[\s\S]*loop\.pdf".*redirect loop/u,
     );
 
     // 3. 非默认语种惰性扫描：跨源 302 拒绝且零外访、同源 308 跟随、非 HTML 200 拒绝、坏链与环路失败
-    const docs: string[] = [];
-    const fetchDoc = async (u: string) => {
-      docs.push(u);
-      return toRes(u);
-    };
     const scan = (p: string) =>
-      scanLoopbackLocalePage(p, origin, fetchDoc, stubProbe);
+      scanLoopbackLocalePage(p, o, (u) => req(u), req);
     await scan("/es/p");
-    expect(probed).toContain(`HEAD ${origin}/downloads/raw.pdf`);
-    expect(probed.some((u) => u.includes("nav.pdf"))).toBe(false);
+    expect(log).toContain(`HEAD ${o}/downloads/raw.pdf`);
+    expect(log.some((u) => u.includes("nav.pdf"))).toBe(false);
     for (const [p, re] of [
       ["/es/x", /Refused cross-origin document redirect.*4999/u],
       ["/es/json", /unexpected content-type "application\/json"/u],
@@ -420,7 +358,7 @@ test.describe("site smoke", () => {
       ["/es/loop", /sourcePage="\/es\/loop".*redirect loop/u],
     ] as const)
       await expect(scan(p)).rejects.toThrow(re);
-    expect(docs.some((u) => u.includes("4999"))).toBe(false);
+    expect(log.some((u) => u.includes("4999"))).toBe(false);
   });
 });
 
