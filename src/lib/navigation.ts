@@ -169,7 +169,7 @@ interface NavGroupWithLinks {
 }
 
 // 过滤掉无链接的导航分组，保持其余分组原有顺序。
-export function filterVisibleNavigationGroups<TGroup extends NavGroupWithLinks>(
+function filterVisibleNavigationGroups<TGroup extends NavGroupWithLinks>(
   groups: readonly TGroup[],
 ): TGroup[] {
   return groups.filter((group) => group.links.length > 0);

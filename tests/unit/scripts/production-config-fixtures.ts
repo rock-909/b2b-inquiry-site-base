@@ -76,6 +76,4 @@ export interface PublicLaunchFixture {
       };
     };
   };
-  SINGLE_SITE_NAVIGATION?: readonly unknown[];
-  SINGLE_SITE_FOOTER_COLUMNS?: readonly unknown[];
 }

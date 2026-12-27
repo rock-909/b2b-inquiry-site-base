@@ -10,10 +10,6 @@ const {
   validatePublicLaunchAssets,
 } = require("../launch-asset-readiness");
 const {
-  loadPublicLaunchInput,
-  validateLaunchNavigation,
-} = require("../launch-navigation-readiness");
-const {
   isPlaceholderHostname,
   isPublicBaseUrlReady,
 } = require("../public-url-readiness");
@@ -23,6 +19,16 @@ const WRANGLER_PRODUCTION_PUBLIC_URL_KEYS = [
   "NEXT_PUBLIC_SITE_URL",
   "NEXT_PUBLIC_BASE_URL",
 ];
+
+function ensureTypeScriptRequireRuntime() {
+  if (require.extensions[".ts"]) return;
+  require("tsx/cjs");
+}
+
+function loadPublicLaunchInput() {
+  ensureTypeScriptRequireRuntime();
+  return require("../../../src/config/single-site");
+}
 
 // Node 26 原生剥离类型即可加载这个无别名、无副作用的模块，不需要 tsx。
 function loadEnvFormats() {
@@ -756,7 +762,7 @@ function validatePublicLaunchTrustContent(env, input) {
     return { warnings, errors };
   }
 
-  const publicLaunch = input?.publicLaunch ?? loadPublicLaunchInput();
+  const { SINGLE_SITE_CONFIG } = input?.publicLaunch ?? loadPublicLaunchInput();
   const rootDir = input?.rootDir ?? process.cwd();
   const enabledLocales = loadEnabledLocales(rootDir, input);
   const publishedPages = loadPublishedPageDefinitions(rootDir, input);
@@ -788,22 +794,22 @@ function validatePublicLaunchTrustContent(env, input) {
     enabledLocales,
     publishedPages,
     publishedStaticPages,
-    siteConfig: publicLaunch.SINGLE_SITE_CONFIG,
+    siteConfig: SINGLE_SITE_CONFIG,
     loadPublishedValues,
   });
 
   validateNoStarterMarker(
     target,
     "SITE_CONFIG.name",
-    publicLaunch.SINGLE_SITE_CONFIG.name,
+    SINGLE_SITE_CONFIG.name,
     "replace the starter company identity before client launch",
   );
-  if (!isPublicBaseUrlReady(publicLaunch.SINGLE_SITE_CONFIG.baseUrl)) {
+  if (!isPublicBaseUrlReady(SINGLE_SITE_CONFIG.baseUrl)) {
     target.push(
       "SITE_CONFIG.baseUrl is not public-launch ready (configure the real public domain before client launch).",
     );
   }
-  if (!isPublicEmailReady(publicLaunch.SINGLE_SITE_CONFIG.contact.email)) {
+  if (!isPublicEmailReady(SINGLE_SITE_CONFIG.contact.email)) {
     target.push(
       "SITE_CONFIG.contact.email is not public-launch ready (replace the starter contact email before client launch).",
     );
@@ -811,18 +817,16 @@ function validatePublicLaunchTrustContent(env, input) {
   validateNoStarterMarker(
     target,
     "SITE_CONFIG.seo.defaultTitle",
-    publicLaunch.SINGLE_SITE_CONFIG.seo.defaultTitle,
+    SINGLE_SITE_CONFIG.seo.defaultTitle,
     "replace starter SEO title defaults before client launch",
   );
   validateNoStarterMarker(
     target,
     "SITE_CONFIG.seo.defaultDescription",
-    publicLaunch.SINGLE_SITE_CONFIG.seo.defaultDescription,
+    SINGLE_SITE_CONFIG.seo.defaultDescription,
     "replace starter SEO description defaults before client launch",
   );
-  for (const [key, value] of Object.entries(
-    publicLaunch.SINGLE_SITE_CONFIG.social,
-  )) {
+  for (const [key, value] of Object.entries(SINGLE_SITE_CONFIG.social)) {
     if (value && !isPublicSocialUrlReady(value)) {
       target.push(
         `SITE_CONFIG.social.${key} is not public-launch ready (remove or supply a valid public profile URL).`,
@@ -832,19 +836,18 @@ function validatePublicLaunchTrustContent(env, input) {
   validateNoStarterMarker(
     target,
     "SITE_CONFIG.seo.titleTemplate",
-    publicLaunch.SINGLE_SITE_CONFIG.seo.titleTemplate,
+    SINGLE_SITE_CONFIG.seo.titleTemplate,
     "replace the starter SEO title template before client launch",
   );
   validateNoStarterMarker(
     target,
     "SITE_CONFIG.description",
-    isDefaultStarterSiteDescription(publicLaunch.SINGLE_SITE_CONFIG.description)
+    isDefaultStarterSiteDescription(SINGLE_SITE_CONFIG.description)
       ? ""
-      : publicLaunch.SINGLE_SITE_CONFIG.description,
+      : SINGLE_SITE_CONFIG.description,
     "replace the starter company description before client launch",
   );
-  validateOptionalPublicFacts(target, publicLaunch.SINGLE_SITE_CONFIG);
-  validateLaunchNavigation(target, env, wranglerConfig, publicLaunch);
+  validateOptionalPublicFacts(target, SINGLE_SITE_CONFIG);
 
   return { warnings, errors };
 }

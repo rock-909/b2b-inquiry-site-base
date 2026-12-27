@@ -8,7 +8,6 @@ import {
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
 import {
-  filterVisibleNavigationGroups,
   filterVisibleNavigationItems,
   isActivePath,
   resolvePublicStaticAssetHref,
@@ -115,6 +114,7 @@ const SUB_LINK_CLASS =
   "flex min-h-11 items-center gap-1 rounded-[var(--control-radius)] px-3 text-base text-foreground";
 
 // 带 groups 的项在抽屉里用原生 details 折叠展开（同 Vercel），无 JS 也能用。
+// 仅由已完成过滤的 MobileNavigationLinks 调用，此处直接渲染非空分组。
 function MobileNavigationGroups({
   item,
   currentPathname,
@@ -125,8 +125,6 @@ function MobileNavigationGroups({
   onNavigate?: MouseEventHandler<HTMLAnchorElement> | undefined;
 }) {
   const t = useTranslations("navigation");
-  const visibleGroups = filterVisibleNavigationGroups(item.groups);
-  if (visibleGroups.length === 0) return null;
 
   return (
     <details name="mobile-navigation-groups" className="group">
@@ -138,7 +136,7 @@ function MobileNavigationGroups({
         />
       </summary>
       <div className="flex flex-col gap-6 px-3 pt-2 pb-4">
-        {visibleGroups.map((group) => (
+        {item.groups.map((group) => (
           <div key={group.key}>
             <div className="mb-2 text-sm font-medium text-muted-foreground">
               {t(group.messageKey)}

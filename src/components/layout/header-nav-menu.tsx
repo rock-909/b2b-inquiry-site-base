@@ -14,7 +14,6 @@ import { HeaderNavLink } from "@/components/layout/header-nav-link";
 import { NavigationPending } from "@/components/navigation/navigation-pending";
 import { usePathname } from "@/i18n/routing";
 import {
-  filterVisibleNavigationGroups,
   filterVisibleNavigationItems,
   resolvePublicStaticAssetHref,
 } from "@/lib/navigation";
@@ -199,9 +198,6 @@ function MenuPanel({
   isOpen: boolean;
   handlers: ControlHandlers;
 }) {
-  const visibleGroups = filterVisibleNavigationGroups(groups);
-  if (visibleGroups.length === 0) return null;
-
   return (
     // 相对 sticky 页头定位，整宽贴在页头下方；before 桥接按钮与面板间的空隙，after 是页面遮罩。
     // 外层保持 overflow: visible 以免裁切 before/after，滚动与高度约束只加在内层面板容器上。
@@ -213,7 +209,7 @@ function MenuPanel({
     >
       <div className="max-h-[calc(100dvh-var(--header-height)-var(--header-panel-top-offset,0px)-env(safe-area-inset-top,0px)-2px)] scroll-py-3 overflow-y-auto overscroll-contain">
         <div className="mx-auto flex max-w-site flex-wrap gap-x-4 gap-y-6 px-6 pt-1 pb-6">
-          {visibleGroups.map((group) => (
+          {groups.map((group) => (
             <div key={group.key} className="min-w-[250px]">
               <div className="text-sm text-muted-foreground" translate="no">
                 {group.label}
