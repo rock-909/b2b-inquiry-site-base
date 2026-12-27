@@ -449,47 +449,45 @@ describe("SEO Metadata", () => {
       expect(schema.name).toBe(explicitSeoTitle);
     });
 
-    const expectedIndexableFor = (pageType: "contact" | "privacy"): boolean => {
+    const registeredPageFor = (pageType: "contact" | "privacy") => {
       const page = PUBLIC_STATIC_PAGE_DEFINITIONS.find(
         (entry) => entry.pageType === pageType,
       );
       expect(page).toBeDefined();
-      return page!.sitemap.include;
+      return page!;
     };
 
-    // 非默认语言页面省略描述时，按该语言词典的 home.metadata.description 回退（为空则省略），不泄漏站点默认英文描述，也不写死派生文案或注册页索引策略。
+    // 非默认语言页面省略描述时，按该语言词典的 home.metadata.description 回退（为空则省略），不泄漏站点默认英文描述，也不写死派生文案或注册页路径与索引策略。
     it.skipIf(otherLocale === undefined).each([
       {
         pageType: "contact" as const,
-        path: "/contact",
-        slug: "contact",
         label: "description and seo.description omitted",
         description: undefined,
         seo: undefined,
       },
       {
         pageType: "privacy" as const,
-        path: "/privacy",
-        slug: "privacy",
         label: "description and seo.description omitted",
         description: undefined,
         seo: undefined,
       },
       {
         pageType: "privacy" as const,
-        path: "/privacy",
-        slug: "privacy",
         label: "description empty and seo.description whitespace-only",
         description: "",
         seo: { description: "   \t\n " },
       },
     ])(
       "follows the configured non-default locale home.metadata.description on $pageType page when $label",
-      ({ pageType, path, slug, description, seo }) => {
+      ({ pageType, description, seo }) => {
         process.env.APP_ENV = "production";
         const locale = otherLocale!;
+        const page = registeredPageFor(pageType);
+        const path = page.path;
+        const slug = page.contentSlug ?? pageType;
         const localizedTitle = `${slug} (${locale})`;
-        const expectIndexable = expectedIndexableFor(pageType);
+        const expectIndexable = page.sitemap.include;
+        const expectedCanonical = localeUrl(locale, path === "/" ? "" : path);
         const configuredHomeDescription = createTranslator({
           locale,
           messages: loadCompleteMessages(locale) as Messages,
@@ -516,7 +514,7 @@ describe("SEO Metadata", () => {
             ...(seo !== undefined ? { seo } : {}),
           },
           locale,
-          pageUrl: localeUrl(locale, path),
+          pageUrl: expectedCanonical,
         });
 
         expect(metadata.description).not.toBe("Default Description");
@@ -543,12 +541,12 @@ describe("SEO Metadata", () => {
           index: expectIndexable,
           follow: expectIndexable,
         });
-        expect(metadata.alternates?.canonical).toBe(localeUrl(locale, path));
+        expect(metadata.alternates?.canonical).toBe(expectedCanonical);
         expect(metadata.alternates?.languages).toHaveProperty("x-default");
         expect(schema).toMatchObject({
           "@type": "WebPage",
           name: localizedTitle,
-          url: localeUrl(locale, path),
+          url: expectedCanonical,
           inLanguage: locale,
         });
       },
@@ -558,11 +556,13 @@ describe("SEO Metadata", () => {
       "preserves explicit metadata.seo.description and metadata.description on non-default locales",
       () => {
         const locale = otherLocale!;
+        const contactPage = registeredPageFor("contact");
+        const privacyPage = registeredPageFor("privacy");
 
         const fromSeo = generateMetadataForPath({
           locale,
           pageType: "contact",
-          path: "/contact",
+          path: contactPage.path,
           config: createStaticPageMetadataConfig({
             title: `Contact (${locale})`,
             description: "Explicit page description",
@@ -576,7 +576,7 @@ describe("SEO Metadata", () => {
         const fromMetadata = generateMetadataForPath({
           locale,
           pageType: "privacy",
-          path: "/privacy",
+          path: privacyPage.path,
           config: createStaticPageMetadataConfig({
             title: `Privacy (${locale})`,
             description: "Explicit page description",
@@ -628,13 +628,15 @@ describe("SEO Metadata", () => {
         } = await import("../seo-metadata");
 
         process.env.APP_ENV = "production";
-        const contactIndexable = expectedIndexableFor("contact");
-        const privacyIndexable = expectedIndexableFor("privacy");
+        const contactPage = registeredPageFor("contact");
+        const privacyPage = registeredPageFor("privacy");
+        const customLocaleUrl = (path: string) =>
+          `https://example.com/${customLocale}${path === "/" ? "" : path}`;
 
         const localizedContact = generateMeta({
           locale: customLocale as never,
           pageType: "contact",
-          path: "/contact",
+          path: contactPage.path,
           config: createConfig({ title: "Contact (fr)" }),
         });
 
@@ -644,17 +646,17 @@ describe("SEO Metadata", () => {
         expect(localizedContact.twitter?.description).toBe(customDescription);
         expect(localizedContact.title).toBe("Contact (fr)");
         expect(localizedContact.alternates?.canonical).toBe(
-          "https://example.com/fr/contact",
+          customLocaleUrl(contactPage.path),
         );
         expect(localizedContact.robots).toMatchObject({
-          index: contactIndexable,
-          follow: contactIndexable,
+          index: contactPage.sitemap.include,
+          follow: contactPage.sitemap.include,
         });
 
         const localizedPrivacy = generateMeta({
           locale: customLocale as never,
           pageType: "privacy",
-          path: "/privacy",
+          path: privacyPage.path,
           config: createConfig({
             title: "Confidentialité",
             description: "",
@@ -668,11 +670,11 @@ describe("SEO Metadata", () => {
         expect(localizedPrivacy.twitter?.description).toBe(customDescription);
         expect(localizedPrivacy.title).toBe("Confidentialité");
         expect(localizedPrivacy.alternates?.canonical).toBe(
-          "https://example.com/fr/privacy",
+          customLocaleUrl(privacyPage.path),
         );
         expect(localizedPrivacy.robots).toMatchObject({
-          index: privacyIndexable,
-          follow: privacyIndexable,
+          index: privacyPage.sitemap.include,
+          follow: privacyPage.sitemap.include,
         });
 
         // 自定义语言的 home.metadata.description 为空或全空白时，应省略 description 而非回退英文默认描述。
@@ -681,7 +683,7 @@ describe("SEO Metadata", () => {
           const omitted = generateMeta({
             locale: customLocale as never,
             pageType: "privacy",
-            path: "/privacy",
+            path: privacyPage.path,
             config: createConfig({ title: "Confidentialité" }),
           });
 
@@ -697,11 +699,11 @@ describe("SEO Metadata", () => {
           ).toBe(false);
           expect(omitted.title).toBe("Confidentialité");
           expect(omitted.alternates?.canonical).toBe(
-            "https://example.com/fr/privacy",
+            customLocaleUrl(privacyPage.path),
           );
           expect(omitted.robots).toMatchObject({
-            index: privacyIndexable,
-            follow: privacyIndexable,
+            index: privacyPage.sitemap.include,
+            follow: privacyPage.sitemap.include,
           });
         }
       } finally {
