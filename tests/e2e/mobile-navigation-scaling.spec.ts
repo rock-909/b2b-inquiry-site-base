@@ -347,12 +347,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       ).toBeGreaterThanOrEqual(LOCALES_CONFIG.locales.length);
     }
 
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
     await waitForPanelSettled(drawer);
 
     const report = await measurePanelContainment(drawer, longCtaLabel);
@@ -385,6 +379,7 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
           "header-mobile-navigation-fallback-panel",
         );
         await expect(fallbackPanel).toBeVisible();
+        await waitForPanelSettled(fallbackPanel, { waitForFrames: false });
 
         for (const fontSize of ROOT_FONT_SIZES) {
           await setRootFontSize(page, fontSize);
@@ -415,6 +410,7 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
             );
             await trigger.click();
             await expect(switcher).toHaveAttribute("open", "");
+            await waitForPanelSettled(fallbackPanel, { waitForFrames: false });
             const expandedReport = await measurePanelContainment(
               fallbackPanel,
               messages.navigation.contactSales,

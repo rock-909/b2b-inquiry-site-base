@@ -15,14 +15,46 @@ export async function setRootFontSize(page: Page, fontSize: string) {
   }, fontSize);
 }
 
-export async function waitForPanelSettled(panel: Locator) {
-  await panel.evaluate(async (el) => {
-    const animations = el.getAnimations({ subtree: true });
-    await Promise.all(
-      animations.map((animation) => animation.finished.catch(() => undefined)),
-    );
+export async function waitForPanelSettled(
+  panel: Locator,
+  options?: { waitForFrames?: boolean },
+) {
+  const waitForFrames = options?.waitForFrames ?? true;
+  await panel.evaluate(async (el, shouldWaitForFrames) => {
+    if ("fonts" in document) {
+      await document.fonts.ready.catch(() => undefined);
+    }
+
+    const nextFrame = () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    for (let pass = 0; pass < 3; pass += 1) {
+      const animations = el.getAnimations({ subtree: true });
+      if (animations.length > 0) {
+        await Promise.all(
+          animations.map((animation) =>
+            animation.finished.catch(() => undefined),
+          ),
+        );
+      }
+      if (!shouldWaitForFrames) {
+        break;
+      }
+      await nextFrame();
+      if (
+        el
+          .getAnimations({ subtree: true })
+          .every((animation) => animation.playState !== "running")
+      ) {
+        break;
+      }
+    }
+
+    if (shouldWaitForFrames) {
+      await nextFrame();
+    }
     return el.getBoundingClientRect().width;
-  });
+  }, waitForFrames);
 }
 
 export async function dismissCookieBannerIfVisible(
