@@ -61,6 +61,14 @@ interface ElementContainment {
   clientWidth: number;
 }
 
+interface SingleWordLabelMeasurement {
+  label: string;
+  text: string;
+  lineCount: number;
+  naturalWidth: number;
+  availableBudget: number;
+}
+
 interface PanelContainmentReport {
   innerWidth: number;
   visualViewportScale: number;
@@ -70,26 +78,64 @@ interface PanelContainmentReport {
   panelScrollWidth: number;
   panelClientWidth: number;
   items: ElementContainment[];
+  singleWordLabels: SingleWordLabelMeasurement[];
 }
 
-async function measurePanelContainment(
-  panel: Locator,
-  contactSalesLabel: string,
-): Promise<PanelContainmentReport> {
-  return panel.evaluate((panelEl, ctaLabel) => {
-    const panelRect = panelEl.getBoundingClientRect();
-    const items: ElementContainment[] = [];
+function getInquiryCtaLink(panel: Locator, locale: ConfiguredLocale): Locator {
+  const contactHref = localizePath(locale, PATHS_CONFIG.contact);
+  return panel.locator(`nav > div > a[href="${contactHref}"]`);
+}
 
-    const record = (el: Element | null, label: string) => {
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
+async function measureSingleWordLabels(
+  panel: Locator,
+): Promise<SingleWordLabelMeasurement[]> {
+  return panel.evaluate((panelEl) => {
+    const singleWordLabels: SingleWordLabelMeasurement[] = [];
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+
+    const measureOne = (
+      textEl: Element,
+      rowEl: Element,
+      iconScopeEl: Element,
+      label: string,
+    ) => {
+      const text = textEl.textContent?.trim() ?? "";
+      if (!text || /\s/u.test(text)) return;
+      const rect = textEl.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) return;
-      items.push({
+
+      const range = document.createRange();
+      range.selectNodeContents(textEl);
+      const lineTops: number[] = [];
+      for (const clientRect of range.getClientRects()) {
+        if (clientRect.width <= 0 || clientRect.height <= 0) continue;
+        if (!lineTops.some((top) => Math.abs(top - clientRect.top) < 2)) {
+          lineTops.push(clientRect.top);
+        }
+      }
+
+      const style = getComputedStyle(textEl);
+      let naturalWidth = rect.width;
+      if (ctx) {
+        ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        naturalWidth = ctx.measureText(text).width;
+      }
+
+      const rowWidth = rowEl.getBoundingClientRect().width;
+      const iconsWidth = Array.from(iconScopeEl.querySelectorAll("svg")).reduce(
+        (total, svg) => total + Math.max(0, svg.getBoundingClientRect().width),
+        0,
+      );
+      // 仅扣除同行图标宽度与最小合理内边距/间距预算；在该预算内可容纳的单词不应被中间拆行。
+      const availableBudget = rowWidth - iconsWidth - 36;
+
+      singleWordLabels.push({
         label,
-        left: Number(rect.left.toFixed(1)),
-        right: Number(rect.right.toFixed(1)),
-        scrollWidth: Math.ceil(el.scrollWidth),
-        clientWidth: Math.ceil(el.clientWidth),
+        text,
+        lineCount: lineTops.length,
+        naturalWidth: Number(naturalWidth.toFixed(1)),
+        availableBudget: Number(availableBudget.toFixed(1)),
       });
     };
 
@@ -97,50 +143,113 @@ async function measurePanelContainment(
       '[data-testid="mobile-language-trigger"]',
     );
     if (trigger) {
-      record(trigger, "mobile-language-trigger");
-      const spans = Array.from(trigger.querySelectorAll("span"));
-      for (const [index, span] of spans.entries()) {
-        record(
-          span,
-          `language-trigger-span-${index} (${span.textContent?.trim() ?? ""})`,
-        );
-      }
-      const svgs = Array.from(trigger.querySelectorAll("svg"));
-      for (const [index, svg] of svgs.entries()) {
-        record(svg, `language-trigger-svg-${index}`);
+      for (const [index, groupRow] of Array.from(trigger.children).entries()) {
+        const textSpan = groupRow.querySelector("span");
+        if (textSpan) {
+          measureOne(
+            textSpan,
+            trigger,
+            groupRow,
+            `language-trigger-label-${index}`,
+          );
+        }
       }
     }
 
-    const links = Array.from(panelEl.querySelectorAll("nav a"));
-    for (const [index, link] of links.entries()) {
-      const text = link.textContent?.trim() ?? `link-${index}`;
-      const label =
-        text === ctaLabel ? `inquiry-cta (${text})` : `nav-link (${text})`;
-      record(link, label);
-    }
-
-    const languageOptions = Array.from(
-      panelEl.querySelectorAll(
-        '[data-testid="mobile-language-switcher"] [aria-current="true"], [data-testid^="mobile-language-option-"]',
-      ),
+    const languageOptions = panelEl.querySelectorAll(
+      '[data-testid="mobile-language-switcher"] [aria-current="true"], [data-testid^="mobile-language-option-"]',
     );
     for (const option of languageOptions) {
-      record(option, `language-option (${option.textContent?.trim() ?? ""})`);
+      const optionTextSpan = option.querySelector("span") ?? option;
+      measureOne(
+        optionTextSpan,
+        option,
+        option,
+        `language-option-label (${option.textContent?.trim() ?? ""})`,
+      );
     }
 
-    return {
-      innerWidth: window.innerWidth,
-      visualViewportScale: Number(
-        (window.visualViewport?.scale ?? 1).toFixed(2),
-      ),
-      docScrollWidth: document.documentElement.scrollWidth,
-      panelLeft: Number(panelRect.left.toFixed(1)),
-      panelRight: Number(panelRect.right.toFixed(1)),
-      panelScrollWidth: Math.ceil(panelEl.scrollWidth),
-      panelClientWidth: Math.ceil(panelEl.clientWidth),
-      items,
-    };
-  }, contactSalesLabel);
+    return singleWordLabels;
+  });
+}
+
+async function measurePanelContainment(
+  panel: Locator,
+  contactSalesLabel: string,
+): Promise<PanelContainmentReport> {
+  const [layout, singleWordLabels] = await Promise.all([
+    panel.evaluate((panelEl, ctaLabel) => {
+      const panelRect = panelEl.getBoundingClientRect();
+      const items: ElementContainment[] = [];
+
+      const record = (el: Element | null, label: string) => {
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return;
+        items.push({
+          label,
+          left: Number(rect.left.toFixed(1)),
+          right: Number(rect.right.toFixed(1)),
+          scrollWidth: Math.ceil(el.scrollWidth),
+          clientWidth: Math.ceil(el.clientWidth),
+        });
+      };
+
+      const trigger = panelEl.querySelector(
+        '[data-testid="mobile-language-trigger"]',
+      );
+      if (trigger) {
+        record(trigger, "mobile-language-trigger");
+        const spans = Array.from(trigger.querySelectorAll("span"));
+        for (const [index, span] of spans.entries()) {
+          record(
+            span,
+            `language-trigger-span-${index} (${span.textContent?.trim() ?? ""})`,
+          );
+        }
+        const svgs = Array.from(trigger.querySelectorAll("svg"));
+        for (const [index, svg] of svgs.entries()) {
+          record(svg, `language-trigger-svg-${index}`);
+        }
+      }
+
+      const links = Array.from(panelEl.querySelectorAll("nav a"));
+      for (const [index, link] of links.entries()) {
+        const text = link.textContent?.trim() ?? `link-${index}`;
+        const isCta = !link.closest("ul");
+        const label =
+          isCta && text === ctaLabel
+            ? `inquiry-cta (${text})`
+            : `nav-link (${text})`;
+        record(link, label);
+      }
+
+      const languageOptions = Array.from(
+        panelEl.querySelectorAll(
+          '[data-testid="mobile-language-switcher"] [aria-current="true"], [data-testid^="mobile-language-option-"]',
+        ),
+      );
+      for (const option of languageOptions) {
+        record(option, `language-option (${option.textContent?.trim() ?? ""})`);
+      }
+
+      return {
+        innerWidth: window.innerWidth,
+        visualViewportScale: Number(
+          (window.visualViewport?.scale ?? 1).toFixed(2),
+        ),
+        docScrollWidth: document.documentElement.scrollWidth,
+        panelLeft: Number(panelRect.left.toFixed(1)),
+        panelRight: Number(panelRect.right.toFixed(1)),
+        panelScrollWidth: Math.ceil(panelEl.scrollWidth),
+        panelClientWidth: Math.ceil(panelEl.clientWidth),
+        items,
+      };
+    }, contactSalesLabel),
+    measureSingleWordLabels(panel),
+  ]);
+
+  return { ...layout, singleWordLabels };
 }
 
 function assertPanelContainment(
@@ -193,6 +302,18 @@ function assertPanelContainment(
       item.scrollWidth,
       `${item.label} internal horizontal overflow (${contextLabel})`,
     ).toBeLessThanOrEqual(item.clientWidth + 1);
+  }
+
+  for (const labelMetric of report.singleWordLabels) {
+    if (
+      labelMetric.availableBudget > 0 &&
+      labelMetric.naturalWidth <= labelMetric.availableBudget
+    ) {
+      expect(
+        labelMetric.lineCount,
+        `${labelMetric.label} ("${labelMetric.text}", naturalWidth=${labelMetric.naturalWidth}px <= budget=${labelMetric.availableBudget}px) should stay on a single line (${contextLabel})`,
+      ).toBe(1);
+    }
   }
 }
 
@@ -309,11 +430,9 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
               report,
               `JS drawer ${locale} ${route.name} ${viewport.name} ${fontSize}`,
             );
-            await expect(
-              drawer.getByRole("link", {
-                name: messages.navigation.contactSales,
-              }),
-            ).toBeVisible();
+            const ctaLink = getInquiryCtaLink(drawer, locale);
+            await expect(ctaLink).toBeVisible();
+            await expect(ctaLink).toHaveText(messages.navigation.contactSales);
             await assertLanguageSwitcherState(
               drawer,
               locale,
@@ -347,31 +466,49 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     await expect(drawer).toBeVisible();
     await waitForPanelSettled(drawer);
 
-    const ctaLink = drawer.getByRole("link", {
-      name: messages.navigation.contactSales,
-    });
+    const contactPath = localizePath(locale, PATHS_CONFIG.contact);
+    const ctaLink = getInquiryCtaLink(drawer, locale);
     await expect(ctaLink).toBeVisible();
+    await expect(ctaLink).toHaveText(messages.navigation.contactSales);
     await assertLanguageSwitcherState(
       drawer,
       locale,
       messages.navigation.language,
     );
 
+    const maxTabSteps = await drawer.evaluate((drawerEl) => {
+      const focusables = drawerEl.querySelectorAll(
+        'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      return Math.max(focusables.length + 10, 25);
+    });
+
     let reachedCta = false;
     let reachedLanguageTrigger = false;
 
-    for (let step = 0; step < 25; step += 1) {
+    for (let step = 0; step < maxTabSteps; step += 1) {
       await page.keyboard.press("Tab");
-      const activeTarget = await page.evaluate(() => {
+      const activeTarget = await drawer.evaluate((drawerEl, expectedHref) => {
         const el = document.activeElement;
-        if (!(el instanceof HTMLElement)) return null;
+        if (!(el instanceof HTMLElement) || !drawerEl.contains(el)) {
+          return null;
+        }
+        const isInquiryCta =
+          el instanceof HTMLAnchorElement &&
+          !el.closest("ul") &&
+          Boolean(el.closest("nav > div")) &&
+          el.getAttribute("href") === expectedHref;
         return {
           testId: el.getAttribute("data-testid"),
           text: el.textContent?.trim() ?? "",
+          isInquiryCta,
         };
-      });
+      }, contactPath);
 
-      if (activeTarget?.text === messages.navigation.contactSales) {
+      if (
+        activeTarget?.isInquiryCta &&
+        activeTarget.text === messages.navigation.contactSales
+      ) {
         reachedCta = true;
         await assertFocusedOutlineWithinBounds(drawer, "CTA focus 32px");
         if (!HAS_LANGUAGE_SWITCHER) {
@@ -481,11 +618,10 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         await expect(option).toBeVisible();
       }
 
-      const ctaLink = drawer.getByRole("link", {
-        name: messages.navigation.contactSales,
-      });
+      const ctaLink = getInquiryCtaLink(drawer, locale);
       await ctaLink.scrollIntoViewIfNeeded();
       await expect(ctaLink).toBeVisible();
+      await expect(ctaLink).toHaveText(messages.navigation.contactSales);
 
       await waitForPanelSettled(drawer);
       const report = await measurePanelContainment(
@@ -663,16 +799,36 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
             report,
             `No-JS fallback ${locale} ${viewport.name} ${fontSize}`,
           );
-          await expect(
-            fallbackPanel.getByRole("link", {
-              name: messages.navigation.contactSales,
-            }),
-          ).toBeVisible();
+          const fallbackCtaLink = getInquiryCtaLink(fallbackPanel, locale);
+          await expect(fallbackCtaLink).toBeVisible();
+          await expect(fallbackCtaLink).toHaveText(
+            messages.navigation.contactSales,
+          );
           await assertLanguageSwitcherState(
             fallbackPanel,
             locale,
             messages.navigation.language,
           );
+          if (HAS_LANGUAGE_SWITCHER) {
+            const trigger = fallbackPanel.getByTestId(
+              "mobile-language-trigger",
+            );
+            const switcher = fallbackPanel.getByTestId(
+              "mobile-language-switcher",
+            );
+            await trigger.click();
+            await expect(switcher).toHaveAttribute("open", "");
+            const expandedReport = await measurePanelContainment(
+              fallbackPanel,
+              messages.navigation.contactSales,
+            );
+            assertPanelContainment(
+              expandedReport,
+              `No-JS fallback expanded ${locale} ${viewport.name} ${fontSize}`,
+            );
+            await trigger.click();
+            await expect(switcher).not.toHaveAttribute("open", "");
+          }
         }
       });
     }
