@@ -1,8 +1,34 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
-import { DEFAULT_LOCALE, localizePath } from "./site-page-cases";
+import {
+  DEFAULT_LOCALE,
+  getLocaleMessages,
+  localizePath,
+} from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
+
+function createLocaleTranslator(
+  locale: (typeof LOCALES_CONFIG.locales)[number],
+) {
+  return createTranslator({
+    locale,
+    messages: getLocaleMessages(locale) as Messages,
+    onError: (error) => {
+      throw error;
+    },
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
 
 function replaceUniqueHtmlFragment(
   html: string,
@@ -365,6 +391,42 @@ async function measureAndAssertFocus(
   }
 }
 
+async function assertKeyboardActivationAndClose(
+  page: Page,
+  menuSummary: Locator,
+  fallbackPanel: Locator,
+  focusTarget: Locator,
+): Promise<void> {
+  const targetTagName = await focusTarget.evaluate((el) => el.tagName);
+  if (targetTagName === "SUMMARY") {
+    const targetDetails = focusTarget.locator("..");
+    await expect(targetDetails).not.toHaveAttribute("open", "");
+    await page.keyboard.press("Enter");
+    await expect(targetDetails).toHaveAttribute("open", "");
+    await page.keyboard.press("Enter");
+    await expect(targetDetails).not.toHaveAttribute("open", "");
+    await menuSummary.click();
+    await expect(fallbackPanel).toBeHidden();
+    return;
+  }
+
+  await menuSummary.click();
+  await expect(fallbackPanel).toBeHidden();
+  await menuSummary.focus();
+  await page.keyboard.press("Enter");
+  await expect(fallbackPanel).toBeVisible();
+  await pressTabUntilFocused(page, focusTarget);
+
+  const expectedHref = await focusTarget.getAttribute("href");
+  expect(expectedHref).toBeTruthy();
+  const expectedPathname = new URL(expectedHref ?? "/", page.url()).pathname;
+  await Promise.all([
+    page.waitForEvent("domcontentloaded"),
+    page.keyboard.press("Enter"),
+  ]);
+  expect(new URL(page.url()).pathname).toBe(expectedPathname);
+}
+
 const NO_JS_SCENARIOS = [
   {
     name: "ordinary-nav home",
@@ -419,8 +481,14 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
       const scenarioPath = scenario.useContact
         ? localizePath(secondaryOrDefaultLocale, PATHS_CONFIG.contact)
         : localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
+      const scenarioLocale = scenario.useContact
+        ? secondaryOrDefaultLocale
+        : DEFAULT_LOCALE;
+      const originalContactLabel = createLocaleTranslator(scenarioLocale)(
+        "navigation.contactSales",
+      );
       const wrappedCtaText =
-        "Solicitar información técnica y presupuesto para proyectos industriales";
+        "Solicitar información & presupuesto <OEM/ODM> '24h' para proyectos industriales";
       const syntheticLogoSvg = `data:image/svg+xml,${encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="32"><rect width="140" height="32" fill="#0f172a"/></svg>',
       )}`;
@@ -455,7 +523,7 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
                 html,
                 /(<span\b[^>]*\bdata-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/gu,
                 (_match, openTag, closeTag) =>
-                  `${openTag}${wrappedCtaText}${closeTag}`,
+                  `${openTag}${escapeHtml(wrappedCtaText)}${closeTag}`,
                 "header-mobile-contact-label span",
               );
             }
@@ -477,6 +545,16 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
             await expect(
               page.getByTestId("header-mobile-contact-label"),
             ).toHaveText(wrappedCtaText);
+            await expect(
+              page.getByTestId("header-contact-sales-label"),
+            ).toHaveText(originalContactLabel);
+            await expect(
+              page
+                .locator(
+                  '[data-testid="header-mobile-navigation-fallback-links"] > div > a[href]',
+                )
+                .first(),
+            ).toHaveText(originalContactLabel);
             await expect(
               page.locator('.header-nav-left img[alt="Synthetic Brand Logo"]'),
             ).toBeVisible();
@@ -547,8 +625,12 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
             appliedPreScroll,
           );
 
-          await menuSummary.click();
-          await expect(fallbackPanel).toBeHidden();
+          await assertKeyboardActivationAndClose(
+            page,
+            menuSummary,
+            fallbackPanel,
+            focusTarget,
+          );
 
           expect(pageErrors).toStrictEqual([]);
         } finally {
