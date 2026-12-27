@@ -13,6 +13,7 @@ import {
 } from "@/lib/structured-data-generators";
 import {
   buildCanonicalForPath,
+  resolveStaticPageSeoDescription,
   resolveStaticPageSeoTitle,
 } from "@/lib/seo-metadata";
 import type { StaticMarkdownBlock } from "@/lib/content/static-markdown-blocks";
@@ -43,14 +44,14 @@ export function buildShellPageSchema(
 ): Record<string, unknown> {
   const { metadata, locale, pageUrl } = input;
 
-  const description = metadata.seo?.description ?? metadata.description;
+  const description = resolveStaticPageSeoDescription(metadata);
 
   // 页面不显示日期，结构化数据也不声明日期，保持两者一致。
   return buildWebPageSchema({
     locale,
     name: resolveStaticPageSeoTitle(metadata),
     url: pageUrl,
-    ...(description ? { description } : {}),
+    ...(description !== undefined ? { description } : {}),
   });
 }
 

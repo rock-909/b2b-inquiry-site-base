@@ -297,20 +297,79 @@ describe("SEO Metadata", () => {
       });
     });
 
-    it("falls back to the site default description when seo.description is empty", () => {
+    it("falls back to the site default description on default locale when both description and seo.description are blank", () => {
       const metadata = generateMetadataForPath({
         locale: defaultLocale,
         pageType: "privacy",
         path: "/privacy",
         config: createStaticPageMetadataConfig({
           title: "Page title",
-          description: "Page description",
+          description: "   ",
           seo: { description: "" },
         }),
       });
+      const schema = buildShellPageSchema({
+        metadata: {
+          title: "Page title",
+          description: "   ",
+          slug: "privacy",
+          publishedAt: "2026-08-06",
+          seo: { description: "   " },
+        },
+        locale: defaultLocale,
+        pageUrl: localeUrl(defaultLocale, "/privacy"),
+      });
 
       expect(metadata.description).toBe("Default Description");
+      expect(metadata.openGraph?.description).toBe("Default Description");
+      expect(metadata.twitter?.description).toBe("Default Description");
+      expect("description" in schema).toBe(false);
     });
+
+    // seo.description 为空或纯空白时，应保留本页有意义的 metadata.description，覆盖 meta/OG/Twitter 与 WebPage JSON-LD。
+    it.each([
+      { label: "empty string", seoDescription: "" },
+      { label: "whitespace-only", seoDescription: "   \t\n " },
+    ])(
+      "preserves meaningful metadata.description when seo.description is $label across default and non-default locales",
+      ({ seoDescription }) => {
+        const targetLocales = otherLocale
+          ? [defaultLocale, otherLocale]
+          : [defaultLocale];
+
+        for (const locale of targetLocales) {
+          const explicitDescription = `Explicit page description (${locale})`;
+          const pageConfig = createStaticPageMetadataConfig({
+            title: `Privacy (${locale})`,
+            description: explicitDescription,
+            seo: { description: seoDescription },
+          });
+          const metadata = generateMetadataForPath({
+            locale,
+            pageType: "privacy",
+            path: "/privacy",
+            config: pageConfig,
+          });
+          const schema = buildShellPageSchema({
+            metadata: {
+              title: `Privacy (${locale})`,
+              description: explicitDescription,
+              slug: "privacy",
+              publishedAt: "2026-08-06",
+              seo: { description: seoDescription },
+            },
+            locale,
+            pageUrl: localeUrl(locale, "/privacy"),
+          });
+
+          expect(pageConfig.description).toBe(explicitDescription);
+          expect(metadata.description).toBe(explicitDescription);
+          expect(metadata.openGraph?.description).toBe(explicitDescription);
+          expect(metadata.twitter?.description).toBe(explicitDescription);
+          expect(schema.description).toBe(explicitDescription);
+        }
+      },
+    );
 
     it.each([
       { label: "seo omitted", seo: undefined },

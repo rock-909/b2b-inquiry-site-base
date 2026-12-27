@@ -224,15 +224,32 @@ export function resolveStaticPageSeoTitle(
   return metadata.title;
 }
 
+// seo.description 为可选项；未填写或纯空白时回退到本页非空白的 metadata.description，均为空时交由后续按语言回退。
+export function resolveStaticPageSeoDescription(
+  metadata: Pick<StaticPageMetadata, "description" | "seo">,
+): string | undefined {
+  const seoDescription = metadata.seo?.description;
+  if (seoDescription !== undefined && seoDescription.trim().length > 0) {
+    return seoDescription;
+  }
+
+  const pageDescription = metadata.description;
+  if (pageDescription !== undefined && pageDescription.trim().length > 0) {
+    return pageDescription;
+  }
+
+  return undefined;
+}
+
 export function createStaticPageMetadataConfig(
   metadata: StaticPageMetadata,
   options: StaticPageMetadataConfigOptions = {},
 ): Partial<SEOConfig> {
-  const description = metadata.seo?.description ?? metadata.description;
+  const description = resolveStaticPageSeoDescription(metadata);
 
   return {
     title: resolveStaticPageSeoTitle(metadata),
-    ...(description ? { description } : {}),
+    ...(description !== undefined ? { description } : {}),
     ...(options.includeImage && metadata.seo?.ogImage
       ? { image: metadata.seo.ogImage }
       : {}),
