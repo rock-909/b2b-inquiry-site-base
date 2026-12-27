@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { createTranslator, type Messages } from "next-intl";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
@@ -335,6 +337,112 @@ async function probeLoopbackDownloadUrl(
   }
 }
 
+async function resolveSameOriginDocumentUrl(
+  path: string,
+  loopbackOrigin: string,
+  probe: ProbeFn = probeLoopbackDownloadUrl,
+): Promise<string> {
+  if (resolveLoopbackOrigin(loopbackOrigin) !== loopbackOrigin) {
+    throw new Error(`Refused non-loopback document origin "${loopbackOrigin}"`);
+  }
+  const initial = new URL(path, loopbackOrigin);
+  if (initial.origin !== loopbackOrigin) {
+    throw new Error(
+      `Refused cross-origin document navigation from "${path}" to "${initial.origin}"`,
+    );
+  }
+  let currentUrl = `${initial.origin}${initial.pathname}${initial.search}`;
+  const visited = new Set<string>([currentUrl]);
+
+  // 逐跳手动跟随主文档重定向，在发出下一跳前校验 origin，防止跨源外访或把外源 200 误算已扫描。
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    if (resolveLoopbackOrigin(currentUrl) !== loopbackOrigin) {
+      throw new Error(
+        `Refused non-loopback or cross-origin document probe "${currentUrl}" (expected "${loopbackOrigin}")`,
+      );
+    }
+    const res = await probe(currentUrl, "GET");
+    if (res.status >= 300 && res.status <= 399) {
+      const location = res.location?.trim() ?? "";
+      if (!location) {
+        throw new Error(
+          `${path} (${currentUrl}) returned HTTP ${res.status} without Location`,
+        );
+      }
+      let next: URL;
+      try {
+        next = new URL(location, currentUrl);
+      } catch {
+        throw new Error(
+          `${path} (${currentUrl}) returned HTTP ${res.status} with invalid Location "${location}"`,
+        );
+      }
+      if (next.protocol !== "http:" && next.protocol !== "https:") {
+        throw new Error(
+          `${path} (${currentUrl}) redirected to unsupported protocol "${next.protocol}"`,
+        );
+      }
+      if (next.origin !== loopbackOrigin) {
+        throw new Error(
+          `Refused cross-origin document redirect from "${path}" (${currentUrl}) to "${next.origin}"`,
+        );
+      }
+      const nextUrl = `${next.origin}${next.pathname}${next.search}`;
+      if (visited.has(nextUrl)) {
+        throw new Error(`${path} hit document redirect loop at "${nextUrl}"`);
+      }
+      if (hop === MAX_REDIRECT_HOPS) {
+        throw new Error(
+          `${path} exceeded maxRedirects (${MAX_REDIRECT_HOPS}) at "${nextUrl}"`,
+        );
+      }
+      visited.add(nextUrl);
+      currentUrl = nextUrl;
+      continue;
+    }
+    if (res.status !== 200) {
+      throw new Error(`${path} (${currentUrl}) returned HTTP ${res.status}`);
+    }
+    return currentUrl;
+  }
+  throw new Error(`${path} exceeded maxRedirects (${MAX_REDIRECT_HOPS})`);
+}
+
+async function visitSameOriginLoopbackPage(
+  page: Page,
+  path: string,
+  loopbackOrigin: string,
+): Promise<void> {
+  const finalUrl = await resolveSameOriginDocumentUrl(path, loopbackOrigin);
+  // 浏览器侧兜底拦截跨源主文档导航，避免服务端竞态或客户端跳转把主文档带到非同源。
+  const guard = async (route: Route) => {
+    const req = route.request();
+    if (
+      req.isNavigationRequest() &&
+      req.frame() === page.mainFrame() &&
+      resolveLoopbackOrigin(req.url()) !== loopbackOrigin
+    ) {
+      await route.abort("blockedbyclient");
+      return;
+    }
+    await route.continue();
+  };
+  await page.route("**/*", guard);
+  try {
+    const response = await page.goto(finalUrl, {
+      waitUntil: "domcontentloaded",
+    });
+    expect(response?.status(), `${path} should return HTTP 200`).toBe(200);
+    expect(
+      resolveLoopbackOrigin(page.url()),
+      `${path} must stay on loopback origin ${loopbackOrigin}`,
+    ).toBe(loopbackOrigin);
+    await verifyPageLocalDownloadLinks(page, loopbackOrigin);
+  } finally {
+    await page.unroute("**/*", guard);
+  }
+}
+
 async function verifyPageLocalDownloadLinks(
   page: Page,
   baseURL: string | undefined,
@@ -395,12 +503,106 @@ test.describe("site smoke", () => {
       loopbackOrigin === null,
       "非回环 baseURL 跳过额外语种本地下载链接扫描",
     );
+    if (loopbackOrigin === null) return;
     for (const path of EXTRA_LOCALE_PAGE_PATHS) {
-      const response = await page.goto(path, {
-        waitUntil: "domcontentloaded",
-      });
-      expect(response?.status(), `${path} should return HTTP 200`).toBe(200);
-      await verifyPageLocalDownloadLinks(page, loopbackOrigin ?? undefined);
+      await visitSameOriginLoopbackPage(page, path, loopbackOrigin);
+    }
+  });
+
+  test("non-default locale navigation refuses cross-origin document redirects without hitting target origin", async ({
+    page,
+  }) => {
+    let targetRequests = 0;
+    const targetServer = createServer((_req, res) => {
+      targetRequests += 1;
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        '<html><body><main id="main-content">External</main></body></html>',
+      );
+    });
+    const sourceRequests: string[] = [];
+    let targetOrigin = "";
+    const sourceServer = createServer((req, res) => {
+      const reqPath = req.url ?? "/";
+      sourceRequests.push(`${req.method ?? "GET"} ${reqPath}`);
+      if (reqPath === "/es/cross-origin") {
+        res.writeHead(302, { location: `${targetOrigin}/landing` });
+        res.end();
+        return;
+      }
+      if (reqPath === "/es/same-origin") {
+        res.writeHead(302, { location: "/es/landing" });
+        res.end();
+        return;
+      }
+      if (reqPath === "/es/landing") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(
+          '<html><body><main id="main-content"><a href="/downloads/spec.pdf">Spec</a></main></body></html>',
+        );
+        return;
+      }
+      if (reqPath === "/es/broken-download") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(
+          '<html><body><main id="main-content"><a href="/downloads/missing.pdf">Missing</a></main></body></html>',
+        );
+        return;
+      }
+      if (reqPath === "/downloads/spec.pdf") {
+        res.writeHead(200, { "content-type": "application/pdf" });
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await Promise.all([
+      new Promise<void>((resolve) => {
+        targetServer.listen(0, "127.0.0.1", resolve);
+      }),
+      new Promise<void>((resolve) => {
+        sourceServer.listen(0, "127.0.0.1", resolve);
+      }),
+    ]);
+    try {
+      const targetPort = (targetServer.address() as AddressInfo).port;
+      const sourcePort = (sourceServer.address() as AddressInfo).port;
+      targetOrigin = `http://127.0.0.1:${targetPort}`;
+      const sourceOrigin = `http://127.0.0.1:${sourcePort}`;
+
+      // 红例：主文档 302 跳转到另一个回环 origin 时，目标端口零请求且测试明确失败
+      await expect(
+        visitSameOriginLoopbackPage(page, "/es/cross-origin", sourceOrigin),
+      ).rejects.toThrow(/Refused cross-origin document redirect/u);
+      expect(targetRequests).toBe(0);
+
+      // 绿例：同源主文档 302 跳转继续落地并核对页面内本地下载链接
+      await visitSameOriginLoopbackPage(page, "/es/same-origin", sourceOrigin);
+      expect(sourceRequests).toContain("HEAD /downloads/spec.pdf");
+
+      // 红例：同源主文档页面内存在损坏下载链接时继续报错
+      await expect(
+        visitSameOriginLoopbackPage(page, "/es/broken-download", sourceOrigin),
+      ).rejects.toThrow(
+        /sourcePage="\/es\/broken-download" href="\/downloads\/missing\.pdf".*HTTP 404/u,
+      );
+    } finally {
+      sourceServer.closeAllConnections();
+      targetServer.closeAllConnections();
+      await Promise.all([
+        new Promise<void>((resolve) => {
+          sourceServer.close(() => {
+            resolve();
+          });
+        }),
+        new Promise<void>((resolve) => {
+          targetServer.close(() => {
+            resolve();
+          });
+        }),
+      ]);
     }
   });
 
