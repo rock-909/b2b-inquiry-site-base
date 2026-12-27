@@ -6,9 +6,10 @@ import {
 } from "../e2e/helpers/icon-contract";
 
 const VALID_PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+// 最小合法 1x1 JPEG 字节流（107 字节，SOI FF D8 FF DB ... EOI FF D9）。
 const VALID_JPEG_BYTES = Buffer.from(
-  "ffd8ffe000104a46494600010100000100010000ffd9",
-  "hex",
+  "/9j/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=",
+  "base64",
 );
 const VALID_SVG_BYTES = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>',
@@ -99,7 +100,29 @@ describe("icon-contract helper", () => {
         assertValidIconResponse("image/jpeg", VALID_PNG_BYTES),
       ).toThrow(/signature does not match/u);
       expect(() =>
+        assertValidIconResponse("image/jpeg", VALID_SVG_BYTES),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse(
+          "image/jpeg",
+          Buffer.from("plain text", "utf8"),
+        ),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
         assertValidIconResponse("image/jpeg", Buffer.from("ffd8", "hex")),
+      ).toThrow(/signature does not match/u);
+      // 仅含 FF D8 FF 或缺少 EOI（FF D9）的截断 JPEG 必须失败。
+      expect(() =>
+        assertValidIconResponse("image/jpeg", Buffer.from("ffd8ff", "hex")),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse(
+          "image/jpeg",
+          Buffer.from("ffd8ffe000104a464946", "hex"),
+        ),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse("image/jpeg", Buffer.from("ffd8ffd9", "hex")),
       ).toThrow(/signature does not match/u);
       expect(() =>
         assertValidIconResponse("image/png", VALID_JPEG_BYTES),
@@ -174,6 +197,9 @@ describe("icon-contract helper", () => {
         assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, null),
       ).toBe("image/jpeg");
       expect(
+        assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, undefined),
+      ).toBe("image/jpeg");
+      expect(
         assertValidIconResponse(
           "image/svg+xml; charset=utf-8",
           VALID_SVG_BYTES,
@@ -209,6 +235,9 @@ describe("icon-contract helper", () => {
       expect(() =>
         assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, "image/png"),
       ).toThrow(/conflicts with served Content-Type/u);
+      expect(() =>
+        assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, "text/plain"),
+      ).toThrow(/Unsupported or malformed declared icon link\[type\]/u);
       expect(() =>
         assertValidIconResponse("image/png", VALID_PNG_BYTES, "image/jpeg"),
       ).toThrow(/conflicts with served Content-Type/u);
@@ -246,6 +275,7 @@ describe("icon-contract helper", () => {
     <link rel="icon" href="/icon.svg?v=1&amp;rev=2" sizes="any" type="image/svg+xml"/>
     <link rel="icon" href="/icon.jpg?v=3&amp;rev=4" type="image/jpeg">
     <link rel="icon" href="/icon.jpeg?build=7">
+    <link rel="icon" href="/icon.jpg">
     <LINK REL="SHORTCUT ICON" HREF='/favicon.ico?build=42' TYPE=image/x-icon title="a > b">
     <link rel="icon" type="image/png">
   </HEAD>
@@ -258,6 +288,7 @@ describe("icon-contract helper", () => {
         { href: "/icon.svg?v=1&rev=2", type: "image/svg+xml" },
         { href: "/icon.jpg?v=3&rev=4", type: "image/jpeg" },
         { href: "/icon.jpeg?build=7", type: null },
+        { href: "/icon.jpg", type: null },
         { href: "/favicon.ico?build=42", type: "image/x-icon" },
         { href: null, type: "image/png" },
       ]);
@@ -299,6 +330,7 @@ describe("icon-contract helper", () => {
             { href: "/icon.png?v=1", type: "image/svg+xml" },
             { href: "/icon.jpg?v=2&rev=1", type: "image/jpeg" },
             { href: "/icon.jpeg?build=7", type: null },
+            { href: "/icon.jpg", type: null },
             { href: "/favicon.ico", type: "image/x-icon" },
             { href: "/favicon.ico", type: "image/vnd.microsoft.icon" },
             { href: "/plain.ico", type: null },
@@ -316,6 +348,10 @@ describe("icon-contract helper", () => {
         },
         {
           url: "http://localhost:3000/icon.jpeg?build=7",
+          declaredTypes: [],
+        },
+        {
+          url: "http://localhost:3000/icon.jpg",
           declaredTypes: [],
         },
         {
