@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { createTranslator, type Messages } from "next-intl";
 import type { Locale, PageType } from "@/config/paths";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { shouldIndexPublicPage } from "@/config/single-site-seo";
@@ -6,6 +7,7 @@ import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import { routing } from "@/i18n/routing-config";
 import { getLocalePath } from "@/config/paths/utils";
 import { getRuntimeAppEnv, getRuntimeEnvString } from "@/lib/env";
+import { loadCompleteMessages } from "@/lib/i18n/load-messages";
 
 export type { Locale } from "@/config/paths";
 
@@ -127,7 +129,11 @@ function resolveMetadataTitle(config: SEOConfig): string {
   return SINGLE_SITE_CONFIG.seo.defaultTitle;
 }
 
-function resolveMetadataDescription(config: SEOConfig): string {
+// 非默认语言缺省时优先回退到该语言自身的 home.metadata.description；仍为空则省略 description，避免泄漏默认语言文案。
+function resolveMetadataDescription(
+  locale: Locale,
+  config: SEOConfig,
+): string | undefined {
   if (
     config.description !== undefined &&
     config.description.trim().length > 0
@@ -135,7 +141,20 @@ function resolveMetadataDescription(config: SEOConfig): string {
     return config.description;
   }
 
-  return SINGLE_SITE_CONFIG.seo.defaultDescription;
+  if (locale === LOCALES_CONFIG.defaultLocale) {
+    return SINGLE_SITE_CONFIG.seo.defaultDescription;
+  }
+
+  const localizedDescription = createTranslator({
+    locale,
+    messages: loadCompleteMessages(locale) as Messages,
+    namespace: "home.metadata",
+  })("description");
+  if (localizedDescription.trim().length > 0) {
+    return localizedDescription;
+  }
+
+  return undefined;
 }
 
 // Open Graph 要求 language_TERRITORY 形式（en_US），由语言代码推出最可能的地区。
@@ -152,16 +171,17 @@ export function generateMetadataForPath(
   const canonical = buildCanonicalForPath(path, locale);
   const languages = buildLanguagesForPath(path);
   const title = resolveMetadataTitle(seoConfig);
-  const description = resolveMetadataDescription(seoConfig);
+  const description = resolveMetadataDescription(locale, seoConfig);
+  const descriptionField = description !== undefined ? { description } : {};
   const siteName = SINGLE_SITE_CONFIG.name;
   const openGraphType = seoConfig.type || "website";
 
   const metadata: Metadata = {
     title,
-    description,
+    ...descriptionField,
     openGraph: {
       title,
-      description,
+      ...descriptionField,
       siteName,
       locale: toOpenGraphLocale(locale),
       type: openGraphType,
@@ -171,7 +191,7 @@ export function generateMetadataForPath(
     twitter: {
       card: "summary_large_image",
       title,
-      description,
+      ...descriptionField,
       images: seoConfig.image ? [seoConfig.image] : undefined,
     },
     alternates: {
