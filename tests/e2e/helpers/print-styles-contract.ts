@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 import { SINGLE_SITE_FOOTER_COLUMNS } from "@/config/single-site";
+import { SINGLE_SITE_NAVIGATION } from "@/config/single-site-navigation";
 
 const MIN_TEXT_CONTRAST_RATIO = 4.5;
 const MIN_PARAGRAPH_LENGTH = 20;
+const DESKTOP_NAV_BREAKPOINT_PX = 1024;
 
 // 覆盖浅色 :root 中全部 12 级品牌色阶，兼容派生站将语义令牌映射到任意 --brand-1..12。
 const DERIVED_BRAND_SCALE: Readonly<Record<string, string>> = {
@@ -32,6 +34,17 @@ export type RgbChannels = readonly [number, number, number];
 export interface ExpectedConsentUi {
   expectConsentBanner: boolean;
   expectFooterCookieSettings: boolean;
+}
+
+export interface ExpectedHeaderDesktopNav {
+  expectPresent: boolean;
+  expectVisibleOnScreen: boolean;
+}
+
+export interface ExpectedOverlayUi {
+  expectLanguageSuggestion: boolean;
+  consentUi: ExpectedConsentUi;
+  headerDesktopNav: ExpectedHeaderDesktopNav;
 }
 
 export interface ContrastAudit {
@@ -117,6 +130,20 @@ export function resolveExpectedConsentUi(): ExpectedConsentUi {
   return {
     expectConsentBanner: isGaConfigured,
     expectFooterCookieSettings: isGaConfigured && hasSupportFooterColumn,
+  };
+}
+
+// 从真实主导航配置与视口断点独立推导桌面导航存在性与屏幕可见性，兼容空导航派生站与 <1024px 窄屏/移动项目。
+export function resolveExpectedHeaderDesktopNav(
+  viewportWidth: number,
+): ExpectedHeaderDesktopNav {
+  const hasRenderableDesktopNav = SINGLE_SITE_NAVIGATION.some((item) =>
+    item.groups ? item.groups.some((group) => group.links.length > 0) : true,
+  );
+  return {
+    expectPresent: hasRenderableDesktopNav,
+    expectVisibleOnScreen:
+      hasRenderableDesktopNav && viewportWidth >= DESKTOP_NAV_BREAKPOINT_PX,
   };
 }
 
@@ -299,12 +326,12 @@ export function assertContrastAudit(contrast: ContrastAudit) {
   );
 }
 
-// 切入打印态前先按配置验证同意控件与必有交互控件状态，杜绝节点缺失导致的空断言假通过。
+// 切入打印态前先按真实配置与断点验证交互控件状态，杜绝节点缺失导致的空断言假通过。
 export function assertScreenPreconditions(
   overlays: OverlayAudit,
-  expectLanguageSuggestion: boolean,
-  consentUi: ExpectedConsentUi,
+  expected: ExpectedOverlayUi,
 ) {
+  const { consentUi, expectLanguageSuggestion, headerDesktopNav } = expected;
   if (consentUi.expectConsentBanner) {
     expect(overlays.cookieBannerPresent).toBe(true);
     expect(overlays.cookieBannerVisible).toBe(true);
@@ -326,8 +353,10 @@ export function assertScreenPreconditions(
   }
   expect(overlays.headerUtilityControlsPresent).toBe(true);
   expect(overlays.headerUtilityControlsVisible).toBe(true);
-  expect(overlays.headerDesktopNavPresent).toBe(true);
-  expect(overlays.headerDesktopNavVisible).toBe(true);
+  expect(overlays.headerDesktopNavPresent).toBe(headerDesktopNav.expectPresent);
+  expect(overlays.headerDesktopNavVisible).toBe(
+    headerDesktopNav.expectVisibleOnScreen,
+  );
   if (expectLanguageSuggestion) {
     expect(overlays.languageSuggestionPresent).toBe(true);
     expect(overlays.languageSuggestionVisible).toBe(true);
@@ -339,9 +368,9 @@ export function assertScreenPreconditions(
 
 export function assertOverlayAudit(
   overlays: OverlayAudit,
-  expectLanguageSuggestion: boolean,
-  consentUi: ExpectedConsentUi,
+  expected: ExpectedOverlayUi,
 ) {
+  const { consentUi, expectLanguageSuggestion, headerDesktopNav } = expected;
   expect(overlays.headerPosition).toBe("static");
   expect(overlays.headerOverlapsMain).toBe(false);
   expect(overlays.headerOverlapsFooter).toBe(false);
@@ -364,7 +393,7 @@ export function assertOverlayAudit(
   expect(overlays.footerCookieSettingsVisible).toBe(false);
   expect(overlays.headerUtilityControlsPresent).toBe(true);
   expect(overlays.headerUtilityControlsVisible).toBe(false);
-  expect(overlays.headerDesktopNavPresent).toBe(true);
+  expect(overlays.headerDesktopNavPresent).toBe(headerDesktopNav.expectPresent);
   expect(overlays.headerDesktopNavVisible).toBe(false);
   if (overlays.legalTocPresent) {
     expect(overlays.legalTocVisible).toBe(false);

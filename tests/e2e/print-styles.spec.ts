@@ -15,6 +15,7 @@ import {
   readPendingBannerPrintDisplay,
   readSettledBrandRgb,
   resolveExpectedConsentUi,
+  resolveExpectedHeaderDesktopNav,
   sameRgb,
   type RgbChannels,
 } from "./helpers/print-styles-contract";
@@ -102,21 +103,25 @@ test.describe("print media styles and A4 PDF output", () => {
             ).toBeVisible();
           }
 
+          const viewportWidth =
+            page.viewportSize()?.width ??
+            (await page.evaluate(() => window.innerWidth));
+          const expectedOverlayUi = {
+            expectLanguageSuggestion: Boolean(alternateLocale),
+            consentUi,
+            headerDesktopNav: resolveExpectedHeaderDesktopNav(viewportWidth),
+          };
+
           assertScreenPreconditions(
             await auditPrintOverlays(page),
-            Boolean(alternateLocale),
-            consentUi,
+            expectedOverlayUi,
           );
 
           await page.emulateMedia({ media: "print" });
           await expect(async () => {
             assertContrastAudit(await auditPrintContrast(page));
           }).toPass();
-          assertOverlayAudit(
-            await auditPrintOverlays(page),
-            Boolean(alternateLocale),
-            consentUi,
-          );
+          assertOverlayAudit(await auditPrintOverlays(page), expectedOverlayUi);
           if (consentUi.expectConsentBanner) {
             expect(await readPendingBannerPrintDisplay(page)).toBe("none");
           }
