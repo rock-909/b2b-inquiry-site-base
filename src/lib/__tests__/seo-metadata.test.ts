@@ -592,15 +592,49 @@ describe("SEO Metadata", () => {
       },
     );
 
-    // 使用独立 fixture 验证非默认语言（以自定义 fr 为例）在有值/全空白两种词典下的回退与省略行为，不依赖真实词典是否填写文案。
-    it("uses localized home.metadata.description for a custom non-default locale and omits description when blank", async () => {
+    // 使用独立 fixture（含自有语言、词典与页面注册表）验证自定义非默认语言（fr）的描述回退/省略，
+    // 以及注册路径改为 /privacy-policy 并启用索引时，新路径可索引而旧路径 /privacy 保持 noindex。
+    it("uses isolated locale, messages, and page registry for a custom non-default locale", async () => {
       const customLocale = "fr";
       const customDescription =
         "Site de référence B2B pour demandes commerciales.";
       let frHomeDescription = customDescription;
+      const fixturePages = [
+        {
+          pageType: "home",
+          path: "/",
+          navigationKey: "navigation.home",
+          sitemap: { include: true },
+          contentSlug: null,
+        },
+        {
+          pageType: "contact",
+          path: "/contact",
+          navigationKey: "navigation.contactSales",
+          sitemap: { include: true },
+          contentSlug: "contact",
+        },
+        {
+          pageType: "privacy",
+          path: "/privacy-policy",
+          navigationKey: null,
+          sitemap: { include: true },
+          contentSlug: "privacy",
+        },
+        {
+          pageType: "terms",
+          path: "/terms",
+          navigationKey: null,
+          sitemap: { include: false },
+          contentSlug: "terms",
+        },
+      ] as const;
 
       try {
         vi.resetModules();
+        vi.doMock("@/config/pages.config", () => ({
+          PUBLIC_STATIC_PAGE_DEFINITIONS: fixturePages,
+        }));
         vi.doMock("@/config/paths/locales-config", () => ({
           LOCALES_CONFIG: {
             locales: ["en", "fr"] as const,
@@ -628,35 +662,12 @@ describe("SEO Metadata", () => {
         } = await import("../seo-metadata");
 
         process.env.APP_ENV = "production";
-        const contactPage = registeredPageFor("contact");
-        const privacyPage = registeredPageFor("privacy");
-        const customLocaleUrl = (path: string) =>
-          `https://example.com/${customLocale}${path === "/" ? "" : path}`;
 
-        const localizedContact = generateMeta({
-          locale: customLocale as never,
-          pageType: "contact",
-          path: contactPage.path,
-          config: createConfig({ title: "Contact (fr)" }),
-        });
-
-        expect(localizedContact.description).toBe(customDescription);
-        expect(localizedContact.description).not.toBe("Default Description");
-        expect(localizedContact.openGraph?.description).toBe(customDescription);
-        expect(localizedContact.twitter?.description).toBe(customDescription);
-        expect(localizedContact.title).toBe("Contact (fr)");
-        expect(localizedContact.alternates?.canonical).toBe(
-          customLocaleUrl(contactPage.path),
-        );
-        expect(localizedContact.robots).toMatchObject({
-          index: contactPage.sitemap.include,
-          follow: contactPage.sitemap.include,
-        });
-
+        // 已注册到 /privacy-policy 且开启 sitemap.include 的页面应返回新路径 canonical 与 index/follow。
         const localizedPrivacy = generateMeta({
           locale: customLocale as never,
           pageType: "privacy",
-          path: privacyPage.path,
+          path: "/privacy-policy",
           config: createConfig({
             title: "Confidentialité",
             description: "",
@@ -670,11 +681,27 @@ describe("SEO Metadata", () => {
         expect(localizedPrivacy.twitter?.description).toBe(customDescription);
         expect(localizedPrivacy.title).toBe("Confidentialité");
         expect(localizedPrivacy.alternates?.canonical).toBe(
-          customLocaleUrl(privacyPage.path),
+          "https://example.com/fr/privacy-policy",
         );
         expect(localizedPrivacy.robots).toMatchObject({
-          index: privacyPage.sitemap.include,
-          follow: privacyPage.sitemap.include,
+          index: true,
+          follow: true,
+        });
+
+        // 旧路径 /privacy 不再匹配已注册的规范路径，即使 sitemap.include 为 true 仍应保持 noindex。
+        const stalePrivacyPath = generateMeta({
+          locale: customLocale as never,
+          pageType: "privacy",
+          path: "/privacy",
+          config: createConfig({ title: "Confidentialité" }),
+        });
+
+        expect(stalePrivacyPath.alternates?.canonical).toBe(
+          "https://example.com/fr/privacy",
+        );
+        expect(stalePrivacyPath.robots).toMatchObject({
+          index: false,
+          follow: false,
         });
 
         // 自定义语言的 home.metadata.description 为空或全空白时，应省略 description 而非回退英文默认描述。
@@ -683,7 +710,7 @@ describe("SEO Metadata", () => {
           const omitted = generateMeta({
             locale: customLocale as never,
             pageType: "privacy",
-            path: privacyPage.path,
+            path: "/privacy-policy",
             config: createConfig({ title: "Confidentialité" }),
           });
 
@@ -699,14 +726,15 @@ describe("SEO Metadata", () => {
           ).toBe(false);
           expect(omitted.title).toBe("Confidentialité");
           expect(omitted.alternates?.canonical).toBe(
-            customLocaleUrl(privacyPage.path),
+            "https://example.com/fr/privacy-policy",
           );
           expect(omitted.robots).toMatchObject({
-            index: privacyPage.sitemap.include,
-            follow: privacyPage.sitemap.include,
+            index: true,
+            follow: true,
           });
         }
       } finally {
+        vi.doUnmock("@/config/pages.config");
         vi.doUnmock("@/config/paths/locales-config");
         vi.doUnmock("@/i18n/routing-config");
         vi.doUnmock("@/lib/i18n/load-messages");
