@@ -273,12 +273,9 @@ test.describe("site smoke", () => {
     const ext = "https://staging.example.com";
     const reg = new Set([
       ...REGISTERED_PATHS,
-      ...[
-        "/docs/release.2026.1",
-        "/downloads/guías",
-        "/downloads/gu/ías",
-        "/es/downloads/guías",
-      ].map(norm),
+      ...["/docs/release.2026.1", "/es/catálogo.pdf", "/es/cat/logo.pdf"].map(
+        norm,
+      ),
     ]);
     const doc = (href: string, nav = false) =>
       `${nav ? '<nav><a href="/downloads/nav.pdf">N</a></nav>' : ""}<main id="main-content"><a href="${href}">X</a></main>`;
@@ -339,9 +336,9 @@ test.describe("site smoke", () => {
       /Refused non-loopback/u,
     );
     expect(localePaths([])).toStrictEqual([]);
-    expect(norm("/Downloads/gu%2f%c3%adas/")).toBe("/Downloads/gu%2F%C3%ADas");
+    expect(norm("/es/Cat%2f%c3%a1logo.pdf/")).toBe("/es/Cat%2F%C3%A1logo.pdf");
     await check(
-      "/contact /downloads/guías /downloads/gu%C3%ADas /downloads/gu%c3%adas?v=lower#part @/es/downloads/guías @/es/downloads/gu%c3%adas",
+      "/contact /es/catálogo.pdf?a=1 /es/cat%C3%A1logo.pdf?b=2 /es/cat%c3%a1logo.pdf?c=3#part /es/cat/logo.pdf",
     );
     expect(log).toStrictEqual([]);
 
@@ -354,9 +351,9 @@ test.describe("site smoke", () => {
     expect(log).toContain(`GET ${o}/downloads/a%20b.pdf?v=2`);
     expect(log).toContain(`GET ${o}/downloads/cat%C3%A1logo.pdf?v=1`);
     const bad =
-      "/downloads/missing.pdf /downloads/Gu%C3%ADas /downloads/gu%2f%c3%adas /downloads/gone.pdf /downloads/err.pdf /downloads/empty.pdf /downloads/reset.pdf /downloads/to-contact.pdf /downloads/soft-404.zip /downloads/loop.pdf";
+      "/downloads/missing.pdf /es/cat%2Flogo.pdf /es/cat%2flogo.pdf /es/Cat%C3%A1logo.pdf /downloads/gone.pdf /downloads/err.pdf /downloads/empty.pdf /downloads/reset.pdf /downloads/to-contact.pdf /downloads/soft-404.zip /downloads/loop.pdf";
     await expect(check(bad, "/privacy")).rejects.toThrow(
-      /sourcePage="\/privacy" href="\/downloads\/missing\.pdf".*HTTP 404[\s\S]*Gu%C3%ADas".*HTTP 404[\s\S]*gu%2f%c3%adas".*HTTP 404[\s\S]*gone\.pdf".*HTTP 410[\s\S]*err\.pdf".*HTTP 500[\s\S]*empty\.pdf".*HTTP 204[\s\S]*reset\.pdf".*HTTP 205[\s\S]*to-contact\.pdf".*unexpected content-type "text\/html"[\s\S]*soft-404\.zip".*unexpected content-type "application\/xhtml\+xml"[\s\S]*loop\.pdf".*redirect loop/u,
+      /sourcePage="\/privacy" href="\/downloads\/missing\.pdf".*HTTP 404[\s\S]*cat%2Flogo\.pdf".*HTTP 404[\s\S]*cat%2flogo\.pdf".*HTTP 404[\s\S]*Cat%C3%A1logo\.pdf".*HTTP 404[\s\S]*gone\.pdf".*HTTP 410[\s\S]*err\.pdf".*HTTP 500[\s\S]*empty\.pdf".*HTTP 204[\s\S]*reset\.pdf".*HTTP 205[\s\S]*to-contact\.pdf".*unexpected content-type "text\/html"[\s\S]*soft-404\.zip".*unexpected content-type "application\/xhtml\+xml"[\s\S]*loop\.pdf".*redirect loop/u,
     );
 
     // 3. 非默认语种惰性扫描：跨源 302 拒绝且零外访、同源 308 跟随、非 HTML 200 拒绝、坏链与环路失败
