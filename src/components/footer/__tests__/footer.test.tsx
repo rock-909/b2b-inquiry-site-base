@@ -1,5 +1,13 @@
 import { render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import {
   SINGLE_SITE_CONFIG,
@@ -37,13 +45,14 @@ describe("Footer", () => {
   }
 
   beforeEach(() => {
+    // 每例前显式置空 GA，避免宿主 env 或前序用例覆写泄漏，且不在用例间提前撤销全局 setup 桩。
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "");
     delete SINGLE_SITE_CONFIG.company;
     SINGLE_SITE_CONFIG.contact = { email: "" };
     SINGLE_SITE_CONFIG.social = { linkedin: "", twitter: "" };
   });
 
   afterEach(() => {
-    vi.unstubAllEnvs();
     delete SINGLE_SITE_CONFIG.company;
     Object.assign(SINGLE_SITE_CONFIG, structuredClone(template));
     SINGLE_SITE_FOOTER_COLUMNS.forEach((column, index) => {
@@ -54,6 +63,10 @@ describe("Footer", () => {
         ...(originalColumnLinks[index] ?? []),
       );
     });
+  });
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
   });
 
   it("shows only the site name and copyright when no company facts are configured", () => {
@@ -146,7 +159,6 @@ describe("Footer", () => {
     expect(
       screen.getByRole("button", { name: COOKIE_SETTINGS_LABEL }),
     ).toBeInTheDocument();
-    vi.unstubAllEnvs();
   });
 
   it("omits empty footer columns while keeping non-empty columns", () => {
