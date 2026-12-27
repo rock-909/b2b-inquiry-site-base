@@ -71,6 +71,8 @@ interface ClosedMobileHeaderMetrics {
   labelClientWidth: number;
   labelScrollHeight: number;
   labelClientHeight: number;
+  labelVisibility: string;
+  labelOpacity: number;
   textLeft: number;
   textRight: number;
   textTop: number;
@@ -219,6 +221,7 @@ async function measureClosedMobileHeader(
     }
 
     const ctaStyle = getComputedStyle(cta);
+    const labelStyle = getComputedStyle(label);
     const headerRect = header.getBoundingClientRect();
     const ctaRect = cta.getBoundingClientRect();
     const menuRect = menuButton.getBoundingClientRect();
@@ -261,6 +264,8 @@ async function measureClosedMobileHeader(
       labelClientWidth: label.clientWidth,
       labelScrollHeight: label.scrollHeight,
       labelClientHeight: label.clientHeight,
+      labelVisibility: labelStyle.visibility,
+      labelOpacity: Number(Number.parseFloat(labelStyle.opacity).toFixed(3)),
       textLeft: Number(textRect.left.toFixed(1)),
       textRight: Number(textRect.right.toFixed(1)),
       textTop: Number(textRect.top.toFixed(1)),
@@ -312,6 +317,14 @@ function assertReadableNoOverflowNoOverlap(
   ).toBeLessThanOrEqual(metrics.innerWidth + 1);
 
   // Text remains completely readable without horizontal or vertical clipping.
+  expect(
+    metrics.labelVisibility,
+    `CTA label hidden via visibility on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBe("visible");
+  expect(
+    metrics.labelOpacity,
+    `CTA label invisible via opacity on ${contextLabel} (${JSON.stringify(metrics)})`,
+  ).toBeGreaterThan(0);
   expect(
     metrics.ctaScrollWidth,
     `CTA text clipped horizontally on ${contextLabel} (${JSON.stringify(metrics)})`,
@@ -436,8 +449,10 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
             }
 
             const cta = page.getByTestId("header-mobile-cta");
+            const ctaLabel = page.getByTestId("header-mobile-contact-label");
             const menuButton = page.getByTestId("header-mobile-menu-button");
             await expect(cta).toBeVisible();
+            await expect(ctaLabel).toBeVisible();
             await expect(cta).toHaveText(routeCase.contactLabel);
             await expect(menuButton).toBeVisible();
 
