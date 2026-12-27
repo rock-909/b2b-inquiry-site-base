@@ -52,6 +52,67 @@ function replaceUniqueHtmlFragment(
   return nextHtml;
 }
 
+function removeUniqueFallbackLanguageSwitcherBlock(navHtml: string): string {
+  const detailsMatches = [
+    ...navHtml.matchAll(
+      /<details\b[^>]*\bdata-testid="mobile-language-switcher"[^>]*>/gu,
+    ),
+  ];
+  if (detailsMatches.length !== 1 || detailsMatches[0]?.index === undefined) {
+    throw new Error(
+      `Expected exactly 1 match for fallback panel language switcher block, found ${detailsMatches.length}`,
+    );
+  }
+
+  const detailsIndex = detailsMatches[0].index;
+  const divTagPattern = /<\/?div\b[^>]*>/gu;
+  const openDivIndices: number[] = [];
+  let startIndex = -1;
+  let endIndex = -1;
+  let remainingDepth = 0;
+
+  for (
+    let tagMatch = divTagPattern.exec(navHtml);
+    tagMatch !== null;
+    tagMatch = divTagPattern.exec(navHtml)
+  ) {
+    const isClosing = tagMatch[0].startsWith("</");
+    if (tagMatch.index < detailsIndex) {
+      if (isClosing) {
+        openDivIndices.pop();
+      } else {
+        openDivIndices.push(tagMatch.index);
+      }
+      continue;
+    }
+
+    if (startIndex === -1) {
+      const enclosingStart = openDivIndices.pop();
+      if (enclosingStart === undefined) {
+        throw new Error(
+          "Missing enclosing <div> for fallback panel language switcher block",
+        );
+      }
+      startIndex = enclosingStart;
+      remainingDepth = 1;
+    }
+
+    remainingDepth += isClosing ? -1 : 1;
+    if (remainingDepth === 0) {
+      endIndex = divTagPattern.lastIndex;
+      break;
+    }
+  }
+
+  if (startIndex === -1 || endIndex === -1) {
+    throw new Error(
+      "Unclosed enclosing <div> for fallback panel language switcher block",
+    );
+  }
+
+  return `${navHtml.slice(0, startIndex)}${navHtml.slice(endIndex)}`;
+}
+
 async function routeDocumentHtml(
   page: Page,
   path: string,
@@ -675,19 +736,23 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
         );
         html = replaceUniqueHtmlFragment(
           html,
-          /(<nav\b[^>]*\bdata-testid="header-mobile-navigation-fallback-links"[^>]*>[\s\S]*?<div\b[^>]*class="pt-3"[^>]*>\s*<a\b[^>]*>)([\s\S]*?)(<\/a>\s*<\/div>)/gu,
-          (_match, beforeText, _inner, afterText) =>
-            `${beforeText}${escapeHtml(longPanelCtaText)}${afterText}`,
-          "fallback panel inquiry CTA link",
+          /<nav\b[^>]*\bdata-testid="header-mobile-navigation-fallback-links"[^>]*>[\s\S]*?<\/nav>/gu,
+          (navHtml) => {
+            let nextNavHtml = replaceUniqueHtmlFragment(
+              navHtml,
+              /(<div\b[^>]*class="pt-3"[^>]*>\s*<a\b[^>]*>)([\s\S]*?)(<\/a>\s*<\/div>)/gu,
+              (_match, beforeText, _inner, afterText) =>
+                `${beforeText}${escapeHtml(longPanelCtaText)}${afterText}`,
+              "fallback panel inquiry CTA link",
+            );
+            if (hasLanguageSwitch) {
+              nextNavHtml =
+                removeUniqueFallbackLanguageSwitcherBlock(nextNavHtml);
+            }
+            return nextNavHtml;
+          },
+          "fallback panel navigation links",
         );
-        if (hasLanguageSwitch) {
-          html = replaceUniqueHtmlFragment(
-            html,
-            /(<nav\b[^>]*\bdata-testid="header-mobile-navigation-fallback-links"[^>]*>[\s\S]*?)<div\b[^>]*class="mt-4 border-t border-border pt-4"[^>]*>[\s\S]*?<\/div>\s*(<\/nav>)/gu,
-            (_match, beforeBlock, closeNav) => `${beforeBlock}${closeNav}`,
-            "fallback panel language switcher block",
-          );
-        }
         return html;
       });
 
