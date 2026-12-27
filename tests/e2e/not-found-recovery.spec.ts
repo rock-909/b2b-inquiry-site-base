@@ -2,6 +2,11 @@ import { expect, test } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import {
+  assertValidIconResponse,
+  extractIconLinksFromHtml,
+  resolveIconCheckTargets,
+} from "./helpers/icon-contract";
+import {
   assertRenderedOgMetadata,
   assertValidOgImageResponse,
   isExternalHttpUrl,
@@ -107,7 +112,6 @@ test("real resources retain their response bodies and MIME types", async ({
     ["/.well-known/security.txt", "text/plain", "Contact:"],
     ["/robots.txt", "text/plain", "User-Agent:"],
     ["/sitemap.xml", "application/xml", "<urlset"],
-    ["/icon.svg", "image/svg+xml", "<svg"],
     ["/api/health", "application/json", "status"],
   ]) {
     const assetUrl = resolveSameOriginAssetUrl(path!, initialServerOrigin);
@@ -195,5 +199,40 @@ test("real resources retain their response bodies and MIME types", async ({
     expect(response.headers()["content-type"]).toContain(mime);
     expect((await response.body()).length).toBeGreaterThan(0);
     expect(await response.text()).not.toContain("<!DOCTYPE html>");
+  }
+});
+
+test("declared or fallback site icon serves a valid supported format without external requests", async ({
+  request,
+  baseURL,
+}) => {
+  const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
+    .origin;
+  const homeUrl = resolveSameOriginAssetUrl("/", initialServerOrigin);
+  expect(new URL(homeUrl).origin).toBe(initialServerOrigin);
+
+  // 使用禁重定向的同源 HTTP 请求读取首页 HTML，不触发浏览器导航重定向或任何子资源加载。
+  const homeResponse = await request.get(homeUrl, { maxRedirects: 0 });
+  expect(homeResponse.status()).toBe(200);
+  const html = await homeResponse.text();
+
+  // 独立解析页面实际声明的图标（rel 含 icon，如 icon / shortcut icon）；
+  // 若页面未声明任何图标链接，则回退校验标准 /favicon.ico。
+  const declaredLinks = extractIconLinksFromHtml(html, homeUrl);
+  const iconTargets = resolveIconCheckTargets(
+    declaredLinks,
+    initialServerOrigin,
+  );
+  expect(iconTargets.length).toBeGreaterThan(0);
+
+  for (const { url: iconUrl, declaredTypes } of iconTargets) {
+    expect(new URL(iconUrl).origin).toBe(initialServerOrigin);
+    const response = await request.get(iconUrl, { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    assertValidIconResponse(
+      response.headers()["content-type"],
+      await response.body(),
+      declaredTypes,
+    );
   }
 });
