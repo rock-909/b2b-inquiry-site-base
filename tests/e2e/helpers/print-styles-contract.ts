@@ -119,11 +119,12 @@ export function resolveExpectedConsentUi(): ExpectedConsentUi {
   const usesBuiltInWebServer = !(
     process.env.STAGING_URL?.trim() || process.env.PLAYWRIGHT_BASE_URL?.trim()
   );
-  const rawGaId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
-  // 内置 webServer 模式默认注入 G-E2ETEST000（见 playwright.config.ts）；
-  // 若调用方显式指定 NEXT_PUBLIC_GA_MEASUREMENT_ID（含置空 ""）或指向外部服务，则严格以实际配置为准。
-  const isGaConfigured =
-    rawGaId !== undefined ? rawGaId.trim().length > 0 : usesBuiltInWebServer;
+  // 内置 webServer 模式由 playwright.config.ts 固定注入合成 GA（G-E2ETEST000），
+  // 即使父进程（如未配置 GA 的生产 release proof）传入空字符串也不影响内置服务；
+  // 外部服务（STAGING_URL / PLAYWRIGHT_BASE_URL）模式则严格按调用方传入的真实构建配置判断。
+  const isGaConfigured = usesBuiltInWebServer
+    ? true
+    : Boolean(process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID?.trim());
   const hasSupportFooterColumn = SINGLE_SITE_FOOTER_COLUMNS.some(
     (column) => column.key === "support",
   );
