@@ -39,6 +39,24 @@ function normalizePathname(pathname: string): string {
     : withSlash;
 }
 
+function getExtraLocalePagePaths(
+  locales: readonly (typeof LOCALES_CONFIG.locales)[number][],
+  defaultLocale: (typeof LOCALES_CONFIG.locales)[number],
+  definitions: readonly { readonly path: string }[],
+): string[] {
+  return locales
+    .filter((locale) => locale !== defaultLocale)
+    .flatMap((locale) =>
+      definitions.map(({ path }) => getLocalePath(locale, path)),
+    );
+}
+
+const EXTRA_LOCALE_PAGE_PATHS = getExtraLocalePagePaths(
+  LOCALES_CONFIG.locales,
+  DEFAULT_LOCALE,
+  PUBLIC_STATIC_PAGE_DEFINITIONS,
+);
+
 const REGISTERED_PATHS: ReadonlySet<string> = new Set(
   LOCALES_CONFIG.locales.flatMap((locale) =>
     PUBLIC_STATIC_PAGE_DEFINITIONS.map(({ path }) =>
@@ -49,24 +67,19 @@ const REGISTERED_PATHS: ReadonlySet<string> = new Set(
 
 function extractDecodedSegment(pathname: string): string {
   if (pathname.endsWith("/")) return "";
-  const rawSegment = pathname.slice(pathname.lastIndexOf("/") + 1);
-  if (!rawSegment) return "";
+  const raw = pathname.slice(pathname.lastIndexOf("/") + 1);
+  if (!raw) return "";
   try {
-    return decodeURIComponent(rawSegment);
+    return decodeURIComponent(raw);
   } catch {
-    return rawSegment;
+    return raw;
   }
 }
 
-function hasDownloadSuffix(pathname: string): boolean {
-  const segment = extractDecodedSegment(pathname);
-  return segment.length > 0 && DOWNLOAD_SUFFIX_RE.test(segment);
-}
-
 function hasNonHtmlDownloadSuffix(pathname: string): boolean {
-  const segment = extractDecodedSegment(pathname);
-  const match = FILE_EXTENSION_RE.exec(segment);
-  const ext = match?.[1]?.toLowerCase();
+  const ext = FILE_EXTENSION_RE.exec(
+    extractDecodedSegment(pathname),
+  )?.[1]?.toLowerCase();
   return ext !== undefined && !HTML_EXTENSIONS.has(ext);
 }
 
@@ -78,7 +91,6 @@ type ProbeResponse = {
   contentDisposition?: string | null;
 };
 type ProbeFn = (url: string, method: "HEAD" | "GET") => Promise<ProbeResponse>;
-
 type DownloadCandidate = {
   href: string;
   probeUrl: string;
@@ -95,7 +107,6 @@ function resolveDownloadCandidate(
   if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//")) {
     return null;
   }
-
   let resolved: URL;
   try {
     resolved = URI_SCHEME_RE.test(trimmed)
@@ -104,27 +115,20 @@ function resolveDownloadCandidate(
   } catch {
     return null;
   }
-
   if (
     (resolved.protocol !== "http:" && resolved.protocol !== "https:") ||
     resolved.origin !== baseOrigin
   ) {
     return null;
   }
-
   const normalizedPath = normalizePathname(resolved.pathname);
-  if (registeredPaths.has(normalizedPath)) {
-    return null;
-  }
-
-  if (
-    !link.hasDownload &&
-    !normalizedPath.startsWith("/downloads/") &&
-    !hasDownloadSuffix(resolved.pathname)
-  ) {
-    return null;
-  }
-
+  if (registeredPaths.has(normalizedPath)) return null;
+  const segment = extractDecodedSegment(resolved.pathname);
+  const isDownload =
+    link.hasDownload ||
+    normalizedPath.startsWith("/downloads/") ||
+    (segment.length > 0 && DOWNLOAD_SUFFIX_RE.test(segment));
+  if (!isDownload) return null;
   return {
     href: trimmed,
     probeUrl: `${resolved.origin}${resolved.pathname}${resolved.search}`,
@@ -149,7 +153,6 @@ function isUnexpectedHtmlDownload(
   const redirectedToRegistered =
     currentUrl !== candidate.probeUrl &&
     registeredPaths.has(normalizePathname(new URL(currentUrl).pathname));
-
   return isOrdinaryHtml && (candidate.isNonHtmlSuffix || redirectedToRegistered)
     ? mediaType
     : null;
@@ -159,13 +162,12 @@ function resolveNextRedirectHop(
   res: ProbeResponse,
   currentUrl: string,
   baseOrigin: string,
-  sourcePage: string,
-  href: string,
+  tag: string,
 ): { nextUrl?: string; stop?: boolean; error?: string } {
   const location = res.location?.trim() ?? "";
   if (!location) {
     return {
-      error: `sourcePage="${sourcePage}" href="${href}" probeUrl="${currentUrl}" returned HTTP ${res.status} without Location`,
+      error: `${tag} probeUrl="${currentUrl}" returned HTTP ${res.status} without Location`,
     };
   }
   let next: URL;
@@ -173,18 +175,16 @@ function resolveNextRedirectHop(
     next = new URL(location, currentUrl);
   } catch {
     return {
-      error: `sourcePage="${sourcePage}" href="${href}" probeUrl="${currentUrl}" returned HTTP ${res.status} with invalid Location "${location}"`,
+      error: `${tag} probeUrl="${currentUrl}" returned HTTP ${res.status} with invalid Location "${location}"`,
     };
   }
   if (next.protocol !== "http:" && next.protocol !== "https:") {
     return {
-      error: `sourcePage="${sourcePage}" href="${href}" probeUrl="${currentUrl}" redirected to unsupported protocol "${next.protocol}"`,
+      error: `${tag} probeUrl="${currentUrl}" redirected to unsupported protocol "${next.protocol}"`,
     };
   }
   // 同源链接跳转到外部源时立即停止，不请求外部源也不判失败。
-  if (next.origin !== baseOrigin) {
-    return { stop: true };
-  }
+  if (next.origin !== baseOrigin) return { stop: true };
   return { nextUrl: `${next.origin}${next.pathname}${next.search}` };
 }
 
@@ -195,6 +195,7 @@ async function probeDownloadCandidate(
   probe: ProbeFn,
   registeredPaths: ReadonlySet<string>,
 ): Promise<string | null> {
+  const tag = `sourcePage="${sourcePage}" href="${candidate.href}"`;
   const visited = new Set<string>([candidate.probeUrl]);
   let currentUrl = candidate.probeUrl;
 
@@ -204,49 +205,38 @@ async function probeDownloadCandidate(
         `Refused cross-origin probe "${currentUrl}" (expected "${baseOrigin}")`,
       );
     }
-
     let res = await probe(currentUrl, "HEAD");
     if (res.status === 405 || res.status === 501) {
       res = await probe(currentUrl, "GET");
     }
-
     if (res.status === 200 || res.status === 206) {
-      const badHtmlType = isUnexpectedHtmlDownload(
+      const badHtml = isUnexpectedHtmlDownload(
         res,
         candidate,
         currentUrl,
         registeredPaths,
       );
-      return badHtmlType
-        ? `sourcePage="${sourcePage}" href="${candidate.href}" probeUrl="${currentUrl}" returned HTTP ${res.status} with unexpected content-type "${badHtmlType}"`
+      return badHtml
+        ? `${tag} probeUrl="${currentUrl}" returned HTTP ${res.status} with unexpected content-type "${badHtml}"`
         : null;
     }
-
     if (res.status >= 300 && res.status <= 399) {
-      const next = resolveNextRedirectHop(
-        res,
-        currentUrl,
-        baseOrigin,
-        sourcePage,
-        candidate.href,
-      );
+      const next = resolveNextRedirectHop(res, currentUrl, baseOrigin, tag);
       if (next.error) return next.error;
       if (next.stop || !next.nextUrl) return null;
       if (visited.has(next.nextUrl)) {
-        return `sourcePage="${sourcePage}" href="${candidate.href}" hit redirect loop at "${next.nextUrl}"`;
+        return `${tag} hit redirect loop at "${next.nextUrl}"`;
       }
       if (hop === MAX_REDIRECT_HOPS) {
-        return `sourcePage="${sourcePage}" href="${candidate.href}" exceeded maxRedirects (${MAX_REDIRECT_HOPS}) at "${next.nextUrl}"`;
+        return `${tag} exceeded maxRedirects (${MAX_REDIRECT_HOPS}) at "${next.nextUrl}"`;
       }
       visited.add(next.nextUrl);
       currentUrl = next.nextUrl;
       continue;
     }
-
-    return `sourcePage="${sourcePage}" href="${candidate.href}" probeUrl="${currentUrl}" returned HTTP ${res.status}`;
+    return `${tag} probeUrl="${currentUrl}" returned HTTP ${res.status}`;
   }
-
-  return `sourcePage="${sourcePage}" href="${candidate.href}" exceeded maxRedirects (${MAX_REDIRECT_HOPS})`;
+  return `${tag} exceeded maxRedirects (${MAX_REDIRECT_HOPS})`;
 }
 
 // 仅校验主内容区内明确的本地下载链接：显式 download 属性、/downloads/... 或常见文档/压缩包/CAD 后缀。
@@ -255,7 +245,7 @@ async function verifyLocalDownloadLinks(
   pageUrl: string,
   baseOrigin: string,
   probe: ProbeFn,
-  registeredPaths: ReadonlySet<string> = REGISTERED_PATHS,
+  registered: ReadonlySet<string> = REGISTERED_PATHS,
 ): Promise<void> {
   const parsedPage = new URL(pageUrl);
   const sourcePage = `${parsedPage.pathname}${parsedPage.search}`;
@@ -267,19 +257,18 @@ async function verifyLocalDownloadLinks(
       link,
       parsedPage,
       baseOrigin,
-      registeredPaths,
+      registered,
     );
     if (!candidate || seen.has(candidate.probeUrl)) continue;
     seen.add(candidate.probeUrl);
-
-    const failure = await probeDownloadCandidate(
+    const err = await probeDownloadCandidate(
       candidate,
       sourcePage,
       baseOrigin,
       probe,
-      registeredPaths,
+      registered,
     );
-    if (failure) failures.push(failure);
+    if (err) failures.push(err);
   }
 
   if (failures.length > 0) {
@@ -295,15 +284,12 @@ async function verifyPageLocalDownloadLinks(
   baseURL: string | undefined,
 ): Promise<void> {
   const baseOrigin = new URL(baseURL ?? "http://localhost:3000").origin;
-  const links = await page
-    .locator("#main-content a[href]")
-    .evaluateAll((elements) =>
-      elements.map((el) => ({
-        href: el.getAttribute("href"),
-        hasDownload: el.hasAttribute("download"),
-      })),
-    );
-
+  const links = await page.locator("#main-content a[href]").evaluateAll((els) =>
+    els.map((el) => ({
+      href: el.getAttribute("href"),
+      hasDownload: el.hasAttribute("download"),
+    })),
+  );
   await verifyLocalDownloadLinks(
     links,
     page.url(),
@@ -357,106 +343,122 @@ test.describe("site smoke", () => {
     });
   }
 
+  test("non-default locale pages have valid local download links", async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    for (const path of EXTRA_LOCALE_PAGE_PATHS) {
+      const response = await page.goto(path, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(response?.status(), `${path} should return HTTP 200`).toBe(200);
+      await verifyPageLocalDownloadLinks(page, request, baseURL);
+    }
+  });
+
   test("local download link check handles valid downloads, non-downloads, redirects, and broken targets", async () => {
     const origin = "http://localhost:3000";
     const registered = new Set([...REGISTERED_PATHS, "/docs/release.2026.1"]);
+    const link = (href: string, hasDownload = false): RenderedLink => ({
+      href,
+      hasDownload,
+    });
     const probed: string[] = [];
+    const ok = (contentType?: string): ProbeResponse =>
+      contentType === undefined
+        ? { status: 200 }
+        : { status: 200, contentType };
+    const redir = (status: number, location: string): ProbeResponse => ({
+      status,
+      location,
+    });
+    const html200 = ok("text/html; charset=utf-8");
+    const stubResponses = new Map<string, ProbeResponse>([
+      ["/downloads/product%20spec.pdf?v=2", ok("application/pdf")],
+      ["/downloads/cat%C3%A1logo.pdf?v=1", ok("application/octet-stream")],
+      ["/downloads/raw-spec.pdf", ok()],
+      [
+        "/old-spec.pdf",
+        redir(308, "/downloads/product%20spec.pdf?v=2#ignored"),
+      ],
+      ["/old-catalog.zip", redir(308, "/downloads/cat%C3%A1logo.pdf?v=1")],
+      ["/exports/printable", html200],
+      ["/downloads/guide.html", html200],
+      [
+        "/external-redirect.pdf",
+        redir(302, "https://cdn.example.com/spec.pdf"),
+      ],
+      ["/downloads/to-contact.pdf", redir(308, "/contact")],
+      ["/downloads/soft-404.zip", ok("application/xhtml+xml")],
+      ["/contact", html200],
+      ["/downloads/empty.pdf", { status: 204 }],
+      ["/downloads/reset.pdf", { status: 205 }],
+      ["/downloads/loop.pdf", redir(302, "/downloads/loop.pdf")],
+    ]);
 
     const stubProbe: ProbeFn = async (url, method) => {
       probed.push(`${method} ${url}`);
       const { pathname, search } = new URL(url);
-      if (pathname === "/downloads/product%20spec.pdf" && search === "?v=2") {
-        return method === "HEAD"
-          ? { status: 405 }
-          : { status: 200, contentType: "application/pdf" };
+      const key = `${pathname}${search}`;
+      if (method === "HEAD" && key === "/downloads/product%20spec.pdf?v=2") {
+        return { status: 405 };
       }
-      if (pathname === "/downloads/cat%C3%A1logo.pdf" && search === "?v=1") {
-        return { status: 200, contentType: "application/octet-stream" };
-      }
-      if (pathname === "/downloads/raw-spec.pdf") {
-        return { status: 200 };
-      }
-      if (pathname === "/old-spec.pdf") {
-        return {
-          status: 308,
-          location: "/downloads/product%20spec.pdf?v=2#ignored",
-        };
-      }
-      if (pathname === "/old-catalog.zip") {
-        return {
-          status: 308,
-          location: "/downloads/cat%C3%A1logo.pdf?v=1",
-        };
-      }
-      if (
-        pathname === "/exports/printable" ||
-        pathname === "/downloads/guide.html"
-      ) {
-        return { status: 200, contentType: "text/html; charset=utf-8" };
-      }
-      if (pathname === "/external-redirect.pdf") {
-        return { status: 302, location: "https://cdn.example.com/spec.pdf" };
-      }
-      if (pathname === "/downloads/to-contact.pdf") {
-        return { status: 308, location: "/contact" };
-      }
-      if (pathname === "/downloads/soft-404.zip") {
-        return { status: 200, contentType: "application/xhtml+xml" };
-      }
-      if (pathname === "/contact") {
-        return { status: 200, contentType: "text/html; charset=utf-8" };
-      }
-      if (pathname === "/downloads/empty.pdf") {
-        return { status: 204 };
-      }
-      if (pathname === "/downloads/reset.pdf") {
-        return { status: 205 };
-      }
-      if (pathname === "/downloads/loop.pdf") {
-        return { status: 302, location: "/downloads/loop.pdf" };
-      }
-      return { status: 404 };
+      return stubResponses.get(key) ?? { status: 404 };
     };
 
-    // 绿例：无下载链接的普通页面零请求通过
-    await verifyLocalDownloadLinks(
-      [],
-      `${origin}/`,
-      origin,
-      stubProbe,
-      registered,
+    const run = (
+      links: readonly RenderedLink[],
+      path = "/",
+      reg: ReadonlySet<string> = registered,
+    ) =>
+      verifyLocalDownloadLinks(
+        links,
+        `${origin}${path}`,
+        origin,
+        stubProbe,
+        reg,
+      );
+
+    // 绿例：单语种站点无额外语种路径，且单语种注册路由与无下载链接页面零请求通过
+    expect(
+      getExtraLocalePagePaths(
+        [DEFAULT_LOCALE],
+        DEFAULT_LOCALE,
+        PUBLIC_STATIC_PAGE_DEFINITIONS,
+      ),
+    ).toStrictEqual([]);
+    const singleLocaleRegistered = new Set(
+      PUBLIC_STATIC_PAGE_DEFINITIONS.map(({ path }) =>
+        normalizePathname(getLocalePath(DEFAULT_LOCALE, path)),
+      ),
     );
+    await run([link("/contact")], "/", singleLocaleRegistered);
     expect(probed).toStrictEqual([]);
 
     // 绿例：空格/Unicode+query（剥离 #fragment）、本地重定向（含 octet-stream 与缺省 content-type）、合法 HTML 下载、HEAD 405->GET、跨源跳转停止、跳过注册含点路由与普通/外链
-    await verifyLocalDownloadLinks(
+    await run(
       [
-        {
-          href: "/downloads/product%20spec.pdf?v=2#page=1",
-          hasDownload: false,
-        },
-        { href: "/downloads/catálogo.pdf?v=1#top", hasDownload: false },
-        { href: "/downloads/raw-spec.pdf", hasDownload: false },
-        { href: "/old-spec.pdf", hasDownload: true },
-        { href: "/old-catalog.zip", hasDownload: false },
-        { href: "/exports/printable", hasDownload: true },
-        { href: "/downloads/guide.html", hasDownload: false },
-        { href: "/external-redirect.pdf", hasDownload: false },
-        { href: "/docs/release.2026.1?tab=1", hasDownload: false },
-        { href: "/products/sample.v2", hasDownload: false },
-        { href: "/contact", hasDownload: false },
-        { href: "#faq", hasDownload: false },
-        { href: "https://example.com/spec.pdf", hasDownload: true },
-        { href: "//cdn.example.com/spec.pdf", hasDownload: false },
-        { href: "mailto:sales@example.com", hasDownload: false },
-        { href: "tel:+123456789", hasDownload: false },
-        { href: "javascript:void(0)", hasDownload: false },
-        { href: "data:text/plain,hello", hasDownload: false },
+        link("/downloads/product%20spec.pdf?v=2#page=1"),
+        link("/downloads/catálogo.pdf?v=1#top"),
+        link("/downloads/raw-spec.pdf"),
+        link("/old-spec.pdf", true),
+        link("/old-catalog.zip"),
+        link("/exports/printable", true),
+        link("/downloads/guide.html"),
+        link("/external-redirect.pdf"),
+        link("/docs/release.2026.1?tab=1"),
+        link("/products/sample.v2"),
+        link("/contact"),
+        link("#faq"),
+        link("https://example.com/spec.pdf", true),
+        link("//cdn.example.com/spec.pdf"),
+        link("mailto:sales@example.com"),
+        link("tel:+123456789"),
+        link("javascript:void(0)"),
+        link("data:text/plain,hello"),
       ],
-      `${origin}/products`,
-      origin,
-      stubProbe,
-      registered,
+      "/products",
     );
     expect(probed.some((entry) => entry.includes("example.com"))).toBe(false);
     expect(probed).toContain(`GET ${origin}/downloads/product%20spec.pdf?v=2`);
@@ -464,19 +466,16 @@ test.describe("site smoke", () => {
 
     // 红例：缺失文件、204/205 无内容、非 HTML 下载重定向/直出 HTML 与重定向环路均报告 sourcePage、href、状态码与 content-type
     await expect(
-      verifyLocalDownloadLinks(
+      run(
         [
-          { href: "/downloads/missing.pdf", hasDownload: false },
-          { href: "/downloads/empty.pdf", hasDownload: false },
-          { href: "/downloads/reset.pdf", hasDownload: false },
-          { href: "/downloads/to-contact.pdf", hasDownload: false },
-          { href: "/downloads/soft-404.zip", hasDownload: false },
-          { href: "/downloads/loop.pdf", hasDownload: false },
+          link("/downloads/missing.pdf"),
+          link("/downloads/empty.pdf"),
+          link("/downloads/reset.pdf"),
+          link("/downloads/to-contact.pdf"),
+          link("/downloads/soft-404.zip"),
+          link("/downloads/loop.pdf"),
         ],
-        `${origin}/privacy`,
-        origin,
-        stubProbe,
-        registered,
+        "/privacy",
       ),
     ).rejects.toThrow(
       /sourcePage="\/privacy" href="\/downloads\/missing\.pdf".*HTTP 404[\s\S]*href="\/downloads\/empty\.pdf".*HTTP 204[\s\S]*href="\/downloads\/reset\.pdf".*HTTP 205[\s\S]*href="\/downloads\/to-contact\.pdf".*HTTP 200 with unexpected content-type "text\/html"[\s\S]*href="\/downloads\/soft-404\.zip".*HTTP 200 with unexpected content-type "application\/xhtml\+xml"[\s\S]*href="\/downloads\/loop\.pdf".*redirect loop/u,
