@@ -385,7 +385,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           }, fontSize);
         }
 
-        // Consent undecided: cookie banner should be visible at bottom.
+        // 同意状态未决：底部 Cookie 横幅应保持可见。
         await expect(page.locator("[data-cookie-banner]")).toBeVisible();
 
         const trigger = page.locator(
@@ -398,7 +398,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
         const outerPanel = page.locator(`#header-nav-panel-${TALL_MENU_KEY}`);
         await expect(outerPanel).toBeVisible();
 
-        // Inspect geometry, outer overflow (must stay visible for before:/after:), and inner scroll container.
+        // 检查几何尺寸、外层 overflow（必须保持 visible 以免裁切 before:/after:）以及内层滚动容器。
         const metrics = await page.evaluate((menuKey) => {
           const header = document.querySelector<HTMLElement>("body > header");
           const outer = document.getElementById(`header-nav-panel-${menuKey}`);
@@ -450,7 +450,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           `inner panel must overflow and scroll internally (${JSON.stringify(metrics)})`,
         ).toBeGreaterThan(metrics.innerClientHeight);
 
-        // Wheel over panel must scroll inner container without scrolling the underlying page.
+        // 在面板上滚动滚轮时应滚动内层容器，不能带动底层页面滚动。
         const scrollContainer = outerPanel.locator("> div").first();
         const wheelResult = await wheelElementToBottom(page, scrollContainer);
         expect(
@@ -462,7 +462,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           "wheel over submenu panel must not scroll underlying page",
         ).toBe(0);
 
-        // Reset inner scroll to top, focus first link, and verify End brings last link cleanly into viewport.
+        // 重置内层滚动到顶部，聚焦首个链接，并验证按 End 键可将末项清晰滚入视口。
         await scrollContainer.evaluate((el) => {
           el.scrollTop = 0;
         });
@@ -479,7 +479,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           "End-focused last link",
         );
 
-        // Home returns focus to first link, ArrowDown & Tab advance focus while staying visible inside panel.
+        // Home 键回到首项，ArrowDown 与 Tab 依次推进焦点并保持在面板可视区域内。
         await page.keyboard.press("Home");
         await expect(firstLink).toBeFocused();
         await page.keyboard.press("ArrowDown");
@@ -493,12 +493,12 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           "Tab-focused link",
         );
 
-        // Escape closes panel and restores focus to trigger.
+        // 按 Escape 关闭面板并将焦点还原到触发按钮。
         await page.keyboard.press("Escape");
         await expect(outerPanel).toBeHidden();
         await expect(trigger).toBeFocused();
 
-        // Reopen, scroll to bottom via wheel, and perform real user click on the last link to navigate.
+        // 重新打开后通过滚轮滚到底部，并真实点击末项触发导航。
         await trigger.click();
         await expect(outerPanel).toBeVisible();
         await wheelElementToBottom(page, scrollContainer);
@@ -517,7 +517,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
         waitUntil: "networkidle",
       });
 
-      // 1. Short menu fits without scrollbar or height distortion.
+      // 1. 短菜单应自然贴合内容高度，无多余滚动条或高度失真。
       const shortTrigger = page.locator(
         `header button[data-nav-trigger="${SHORT_MENU_KEY}"]`,
       );
@@ -538,11 +538,11 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
       );
       expect(shortMetrics.outerHeight).toBeLessThan(200);
 
-      // Outside click closes panel.
+      // 点击面板外部应关闭面板。
       await page.mouse.click(20, 400);
       await expect(shortPanel).toBeHidden();
 
-      // 2. Pointer hover bridge from trigger into panel keeps panel open.
+      // 2. 指针经触发按钮进入面板时，hover bridge 应保持面板展开。
       const triggerBox = await shortTrigger.boundingBox();
       expect(triggerBox).not.toBeNull();
       await page.mouse.move(
@@ -553,7 +553,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
 
       const panelBox = await shortPanel.boundingBox();
       expect(panelBox).not.toBeNull();
-      // Move through the vertical gap (covered by ::before hover bridge) and verify hit-test lands on the panel.
+      // 移入按钮与面板间的垂直空隙（由 ::before hover bridge 覆盖），验证命中目标仍在面板上。
       const bridgeX = triggerBox!.x + triggerBox!.width / 2;
       const bridgeY = panelBox!.y - 4;
       await page.mouse.move(bridgeX, bridgeY);
@@ -567,7 +567,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
       );
       expect(bridgeHitPanel).toBe(true);
 
-      // Continue into the panel and click the first link to prove the hover bridge kept the panel interactive.
+      // 继续移入面板并点击首项，证明 hover bridge 保持面板可交互。
       await shortPanel.locator("a").first().click();
       await expect.poll(() => new URL(page.url()).pathname).toBe(PRIVACY_PATH);
       await expect(shortPanel).toBeHidden();
@@ -625,7 +625,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
         { menuKey: TALL_MENU_KEY, secondaryLocale: SECONDARY_LOCALE! },
       );
 
-      // Confirm the notice actually wrapped taller than the 2.75rem (55px at 20px) single-line baseline.
+      // 确认长文案确实换行，高度大于单行 2.75rem（20px 字号下为 55px）基线。
       expect(metrics.barHeight).toBeGreaterThan(70);
       expect(
         metrics.outerBottom,
@@ -696,7 +696,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
         );
         await expect(fallbackPanel).toBeVisible();
 
-        // Expand the tall 2x18 menu group inside the native <details> fallback.
+        // 在原生 <details> 回退面板中展开 2×18 长菜单分组。
         const groupSummary = fallbackPanel
           .locator("summary", { hasText: TALL_MENU_LABEL })
           .first();
@@ -725,7 +725,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           `no-JS fallback panel must be internally scrollable (${JSON.stringify(panelMetrics)})`,
         ).toBeGreaterThan(panelMetrics.clientHeight);
 
-        // Verify last link of group 2 and mobile CTA are both reachable inside viewport and unobstructed.
+        // 验证第 2 组末项与移动端 CTA 均位于视口内且未被遮挡。
         const lastGroupLink = fallbackPanel.getByRole("link", {
           name: `Series B Item ${padIndex(GROUP_LINK_COUNT)}`,
           exact: true,
@@ -736,7 +736,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
         });
 
         if (isMobile) {
-          // Mobile WebKit (isMobile: true) does not support mouse.wheel; verify native internal container scroll.
+          // Mobile WebKit（isMobile: true）不支持 mouse.wheel，改为验证原生内层容器滚动。
           await ctaLink.scrollIntoViewIfNeeded();
           const mobileScrollState = await fallbackPanel.evaluate((el) => ({
             scrollTop: el.scrollTop,
@@ -751,7 +751,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
             "scrolling no-JS fallback panel must not scroll underlying page",
           ).toBe(0);
         } else {
-          // Wheel inside the panel all the way to the bottom.
+          // 在面板内持续滚轮滚动直至底部。
           const wheelResult = await wheelElementToBottom(
             page,
             fallbackPanel,
@@ -763,7 +763,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           ).toBeGreaterThan(0);
         }
 
-        // Scroll to the last group link and check it is inside viewport and hit-testable.
+        // 滚动到末组最后一个链接，确认其位于视口内且可通过命中测试。
         await lastGroupLink.scrollIntoViewIfNeeded();
         await assertElementInsidePanelViewport(
           lastGroupLink,
@@ -771,7 +771,7 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           "no-JS last group link",
         );
 
-        // Verify CTA at bottom of panel is also reachable and hit-testable.
+        // 验证面板底部的 CTA 同样可达且可通过命中测试。
         await ctaLink.scrollIntoViewIfNeeded();
         await assertElementInsidePanelViewport(
           ctaLink,
@@ -779,13 +779,13 @@ test.describe("header menu panel vertical scroll on overflowing derived navigati
           "no-JS mobile CTA",
         );
 
-        // Real user click on last group link navigates to /contact.
+        // 真实点击末组最后一个链接并验证导航至 /contact。
         await lastGroupLink.click();
         await expect
           .poll(() => new URL(page.url()).pathname)
           .toBe(CONTACT_PATH);
 
-        // Return to homepage, reopen, scroll to bottom, and verify real user click on the mobile CTA.
+        // 返回首页后重新打开面板并滚到底部，验证真实点击移动端 CTA 可正常导航。
         await page.goto(`${fixtureServer.baseUrl}${HOME_PATH}`, {
           waitUntil: "domcontentloaded",
         });
