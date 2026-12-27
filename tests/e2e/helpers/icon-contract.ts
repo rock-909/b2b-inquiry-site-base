@@ -30,7 +30,6 @@ const JPEG_PREFIX_LENGTH = 3;
 const JPEG_PREFIX_HEX = "ffd8ff";
 const JPEG_EOI_LENGTH = 2;
 const JPEG_EOI_HEX = "ffd9";
-const JPEG_MARKER_TYPE_OFFSET = 3;
 const JPEG_MARKER_PREFIX_BYTE = 0xff;
 
 const ICO_HEADER_SIZE = 6;
@@ -118,22 +117,29 @@ function hasValidPngSignature(body: Buffer): boolean {
 }
 
 /**
- * 校验 JPEG 文件头（SOI + 合法段标记前缀 `FF D8 FF`）与文件尾（EOI `FF D9`），
- * 拒绝截断或非 JPEG 载荷。
+ * 校验 JPEG 文件头（SOI + 段标记前缀 `FF D8 FF`）、首个合法段标记（允许段标记前存在连续 `0xFF` 填充字节，
+ * 且在末尾 2 字节 EOI 前存在非 `0x00` 标记字节）与文件尾（EOI `FF D9`），拒绝截断或非 JPEG 载荷。
  */
 function hasValidJpegSignature(body: Buffer): boolean {
-  if (body.length < JPEG_MIN_LENGTH) {
-    return false;
-  }
-  const markerType = body.readUInt8(JPEG_MARKER_TYPE_OFFSET);
-  if (markerType === 0 || markerType === JPEG_MARKER_PREFIX_BYTE) {
-    return false;
-  }
-  return (
-    body.subarray(0, JPEG_PREFIX_LENGTH).toString("hex") === JPEG_PREFIX_HEX &&
-    body.subarray(body.length - JPEG_EOI_LENGTH).toString("hex") ===
+  if (
+    body.length < JPEG_MIN_LENGTH ||
+    body.subarray(0, JPEG_PREFIX_LENGTH).toString("hex") !== JPEG_PREFIX_HEX ||
+    body.subarray(body.length - JPEG_EOI_LENGTH).toString("hex") !==
       JPEG_EOI_HEX
-  );
+  ) {
+    return false;
+  }
+
+  const eoiStart = body.length - JPEG_EOI_LENGTH;
+  let markerTypeOffset = JPEG_PREFIX_LENGTH;
+  while (
+    markerTypeOffset < eoiStart &&
+    body.readUInt8(markerTypeOffset) === JPEG_MARKER_PREFIX_BYTE
+  ) {
+    markerTypeOffset += 1;
+  }
+
+  return markerTypeOffset < eoiStart && body.readUInt8(markerTypeOffset) !== 0;
 }
 
 /**

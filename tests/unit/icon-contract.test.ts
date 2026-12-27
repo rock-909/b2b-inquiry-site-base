@@ -6,9 +6,9 @@ import {
 } from "../e2e/helpers/icon-contract";
 
 const VALID_PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
-// 最小合法 1x1 JPEG 字节流（107 字节，SOI FF D8 FF DB ... EOI FF D9）。
+// 最小可被 Chromium createImageBitmap 正常解码的 1x1 基线 JFIF JPEG（286 字节，SOI FF D8 FF E0 ... EOI FF D9）。
 const VALID_JPEG_BYTES = Buffer.from(
-  "/9j/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=",
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJYAsZ//2Q==",
   "base64",
 );
 const VALID_SVG_BYTES = Buffer.from(
@@ -132,6 +132,59 @@ describe("icon-contract helper", () => {
       ).toThrow(/signature does not match/u);
       expect(() =>
         assertValidIconResponse("image/png", VALID_ICO_BYTES),
+      ).toThrow(/signature does not match/u);
+    });
+
+    it("accepts valid 0xFF marker fill bytes before the first JPEG marker and rejects fill-only or 0x00 marker payloads", () => {
+      // 在首个段标记类型（0xE0）前插入单个或多个合法 0xFF 填充字节（FF D8 FF FF E0 ... / FF D8 FF FF FF E0 ...）。
+      const jpegWithSingleFillByte = Buffer.concat([
+        VALID_JPEG_BYTES.subarray(0, 3),
+        Buffer.from([0xff]),
+        VALID_JPEG_BYTES.subarray(3),
+      ]);
+      const jpegWithMultipleFillBytes = Buffer.concat([
+        VALID_JPEG_BYTES.subarray(0, 3),
+        Buffer.from([0xff, 0xff]),
+        VALID_JPEG_BYTES.subarray(3),
+      ]);
+
+      expect(
+        assertValidIconResponse("image/jpeg", jpegWithSingleFillByte),
+      ).toBe("image/jpeg");
+      expect(
+        assertValidIconResponse(
+          "image/jpeg",
+          jpegWithSingleFillByte,
+          "image/jpeg",
+        ),
+      ).toBe("image/jpeg");
+      expect(
+        assertValidIconResponse("image/jpeg", jpegWithMultipleFillBytes),
+      ).toBe("image/jpeg");
+
+      // EOI 前仅剩 0xFF 填充字节、没有任何合法段标记字节时必须失败。
+      expect(() =>
+        assertValidIconResponse(
+          "image/jpeg",
+          Buffer.from("ffd8ffffffd9", "hex"),
+        ),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse("image/jpeg", Buffer.from("ffd8ffffd9", "hex")),
+      ).toThrow(/signature does not match/u);
+
+      // 填充字节后紧跟非段标记字节 0x00（无论是否带额外填充）时必须失败。
+      expect(() =>
+        assertValidIconResponse(
+          "image/jpeg",
+          Buffer.from("ffd8ff000102ffd9", "hex"),
+        ),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse(
+          "image/jpeg",
+          Buffer.from("ffd8ffff000102ffd9", "hex"),
+        ),
       ).toThrow(/signature does not match/u);
     });
 
