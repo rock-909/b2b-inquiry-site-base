@@ -7,7 +7,11 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import { isActivePath, resolvePublicStaticAssetHref } from "@/lib/navigation";
+import {
+  filterVisibleNavigationItems,
+  isActivePath,
+  resolvePublicStaticAssetHref,
+} from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Link } from "@/i18n/routing";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -34,6 +38,9 @@ export function MobileNavigationLinks({
   const tAccessibility = useTranslations("accessibility");
   const resolvedContactSalesLabel = contactSalesLabel ?? t("contactSales");
   const contactHref = PATHS_CONFIG.contact;
+  const visibleNavigationItems = filterVisibleNavigationItems(
+    SINGLE_SITE_NAVIGATION,
+  );
 
   return (
     <nav
@@ -41,57 +48,59 @@ export function MobileNavigationLinks({
       className={cn("flex flex-col space-y-1", className)}
       {...props}
     >
-      <ul className="space-y-1">
-        {SINGLE_SITE_NAVIGATION.map((item) => {
-          if (item.groups) {
+      {visibleNavigationItems.length > 0 ? (
+        <ul className="space-y-1">
+          {visibleNavigationItems.map((item) => {
+            if (item.groups) {
+              return (
+                <li key={item.key}>
+                  <MobileNavigationGroups
+                    item={item}
+                    currentPathname={currentPathname}
+                    onNavigate={onNavigate}
+                  />
+                </li>
+              );
+            }
+            const isActive =
+              typeof currentPathname === "string" &&
+              isActivePath(currentPathname, item.href);
+
             return (
               <li key={item.key}>
-                <MobileNavigationGroups
-                  item={item}
-                  currentPathname={currentPathname}
-                  onNavigate={onNavigate}
-                />
+                <Link
+                  href={item.href as "/"}
+                  prefetch={false}
+                  className={cn(
+                    "flex min-h-11 items-center rounded-[var(--control-radius)] px-3 text-base font-medium transition-colors duration-150 ease-out",
+                    isActive
+                      ? "text-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={onNavigate}
+                >
+                  {t(item.messageKey)}
+                  <NavigationPending />
+                </Link>
               </li>
             );
-          }
-          const isActive =
-            typeof currentPathname === "string" &&
-            isActivePath(currentPathname, item.href);
-
-          return (
-            <li key={item.key}>
-              <Link
-                href={item.href as "/"}
-                prefetch={false}
-                className={cn(
-                  "flex min-h-11 items-center rounded-[var(--control-radius)] px-3 text-base font-medium transition-colors duration-150 ease-out",
-                  isActive
-                    ? "text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                aria-current={isActive ? "page" : undefined}
-                onClick={onNavigate}
-              >
-                {t(item.messageKey)}
-                <NavigationPending />
-              </Link>
-            </li>
-          );
-        })}
-        <li className="pt-3">
-          <Link
-            href={contactHref}
-            prefetch={false}
-            className={buttonVariants({
-              className: "min-h-11 w-full text-base",
-            })}
-            onClick={onNavigate}
-          >
-            {resolvedContactSalesLabel}
-            <NavigationPending />
-          </Link>
-        </li>
-      </ul>
+          })}
+        </ul>
+      ) : null}
+      <div className="pt-3">
+        <Link
+          href={contactHref}
+          prefetch={false}
+          className={buttonVariants({
+            className: "min-h-11 w-full text-base",
+          })}
+          onClick={onNavigate}
+        >
+          {resolvedContactSalesLabel}
+          <NavigationPending />
+        </Link>
+      </div>
       {languageSwitcher ? (
         <div className="mt-4 border-t border-border pt-4">
           {languageSwitcher}
@@ -105,6 +114,7 @@ const SUB_LINK_CLASS =
   "flex min-h-11 items-center gap-1 rounded-[var(--control-radius)] px-3 text-base text-foreground";
 
 // 带 groups 的项在抽屉里用原生 details 折叠展开（同 Vercel），无 JS 也能用。
+// 仅由已完成过滤的 MobileNavigationLinks 调用，此处直接渲染非空分组。
 function MobileNavigationGroups({
   item,
   currentPathname,

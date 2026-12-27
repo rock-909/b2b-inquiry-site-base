@@ -9,6 +9,7 @@ import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import { Link } from "@/i18n/routing";
 import type { Locale } from "@/i18n/routing-config";
+import { filterVisibleNavigationItems } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button-variants";
 import {
@@ -88,7 +89,8 @@ function CenterNav({
   mainNavItems: HeaderNavItem[];
   mainNavigationLabel: string;
 }) {
-  if (mainNavItems.length === 0) return null;
+  const visibleNavItems = filterVisibleNavigationItems(mainNavItems);
+  if (visibleNavItems.length === 0) return null;
 
   return (
     <nav
@@ -96,7 +98,7 @@ function CenterNav({
       aria-label={mainNavigationLabel}
       data-testid="header-desktop-nav"
     >
-      <HeaderNavMenuBar items={mainNavItems} />
+      <HeaderNavMenuBar items={visibleNavItems} />
     </nav>
   );
 }

@@ -260,4 +260,86 @@ describe("MobileNavigationLinks with sub-items", () => {
       },
     ]);
   });
+
+  it("omits empty-only groups and keeps non-empty groups, flat links, CTA, and language switcher in no-JS HTML", () => {
+    mockNavigation.items = [
+      { key: "empty-groups", messageKey: "language", groups: [] },
+      {
+        key: "empty-links",
+        messageKey: "siteDescription",
+        groups: [{ key: "g-empty", messageKey: "home", links: [] }],
+      },
+      {
+        key: "mixed",
+        messageKey: "language",
+        groups: [
+          { key: "g-dropped", messageKey: "home", links: [] },
+          {
+            key: "g-kept",
+            messageKey: "siteDescription",
+            links: [
+              { key: "kept-link", href: "/custom-route", messageKey: "home" },
+            ],
+          },
+        ],
+      },
+      { key: "flat-route", href: "/flat-route", messageKey: "home" },
+    ];
+
+    const html = renderToStaticMarkup(
+      <MobileNavigationLinks
+        languageSwitcher={<div data-testid="mock-lang-switcher">Lang</div>}
+      />,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+
+    // 仅保留一个包含非空分组的 details，空分组标题与空列表不渲染。
+    const detailsList = [...doc.querySelectorAll("details")];
+    expect(detailsList).toHaveLength(1);
+    const keptLists = [...(detailsList[0]?.querySelectorAll("ul") ?? [])].map(
+      (ul) => ul.getAttribute("aria-label"),
+    );
+    expect(keptLists).toEqual([label("siteDescription")]);
+    expect(
+      detailsList[0]?.querySelector('a[href="/custom-route"]'),
+    ).not.toBeNull();
+
+    // 平级链接、联系 CTA 与语言切换保持完好。
+    expect(doc.querySelector('a[href="/flat-route"]')).not.toBeNull();
+    expect(doc.querySelector('a[href="/contact"]')?.textContent).toBe(
+      label("contactSales"),
+    );
+    expect(
+      doc.querySelector('[data-testid="mock-lang-switcher"]'),
+    ).not.toBeNull();
+  });
+
+  it("renders no details or empty list when all grouped items are empty while preserving contact CTA and language switcher", () => {
+    mockNavigation.items = [
+      { key: "empty-1", messageKey: "language", groups: [] },
+      {
+        key: "empty-2",
+        messageKey: "siteDescription",
+        groups: [{ key: "g-1", messageKey: "home", links: [] }],
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <MobileNavigationLinks
+        currentPathname="/"
+        languageSwitcher={<div data-testid="mock-lang-switcher">Lang</div>}
+      />,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+
+    // 全部导航项为空时不渲染空的 details 或 ul，但保留联系 CTA 与语言切换。
+    expect(doc.querySelectorAll("details")).toHaveLength(0);
+    expect(doc.querySelector("ul")).toBeNull();
+    expect(doc.querySelector('a[href="/contact"]')?.textContent).toBe(
+      label("contactSales"),
+    );
+    expect(
+      doc.querySelector('[data-testid="mock-lang-switcher"]'),
+    ).not.toBeNull();
+  });
 });

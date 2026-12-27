@@ -1,11 +1,27 @@
 import { render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
-import { SINGLE_SITE_CONFIG } from "@/config/single-site";
+import {
+  SINGLE_SITE_CONFIG,
+  SINGLE_SITE_FOOTER_COLUMNS,
+} from "@/config/single-site";
 import { getFlatMessages, lookupMessage } from "@/test/i18n-messages";
 import { Footer } from "../footer";
 
 const messages = getFlatMessages();
+const NAVIGATION_COLUMN_TITLE = lookupMessage(
+  messages,
+  "footer.columns.navigation",
+);
+const SUPPORT_COLUMN_TITLE = lookupMessage(messages, "footer.columns.support");
 const SOCIAL_COLUMN_TITLE = lookupMessage(messages, "footer.columns.social");
 const FOOTER_NAVIGATION_LABEL = lookupMessage(
   messages,
@@ -15,8 +31,22 @@ const COOKIE_SETTINGS_LABEL = lookupMessage(messages, "cookie.settings");
 
 describe("Footer", () => {
   const template = structuredClone(SINGLE_SITE_CONFIG);
+  const originalColumnLinks = SINGLE_SITE_FOOTER_COLUMNS.map((column) => [
+    ...column.links,
+  ]);
+
+  function setFooterColumnLinks(columnKey: string, links: unknown[]) {
+    const column = SINGLE_SITE_FOOTER_COLUMNS.find(
+      (entry) => entry.key === columnKey,
+    );
+    if (!column) return;
+    const mutableLinks = column.links as unknown[];
+    mutableLinks.splice(0, mutableLinks.length, ...links);
+  }
 
   beforeEach(() => {
+    // 每例前显式置空 GA，避免宿主 env 或前序用例覆写泄漏，且不在用例间提前撤销全局 setup 桩。
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "");
     delete SINGLE_SITE_CONFIG.company;
     SINGLE_SITE_CONFIG.contact = { email: "" };
     SINGLE_SITE_CONFIG.social = { linkedin: "", twitter: "" };
@@ -25,6 +55,18 @@ describe("Footer", () => {
   afterEach(() => {
     delete SINGLE_SITE_CONFIG.company;
     Object.assign(SINGLE_SITE_CONFIG, structuredClone(template));
+    SINGLE_SITE_FOOTER_COLUMNS.forEach((column, index) => {
+      const mutableLinks = column.links as unknown[];
+      mutableLinks.splice(
+        0,
+        mutableLinks.length,
+        ...(originalColumnLinks[index] ?? []),
+      );
+    });
+  });
+
+  afterAll(() => {
+    vi.unstubAllEnvs();
   });
 
   it("shows only the site name and copyright when no company facts are configured", () => {
@@ -117,6 +159,51 @@ describe("Footer", () => {
     expect(
       screen.getByRole("button", { name: COOKIE_SETTINGS_LABEL }),
     ).toBeInTheDocument();
-    vi.unstubAllEnvs();
+  });
+
+  it("omits empty footer columns while keeping non-empty columns", () => {
+    setFooterColumnLinks("navigation", []);
+    render(<Footer />);
+
+    expect(
+      screen.queryByRole("heading", { name: NAVIGATION_COLUMN_TITLE }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: SUPPORT_COLUMN_TITLE }),
+    ).toBeInTheDocument();
+  });
+
+  it("preserves the support column when links are empty but CookieSettingsButton is enabled, and omits it when disabled", () => {
+    setFooterColumnLinks("support", []);
+
+    const { unmount } = render(<Footer />);
+    expect(
+      screen.queryByRole("heading", { name: SUPPORT_COLUMN_TITLE }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: COOKIE_SETTINGS_LABEL }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    vi.stubEnv("NEXT_PUBLIC_GA_MEASUREMENT_ID", "G-TEST");
+    render(<Footer />);
+    expect(
+      screen.getByRole("heading", { name: SUPPORT_COLUMN_TITLE }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: COOKIE_SETTINGS_LABEL }),
+    ).toBeInTheDocument();
+  });
+
+  it("omits the footer navigation landmark when all columns and social links are empty", () => {
+    setFooterColumnLinks("navigation", []);
+    setFooterColumnLinks("support", []);
+
+    const { container } = render(<Footer />);
+    expect(
+      screen.queryByRole("navigation", { name: FOOTER_NAVIGATION_LABEL }),
+    ).not.toBeInTheDocument();
+    expect(container.querySelector("nav")).toBeNull();
+    expect(container.querySelector("ul")).toBeNull();
   });
 });
