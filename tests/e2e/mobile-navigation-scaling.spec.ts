@@ -10,8 +10,6 @@ import {
   measurePanelContainment,
   setRootFontSize,
   traverseDrawerFocusByTab,
-  waitForLanguageSwitcherSettled,
-  waitForPanelSettled,
 } from "./helpers/mobile-navigation-scaling";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
 import { getLocaleMessages, localizePath } from "./site-page-cases";
@@ -53,7 +51,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
           const drawer = page.getByTestId("mobile-menu-content");
           await expect(drawer).toBeVisible();
-          await waitForPanelSettled(drawer);
 
           for (const fontSize of ROOT_FONT_SIZES) {
             await setRootFontSize(page, fontSize);
@@ -99,7 +96,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
     const drawer = page.getByTestId("mobile-menu-content");
     await expect(drawer).toBeVisible();
-    await waitForPanelSettled(drawer);
 
     const contactPath = localizePath(locale, PATHS_CONFIG.contact);
     const ctaLink = getInquiryCtaLink(drawer, locale);
@@ -123,7 +119,9 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
       // 通过键盘 Enter 展开语言面板，验证展开后选项仍完全收纳于抽屉内。
       await page.keyboard.press("Enter");
-      await waitForLanguageSwitcherSettled(drawer);
+      await expect(
+        drawer.getByTestId("mobile-language-switcher"),
+      ).toHaveAttribute("open", "");
       const expandedReport = await measurePanelContainment(
         drawer,
         messages.navigation.contactSales,
@@ -176,7 +174,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
       const drawer = page.getByTestId("mobile-menu-content");
       await expect(drawer).toBeVisible();
-      await waitForPanelSettled(drawer);
       await assertLanguageSwitcherState(
         drawer,
         locale,
@@ -187,7 +184,9 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         const languageTrigger = drawer.getByTestId("mobile-language-trigger");
         await languageTrigger.scrollIntoViewIfNeeded();
         await languageTrigger.tap();
-        await waitForLanguageSwitcherSettled(drawer);
+        await expect(
+          drawer.getByTestId("mobile-language-switcher"),
+        ).toHaveAttribute("open", "");
 
         const otherLocale = LOCALES_CONFIG.locales.find((l) => l !== locale);
         expect(
@@ -206,7 +205,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       await expect(ctaLink).toBeVisible();
       await expect(ctaLink).toHaveText(messages.navigation.contactSales);
 
-      await waitForPanelSettled(drawer);
       const report = await measurePanelContainment(
         drawer,
         messages.navigation.contactSales,
@@ -237,7 +235,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     await getHeaderMobileMenuButton(page).click();
     const drawer = page.getByTestId("mobile-menu-content");
     await expect(drawer).toBeVisible();
-    await waitForPanelSettled(drawer);
     await assertLanguageSwitcherState(
       drawer,
       locale,
@@ -246,7 +243,9 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
 
     if (HAS_LANGUAGE_SWITCHER) {
       await drawer.getByTestId("mobile-language-trigger").click();
-      await waitForLanguageSwitcherSettled(drawer);
+      await expect(
+        drawer.getByTestId("mobile-language-switcher"),
+      ).toHaveAttribute("open", "");
     }
 
     const longUnbreakable =
@@ -340,8 +339,6 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       ).toBeGreaterThanOrEqual(LOCALES_CONFIG.locales.length);
     }
 
-    await waitForPanelSettled(drawer);
-
     const report = await measurePanelContainment(drawer, longCtaLabel);
     assertPanelContainment(report, "long owner labels 320x568 32px");
 
@@ -372,13 +369,13 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
           "header-mobile-navigation-fallback-panel",
         );
         await expect(fallbackPanel).toBeVisible();
-        await waitForPanelSettled(fallbackPanel, { waitForFrames: false });
 
         for (const fontSize of ROOT_FONT_SIZES) {
           await setRootFontSize(page, fontSize);
           const report = await measurePanelContainment(
             fallbackPanel,
             messages.navigation.contactSales,
+            { waitForFrames: false },
           );
           assertPanelContainment(
             report,
@@ -402,12 +399,11 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
               "mobile-language-switcher",
             );
             await trigger.click();
-            await waitForLanguageSwitcherSettled(fallbackPanel, {
-              waitForTransform: false,
-            });
+            await expect(switcher).toHaveAttribute("open", "");
             const expandedReport = await measurePanelContainment(
               fallbackPanel,
               messages.navigation.contactSales,
+              { waitForFrames: false },
             );
             assertPanelContainment(
               expandedReport,

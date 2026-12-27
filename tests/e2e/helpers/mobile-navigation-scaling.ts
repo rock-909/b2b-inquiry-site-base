@@ -15,7 +15,7 @@ export async function setRootFontSize(page: Page, fontSize: string) {
   }, fontSize);
 }
 
-export async function waitForPanelSettled(
+async function settlePanelLayout(
   panel: Locator,
   options?: { waitForFrames?: boolean },
 ) {
@@ -25,12 +25,23 @@ export async function waitForPanelSettled(
       await document.fonts.ready.catch(() => undefined);
     }
 
+    const getFiniteAnimations = () =>
+      el.getAnimations({ subtree: true }).filter((animation) => {
+        const iterations = animation.effect?.getComputedTiming().iterations;
+        return iterations !== Infinity;
+      });
+
     const nextFrame = () =>
       new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-    for (let pass = 0; pass < 3; pass += 1) {
+    // 先推进一帧，确保紧接交互后的异步 toggle/React 提交已启动有限 CSS 过渡。
+    if (shouldWaitForFrames) {
+      await nextFrame();
+    }
+
+    for (let pass = 0; pass < 4; pass += 1) {
       el.getBoundingClientRect();
-      const animations = el.getAnimations({ subtree: true });
+      const animations = getFiniteAnimations();
       if (animations.length > 0) {
         await Promise.allSettled(
           animations.map((animation) => animation.finished),
@@ -42,9 +53,9 @@ export async function waitForPanelSettled(
       await nextFrame();
       el.getBoundingClientRect();
       if (
-        el
-          .getAnimations({ subtree: true })
-          .every((animation) => animation.playState !== "running")
+        getFiniteAnimations().every(
+          (animation) => animation.playState !== "running",
+        )
       ) {
         break;
       }
@@ -55,31 +66,6 @@ export async function waitForPanelSettled(
     }
     return el.getBoundingClientRect().width;
   }, waitForFrames);
-}
-
-export async function waitForLanguageSwitcherSettled(
-  panel: Locator,
-  options?: { waitForTransform?: boolean },
-) {
-  const waitForTransform = options?.waitForTransform ?? true;
-  const switcher = panel.getByTestId("mobile-language-switcher");
-  await expect(switcher).toHaveAttribute("open", "");
-
-  if (waitForTransform) {
-    const chevron = panel
-      .locator('[data-testid="mobile-language-trigger"] svg')
-      .last();
-    await expect
-      .poll(async () =>
-        chevron.evaluate((svg) => {
-          const style = getComputedStyle(svg);
-          return style.rotate !== "none" || style.transform !== "none";
-        }),
-      )
-      .toBe(true);
-  }
-
-  await waitForPanelSettled(panel, { waitForFrames: waitForTransform });
 }
 
 export async function dismissCookieBannerIfVisible(
@@ -286,7 +272,9 @@ async function measureSingleWordLabels(
 export async function measurePanelContainment(
   panel: Locator,
   contactSalesLabel: string,
+  options?: { waitForFrames?: boolean },
 ): Promise<PanelContainmentReport> {
+  await settlePanelLayout(panel, options);
   const [layout, singleWordLabels] = await Promise.all([
     panel.evaluate((panelEl, ctaLabel) => {
       const panelRect = panelEl.getBoundingClientRect();
@@ -510,6 +498,7 @@ export async function traverseDrawerFocusByTab(
   ctaLink: Locator,
   contactPath: string,
 ) {
+  await settlePanelLayout(drawer);
   const maxTabSteps = await drawer.evaluate((drawerEl) => {
     const focusables = drawerEl.querySelectorAll(
       'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
