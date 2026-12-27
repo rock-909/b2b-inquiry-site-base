@@ -8,6 +8,8 @@ import { getHeaderMobileMenuButton } from "./helpers/navigation";
 import { getLocaleMessages, localizePath } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
+const HAS_LANGUAGE_SWITCHER = LOCALES_CONFIG.locales.length > 1;
+
 const MOBILE_VIEWPORTS = [
   { name: "narrow-320x568", width: 320, height: 568 },
   { name: "mobile-390x844", width: 390, height: 844 },
@@ -251,6 +253,26 @@ async function assertFocusedOutlineWithinBounds(
   ).toBeLessThanOrEqual(result.innerWidth + 0.5);
 }
 
+async function assertLanguageSwitcherState(
+  panel: Locator,
+  locale: ConfiguredLocale,
+  languageLabel: string,
+) {
+  const switcher = panel.getByTestId("mobile-language-switcher");
+  const trigger = panel.getByTestId("mobile-language-trigger");
+
+  if (!HAS_LANGUAGE_SWITCHER) {
+    await expect(switcher).toHaveCount(0);
+    await expect(trigger).toHaveCount(0);
+    return;
+  }
+
+  await expect(switcher).toBeVisible();
+  await expect(trigger).toBeVisible();
+  await expect(trigger).toContainText(languageLabel);
+  await expect(trigger).toContainText(LOCALES_CONFIG.displayNames[locale]);
+}
+
 test.describe("Mobile navigation 200% text scaling and long-label regression", () => {
   for (const locale of LOCALES_CONFIG.locales) {
     const messages = getLocaleMessages(locale);
@@ -287,16 +309,15 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
               report,
               `JS drawer ${locale} ${route.name} ${viewport.name} ${fontSize}`,
             );
-
-            // Verify language trigger displays the configured label and current locale display name.
-            const languageTrigger = drawer.getByTestId(
-              "mobile-language-trigger",
-            );
-            await expect(languageTrigger).toContainText(
+            await expect(
+              drawer.getByRole("link", {
+                name: messages.navigation.contactSales,
+              }),
+            ).toBeVisible();
+            await assertLanguageSwitcherState(
+              drawer,
+              locale,
               messages.navigation.language,
-            );
-            await expect(languageTrigger).toContainText(
-              LOCALES_CONFIG.displayNames[locale],
             );
           }
 
@@ -306,7 +327,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     }
   }
 
-  test("supports keyboard Enter, Tab, language expand, focus-visible outline containment, and Escape focus return at 320x568 (32px)", async ({
+  test("supports keyboard Enter, Tab, language expand when multi-locale, focus-visible outline containment, and Escape focus return at 320x568 (32px)", async ({
     page,
   }) => {
     const locale = LOCALES_CONFIG.defaultLocale;
@@ -326,17 +347,22 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     await expect(drawer).toBeVisible();
     await waitForPanelSettled(drawer);
 
-    const languageTrigger = drawer.getByTestId("mobile-language-trigger");
     const ctaLink = drawer.getByRole("link", {
       name: messages.navigation.contactSales,
     });
+    await expect(ctaLink).toBeVisible();
+    await assertLanguageSwitcherState(
+      drawer,
+      locale,
+      messages.navigation.language,
+    );
 
     let reachedCta = false;
     let reachedLanguageTrigger = false;
 
     for (let step = 0; step < 25; step += 1) {
       await page.keyboard.press("Tab");
-      const activeTestId = await page.evaluate(() => {
+      const activeTarget = await page.evaluate(() => {
         const el = document.activeElement;
         if (!(el instanceof HTMLElement)) return null;
         return {
@@ -345,12 +371,15 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         };
       });
 
-      if (activeTestId?.text === messages.navigation.contactSales) {
+      if (activeTarget?.text === messages.navigation.contactSales) {
         reachedCta = true;
         await assertFocusedOutlineWithinBounds(drawer, "CTA focus 32px");
+        if (!HAS_LANGUAGE_SWITCHER) {
+          break;
+        }
       }
 
-      if (activeTestId?.testId === "mobile-language-trigger") {
+      if (activeTarget?.testId === "mobile-language-trigger") {
         reachedLanguageTrigger = true;
         await assertFocusedOutlineWithinBounds(
           drawer,
@@ -361,28 +390,42 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     }
 
     expect(reachedCta, "Tab should reach inquiry CTA").toBe(true);
-    expect(reachedLanguageTrigger, "Tab should reach language trigger").toBe(
-      true,
-    );
-    await expect(ctaLink).toBeVisible();
 
-    // Expand language disclosure via keyboard Enter and verify options stay contained.
-    await page.keyboard.press("Enter");
-    await expect(
-      drawer.locator('[data-testid="mobile-language-switcher"]'),
-    ).toHaveAttribute("open", "");
-    await waitForPanelSettled(drawer);
-    const expandedReport = await measurePanelContainment(
-      drawer,
-      messages.navigation.contactSales,
-    );
-    assertPanelContainment(expandedReport, "JS drawer keyboard expanded 32px");
+    if (HAS_LANGUAGE_SWITCHER) {
+      expect(reachedLanguageTrigger, "Tab should reach language trigger").toBe(
+        true,
+      );
+
+      // Expand language disclosure via keyboard Enter and verify options stay contained.
+      await page.keyboard.press("Enter");
+      await expect(
+        drawer.getByTestId("mobile-language-switcher"),
+      ).toHaveAttribute("open", "");
+      await waitForPanelSettled(drawer);
+      const expandedReport = await measurePanelContainment(
+        drawer,
+        messages.navigation.contactSales,
+      );
+      assertPanelContainment(
+        expandedReport,
+        "JS drawer keyboard expanded 32px",
+      );
+    } else {
+      expect(
+        reachedLanguageTrigger,
+        "single-locale drawer should not expose language trigger",
+      ).toBe(false);
+    }
 
     // Escape closes the drawer and returns focus to the mobile menu button.
     await page.keyboard.press("Escape");
     await expect(drawer).not.toBeVisible();
     await expect(menuButton).toBeFocused();
-    await expect(languageTrigger).not.toBeVisible();
+    if (HAS_LANGUAGE_SWITCHER) {
+      await expect(
+        drawer.getByTestId("mobile-language-trigger"),
+      ).not.toBeVisible();
+    }
 
     expect(pageErrors).toStrictEqual([]);
   });
@@ -392,6 +435,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
   }) => {
     const locale = LOCALES_CONFIG.defaultLocale;
     const messages = getLocaleMessages(locale);
+    const contactPath = localizePath(locale, PATHS_CONFIG.contact);
     const context = await browser.newContext({
       viewport: { width: 320, height: 568 },
       hasTouch: true,
@@ -411,29 +455,47 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       const drawer = page.getByTestId("mobile-menu-content");
       await expect(drawer).toBeVisible();
       await waitForPanelSettled(drawer);
+      await assertLanguageSwitcherState(
+        drawer,
+        locale,
+        messages.navigation.language,
+      );
 
-      const languageTrigger = drawer.getByTestId("mobile-language-trigger");
-      await languageTrigger.scrollIntoViewIfNeeded();
-      await languageTrigger.tap();
-      await expect(
-        drawer.locator('[data-testid="mobile-language-switcher"]'),
-      ).toHaveAttribute("open", "");
+      if (HAS_LANGUAGE_SWITCHER) {
+        const languageTrigger = drawer.getByTestId("mobile-language-trigger");
+        await languageTrigger.scrollIntoViewIfNeeded();
+        await languageTrigger.tap();
+        await expect(
+          drawer.getByTestId("mobile-language-switcher"),
+        ).toHaveAttribute("open", "");
 
-      const otherLocale = LOCALES_CONFIG.locales.find((l) => l !== locale);
-      if (otherLocale) {
+        const otherLocale = LOCALES_CONFIG.locales.find((l) => l !== locale);
+        expect(
+          otherLocale,
+          "multi-locale config must include a secondary locale",
+        ).toBeDefined();
         const option = drawer.getByTestId(
-          `mobile-language-option-${otherLocale}`,
+          `mobile-language-option-${otherLocale!}`,
         );
         await option.scrollIntoViewIfNeeded();
         await expect(option).toBeVisible();
       }
+
+      const ctaLink = drawer.getByRole("link", {
+        name: messages.navigation.contactSales,
+      });
+      await ctaLink.scrollIntoViewIfNeeded();
+      await expect(ctaLink).toBeVisible();
 
       await waitForPanelSettled(drawer);
       const report = await measurePanelContainment(
         drawer,
         messages.navigation.contactSales,
       );
-      assertPanelContainment(report, "touch tap expanded 320x568 32px");
+      assertPanelContainment(report, "touch tap 320x568 32px");
+
+      await ctaLink.tap();
+      await expect.poll(() => new URL(page.url()).pathname).toBe(contactPath);
 
       expect(pageErrors).toStrictEqual([]);
     } finally {
@@ -457,51 +519,101 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     const drawer = page.getByTestId("mobile-menu-content");
     await expect(drawer).toBeVisible();
     await waitForPanelSettled(drawer);
+    await assertLanguageSwitcherState(
+      drawer,
+      locale,
+      messages.navigation.language,
+    );
 
-    // Expand language switcher before injecting long owner labels.
-    await drawer.getByTestId("mobile-language-trigger").click();
-    await expect(
-      drawer.locator('[data-testid="mobile-language-switcher"]'),
-    ).toHaveAttribute("open", "");
+    if (HAS_LANGUAGE_SWITCHER) {
+      await drawer.getByTestId("mobile-language-trigger").click();
+      await expect(
+        drawer.getByTestId("mobile-language-switcher"),
+      ).toHaveAttribute("open", "");
+    }
 
     const longUnbreakable =
       "IndustrialPrecisionManufacturingSolutionsCatalogSpecification";
     const longMultiWord =
       "International Enterprise Procurement & Custom Engineering Consultation";
+    const longCtaLabel = `${longMultiWord} ${longUnbreakable}`;
 
-    await drawer.evaluate(
-      (drawerEl, { unbreakable, multiWord }) => {
+    const mutationResult = await drawer.evaluate(
+      (
+        drawerEl,
+        { unbreakable, multiWord, ctaText, expectLanguageSwitcher },
+      ) => {
         const navLinks = Array.from(drawerEl.querySelectorAll("nav ul a"));
         for (const [index, link] of navLinks.entries()) {
           link.textContent = index % 2 === 0 ? unbreakable : multiWord;
         }
-        const triggerSpans = drawerEl.querySelectorAll(
-          '[data-testid="mobile-language-trigger"] span > span',
+
+        const ctaLink = Array.from(drawerEl.querySelectorAll("nav a")).find(
+          (link) => !link.closest("ul"),
         );
-        if (triggerSpans[0]) {
-          triggerSpans[0].textContent = multiWord;
+        if (ctaLink) {
+          ctaLink.textContent = ctaText;
         }
-        if (triggerSpans[1]) {
-          triggerSpans[1].textContent = unbreakable;
-        }
-        const options = drawerEl.querySelectorAll(
-          '[data-testid="mobile-language-switcher"] [aria-current="true"], [data-testid^="mobile-language-option-"]',
-        );
-        for (const option of options) {
-          const textNode = option.querySelector("span") ?? option;
-          if (textNode === option && option.querySelector("svg")) {
-            // Preserve check icon if raw text node.
-            const firstChild = option.firstChild;
-            if (firstChild) {
-              firstChild.textContent = unbreakable;
+
+        let mutatedLanguageTrigger = false;
+        let mutatedLanguageOptions = 0;
+        if (expectLanguageSwitcher) {
+          const triggerSpans = drawerEl.querySelectorAll(
+            '[data-testid="mobile-language-trigger"] span > span',
+          );
+          if (triggerSpans[0]) {
+            triggerSpans[0].textContent = multiWord;
+            mutatedLanguageTrigger = true;
+          }
+          if (triggerSpans[1]) {
+            triggerSpans[1].textContent = unbreakable;
+            mutatedLanguageTrigger = true;
+          }
+          const options = drawerEl.querySelectorAll(
+            '[data-testid="mobile-language-switcher"] [aria-current="true"], [data-testid^="mobile-language-option-"]',
+          );
+          for (const option of options) {
+            const textNode = option.querySelector("span") ?? option;
+            if (textNode === option && option.querySelector("svg")) {
+              // Preserve check icon if raw text node.
+              const firstChild = option.firstChild;
+              if (firstChild) {
+                firstChild.textContent = unbreakable;
+              }
+            } else {
+              textNode.textContent = unbreakable;
             }
-          } else {
-            textNode.textContent = unbreakable;
+            mutatedLanguageOptions += 1;
           }
         }
+
+        return {
+          mutatedCta: Boolean(ctaLink),
+          mutatedLanguageTrigger,
+          mutatedLanguageOptions,
+        };
       },
-      { unbreakable: longUnbreakable, multiWord: longMultiWord },
+      {
+        unbreakable: longUnbreakable,
+        multiWord: longMultiWord,
+        ctaText: longCtaLabel,
+        expectLanguageSwitcher: HAS_LANGUAGE_SWITCHER,
+      },
     );
+
+    expect(mutationResult.mutatedCta, "inquiry CTA should be present").toBe(
+      true,
+    );
+    if (HAS_LANGUAGE_SWITCHER) {
+      expect(
+        mutationResult.mutatedLanguageTrigger,
+        "language trigger spans should be present in multi-locale mode",
+      ).toBe(true);
+      expect(
+        mutationResult.mutatedLanguageOptions,
+        "language options should be present in multi-locale mode",
+      ).toBeGreaterThanOrEqual(LOCALES_CONFIG.locales.length);
+    }
 
     await page.evaluate(
       () =>
@@ -510,10 +622,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
         ),
     );
 
-    const report = await measurePanelContainment(
-      drawer,
-      messages.navigation.contactSales,
-    );
+    const report = await measurePanelContainment(drawer, longCtaLabel);
     assertPanelContainment(report, "long owner labels 320x568 32px");
 
     expect(pageErrors).toStrictEqual([]);
@@ -553,6 +662,16 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
           assertPanelContainment(
             report,
             `No-JS fallback ${locale} ${viewport.name} ${fontSize}`,
+          );
+          await expect(
+            fallbackPanel.getByRole("link", {
+              name: messages.navigation.contactSales,
+            }),
+          ).toBeVisible();
+          await assertLanguageSwitcherState(
+            fallbackPanel,
+            locale,
+            messages.navigation.language,
           );
         }
       });
