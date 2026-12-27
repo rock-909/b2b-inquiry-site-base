@@ -1,9 +1,6 @@
-import {
-  expect,
-  test,
-  type APIRequestContext,
-  type Page,
-} from "@playwright/test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, test, type Page } from "@playwright/test";
 import { createTranslator, type Messages } from "next-intl";
 import { PUBLIC_STATIC_PAGE_DEFINITIONS } from "@/config/pages.config";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
@@ -26,11 +23,33 @@ const t = createTranslator({
 const switchToSystemLabel = t("switchToSystem");
 
 const MAX_REDIRECT_HOPS = 5;
+const PROBE_TIMEOUT_MS = 10_000;
+const LOOPBACK_IPV4_RE = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u;
 const URI_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/iu;
 const DOWNLOAD_SUFFIX_RE =
   /\.(?:pdf|zip|csv|xlsx?|docx?|pptx?|txt|tar|gz|7z|rar|st(?:p|ep)|dxf|dwg)$/iu;
 const FILE_EXTENSION_RE = /^[^/.][^/]*\.([a-z0-9]{1,10})$/iu;
 const HTML_EXTENSIONS = new Set(["html", "htm", "xhtml"]);
+
+function resolveLoopbackOrigin(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  const isLoopback =
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    hostname === "::1" ||
+    LOOPBACK_IPV4_RE.test(hostname);
+  return isLoopback ? parsed.origin : null;
+}
 
 function normalizePathname(pathname: string): string {
   const withSlash = pathname.startsWith("/") ? pathname : `/${pathname}`;
@@ -200,9 +219,9 @@ async function probeDownloadCandidate(
   let currentUrl = candidate.probeUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-    if (new URL(currentUrl).origin !== baseOrigin) {
+    if (resolveLoopbackOrigin(currentUrl) !== baseOrigin) {
       throw new Error(
-        `Refused cross-origin probe "${currentUrl}" (expected "${baseOrigin}")`,
+        `Refused non-loopback or cross-origin probe "${currentUrl}" (expected "${baseOrigin}")`,
       );
     }
     let res = await probe(currentUrl, "HEAD");
@@ -247,7 +266,10 @@ async function verifyLocalDownloadLinks(
   probe: ProbeFn,
   registered: ReadonlySet<string> = REGISTERED_PATHS,
 ): Promise<void> {
+  const loopbackOrigin = resolveLoopbackOrigin(baseOrigin);
+  if (loopbackOrigin === null) return;
   const parsedPage = new URL(pageUrl);
+  if (parsedPage.origin !== loopbackOrigin) return;
   const sourcePage = `${parsedPage.pathname}${parsedPage.search}`;
   const seen = new Set<string>();
   const failures: string[] = [];
@@ -256,7 +278,7 @@ async function verifyLocalDownloadLinks(
     const candidate = resolveDownloadCandidate(
       link,
       parsedPage,
-      baseOrigin,
+      loopbackOrigin,
       registered,
     );
     if (!candidate || seen.has(candidate.probeUrl)) continue;
@@ -264,7 +286,7 @@ async function verifyLocalDownloadLinks(
     const err = await probeDownloadCandidate(
       candidate,
       sourcePage,
-      baseOrigin,
+      loopbackOrigin,
       probe,
       registered,
     );
@@ -278,12 +300,50 @@ async function verifyLocalDownloadLinks(
   }
 }
 
+async function probeLoopbackDownloadUrl(
+  url: string,
+  method: "HEAD" | "GET",
+): Promise<ProbeResponse> {
+  if (resolveLoopbackOrigin(url) === null) {
+    throw new Error(`Refused non-loopback probe "${url}"`);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort();
+  }, PROBE_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, {
+      method,
+      redirect: "manual",
+      signal: controller.signal,
+    });
+    const result: ProbeResponse = {
+      status: res.status,
+      location: res.headers.get("location"),
+      contentType: res.headers.get("content-type"),
+      contentDisposition: res.headers.get("content-disposition"),
+    };
+    // 仅读取响应头后立即取消流并中止连接，避免 GET 回退下载完整响应体。
+    try {
+      await res.body?.cancel();
+    } catch {
+      // 忽略取消流时的传输中止错误
+    }
+    controller.abort();
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function verifyPageLocalDownloadLinks(
   page: Page,
-  request: APIRequestContext,
   baseURL: string | undefined,
 ): Promise<void> {
-  const baseOrigin = new URL(baseURL ?? "http://localhost:3000").origin;
+  const loopbackOrigin = resolveLoopbackOrigin(baseURL);
+  if (loopbackOrigin === null) return;
+  if (resolveLoopbackOrigin(page.url()) !== loopbackOrigin) return;
   const links = await page.locator("#main-content a[href]").evaluateAll((els) =>
     els.map((el) => ({
       href: el.getAttribute("href"),
@@ -293,29 +353,14 @@ async function verifyPageLocalDownloadLinks(
   await verifyLocalDownloadLinks(
     links,
     page.url(),
-    baseOrigin,
-    async (url, method) => {
-      const res = await request.fetch(url, { method, maxRedirects: 0 });
-      const headers = res.headers();
-      const result: ProbeResponse = {
-        status: res.status(),
-        location: headers.location ?? null,
-        contentType: headers["content-type"] ?? null,
-        contentDisposition: headers["content-disposition"] ?? null,
-      };
-      await res.dispose();
-      return result;
-    },
+    loopbackOrigin,
+    probeLoopbackDownloadUrl,
   );
 }
 
 test.describe("site smoke", () => {
   for (const [path, heading] of SITE_PAGE_CASES) {
-    test(`${path} renders current site content`, async ({
-      page,
-      request,
-      baseURL,
-    }) => {
+    test(`${path} renders current site content`, async ({ page, baseURL }) => {
       const pageErrors = collectBrowserErrors(page);
 
       const response = await page.goto(path, { waitUntil: "domcontentloaded" });
@@ -339,21 +384,25 @@ test.describe("site smoke", () => {
         `${path} should not throw in the browser`,
       ).toStrictEqual([]);
 
-      await verifyPageLocalDownloadLinks(page, request, baseURL);
+      await verifyPageLocalDownloadLinks(page, baseURL);
     });
   }
 
   test("non-default locale pages have valid local download links", async ({
     page,
-    request,
     baseURL,
   }) => {
+    const loopbackOrigin = resolveLoopbackOrigin(baseURL);
+    test.skip(
+      loopbackOrigin === null,
+      "非回环 baseURL 跳过额外语种本地下载链接扫描",
+    );
     for (const path of EXTRA_LOCALE_PAGE_PATHS) {
       const response = await page.goto(path, {
         waitUntil: "domcontentloaded",
       });
       expect(response?.status(), `${path} should return HTTP 200`).toBe(200);
-      await verifyPageLocalDownloadLinks(page, request, baseURL);
+      await verifyPageLocalDownloadLinks(page, loopbackOrigin ?? undefined);
     }
   });
 
@@ -419,6 +468,157 @@ test.describe("site smoke", () => {
         stubProbe,
         reg,
       );
+
+    // 严格回环限制：外部 staging baseURL 零探测，且直接探测非回环 URL 会被拒绝
+    expect(resolveLoopbackOrigin("http://localhost:3000")).toBe(
+      "http://localhost:3000",
+    );
+    expect(resolveLoopbackOrigin("http://127.0.0.1:3000")).toBe(
+      "http://127.0.0.1:3000",
+    );
+    expect(resolveLoopbackOrigin("http://[::1]:3000")).toBe(
+      "http://[::1]:3000",
+    );
+    expect(resolveLoopbackOrigin("https://staging.example.com")).toBeNull();
+    expect(resolveLoopbackOrigin("http://localhost.example.com")).toBeNull();
+    expect(resolveLoopbackOrigin("http://0.0.0.0:3000")).toBeNull();
+    expect(resolveLoopbackOrigin(undefined)).toBeNull();
+
+    const stagingProbes: string[] = [];
+    await verifyLocalDownloadLinks(
+      [link("/downloads/product%20spec.pdf?v=2")],
+      "https://staging.example.com/",
+      "https://staging.example.com",
+      async (url, method) => {
+        stagingProbes.push(`${method} ${url}`);
+        return ok("application/pdf");
+      },
+      registered,
+    );
+    expect(stagingProbes).toStrictEqual([]);
+    await expect(
+      probeLoopbackDownloadUrl(
+        "https://staging.example.com/downloads/spec.pdf",
+        "HEAD",
+      ),
+    ).rejects.toThrow(/Refused non-loopback probe/u);
+
+    // 真实回环分块流：HEAD 405/501 回退 GET 时仅读响应头后取消流，不完整下载响应体但仍检查状态与 content-type
+    const streamStats = {
+      methods: [] as string[],
+      zipChunksSent: 0,
+      zipCompletedBody: false,
+      htmlCompletedBody: false,
+    };
+    const chunk = Buffer.alloc(64 * 1024, 0x41);
+    const streamServer = createServer((req, res) => {
+      const reqPath = req.url ?? "/";
+      streamStats.methods.push(`${req.method ?? "GET"} ${reqPath}`);
+      if (reqPath === "/downloads/redirect-to-stream.zip") {
+        res.writeHead(308, { location: "/downloads/large-cad.zip" });
+        res.end();
+        return;
+      }
+      if (reqPath === "/downloads/large-cad.zip") {
+        if (req.method === "HEAD") {
+          res.writeHead(405, { allow: "GET" });
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/zip" });
+        res.flushHeaders();
+        let sent = 0;
+        const timer = setInterval(() => {
+          if (res.destroyed || res.writableEnded) {
+            clearInterval(timer);
+            return;
+          }
+          sent += 1;
+          streamStats.zipChunksSent += 1;
+          res.write(chunk);
+          if (sent >= 40) {
+            clearInterval(timer);
+            streamStats.zipCompletedBody = true;
+            res.end();
+          }
+        }, 20);
+        res.on("close", () => {
+          clearInterval(timer);
+        });
+        return;
+      }
+      if (reqPath === "/downloads/streamed-html-fallback.pdf") {
+        if (req.method === "HEAD") {
+          res.writeHead(501);
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.flushHeaders();
+        let sent = 0;
+        const timer = setInterval(() => {
+          if (res.destroyed || res.writableEnded) {
+            clearInterval(timer);
+            return;
+          }
+          sent += 1;
+          res.write("<html><body>chunk</body></html>");
+          if (sent >= 40) {
+            clearInterval(timer);
+            streamStats.htmlCompletedBody = true;
+            res.end();
+          }
+        }, 20);
+        res.on("close", () => {
+          clearInterval(timer);
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => {
+      streamServer.listen(0, "127.0.0.1", resolve);
+    });
+    try {
+      const { port } = streamServer.address() as AddressInfo;
+      const streamOrigin = `http://127.0.0.1:${port}`;
+      await verifyLocalDownloadLinks(
+        [link("/downloads/redirect-to-stream.zip")],
+        `${streamOrigin}/products`,
+        streamOrigin,
+        probeLoopbackDownloadUrl,
+        registered,
+      );
+      expect(streamStats.methods).toStrictEqual([
+        "HEAD /downloads/redirect-to-stream.zip",
+        "HEAD /downloads/large-cad.zip",
+        "GET /downloads/large-cad.zip",
+      ]);
+      expect(streamStats.zipCompletedBody).toBe(false);
+      expect(streamStats.zipChunksSent).toBeLessThan(10);
+
+      await expect(
+        verifyLocalDownloadLinks(
+          [link("/downloads/streamed-html-fallback.pdf")],
+          `${streamOrigin}/privacy`,
+          streamOrigin,
+          probeLoopbackDownloadUrl,
+          registered,
+        ),
+      ).rejects.toThrow(
+        /sourcePage="\/privacy" href="\/downloads\/streamed-html-fallback\.pdf".*HTTP 200 with unexpected content-type "text\/html"/u,
+      );
+      expect(streamStats.htmlCompletedBody).toBe(false);
+    } finally {
+      streamServer.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        streamServer.close(() => {
+          resolve();
+        });
+      });
+    }
 
     // 绿例：单语种站点无额外语种路径，且单语种注册路由与无下载链接页面零请求通过
     expect(
