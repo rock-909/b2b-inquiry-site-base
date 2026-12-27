@@ -6,13 +6,14 @@ import {
   assertLanguageSwitcherState,
   assertPanelContainment,
   dismissCookieBannerIfVisible,
+  getFormattedNavigationLabels,
   getInquiryCtaLink,
   measurePanelContainment,
   setRootFontSize,
   traverseDrawerFocusByTab,
 } from "./helpers/mobile-navigation-scaling";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
-import { getLocaleMessages, localizePath } from "./site-page-cases";
+import { localizePath } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
 const MOBILE_VIEWPORTS = [
@@ -29,7 +30,7 @@ const TARGET_ROUTES = [
 
 test.describe("Mobile navigation 200% text scaling and long-label regression", () => {
   for (const locale of LOCALES_CONFIG.locales) {
-    const messages = getLocaleMessages(locale);
+    const navigationLabels = getFormattedNavigationLabels(locale);
 
     for (const route of TARGET_ROUTES) {
       const url = localizePath(locale, route.path);
@@ -56,7 +57,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
             await setRootFontSize(page, fontSize);
             const report = await measurePanelContainment(
               drawer,
-              messages.navigation.contactSales,
+              navigationLabels.contactSales,
             );
             assertPanelContainment(
               report,
@@ -64,11 +65,11 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
             );
             const ctaLink = getInquiryCtaLink(drawer, locale);
             await expect(ctaLink).toBeVisible();
-            await expect(ctaLink).toHaveText(messages.navigation.contactSales);
+            await expect(ctaLink).toHaveText(navigationLabels.contactSales);
             await assertLanguageSwitcherState(
               drawer,
               locale,
-              messages.navigation.language,
+              navigationLabels.language,
             );
           }
 
@@ -82,7 +83,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     page,
   }) => {
     const locale = LOCALES_CONFIG.defaultLocale;
-    const messages = getLocaleMessages(locale);
+    const navigationLabels = getFormattedNavigationLabels(locale);
     const pageErrors = collectBrowserErrors(page);
 
     await page.setViewportSize({ width: 320, height: 568 });
@@ -100,11 +101,11 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     const contactPath = localizePath(locale, PATHS_CONFIG.contact);
     const ctaLink = getInquiryCtaLink(drawer, locale);
     await expect(ctaLink).toBeVisible();
-    await expect(ctaLink).toHaveText(messages.navigation.contactSales);
+    await expect(ctaLink).toHaveText(navigationLabels.contactSales);
     await assertLanguageSwitcherState(
       drawer,
       locale,
-      messages.navigation.language,
+      navigationLabels.language,
     );
 
     const { reachedCta, reachedLanguageTrigger } =
@@ -124,7 +125,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       ).toHaveAttribute("open", "");
       const expandedReport = await measurePanelContainment(
         drawer,
-        messages.navigation.contactSales,
+        navigationLabels.contactSales,
       );
       assertPanelContainment(
         expandedReport,
@@ -154,7 +155,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     browser,
   }) => {
     const locale = LOCALES_CONFIG.defaultLocale;
-    const messages = getLocaleMessages(locale);
+    const navigationLabels = getFormattedNavigationLabels(locale);
     const contactPath = localizePath(locale, PATHS_CONFIG.contact);
     const context = await browser.newContext({
       viewport: { width: 320, height: 568 },
@@ -177,7 +178,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       await assertLanguageSwitcherState(
         drawer,
         locale,
-        messages.navigation.language,
+        navigationLabels.language,
       );
 
       if (HAS_LANGUAGE_SWITCHER) {
@@ -203,11 +204,11 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       const ctaLink = getInquiryCtaLink(drawer, locale);
       await ctaLink.scrollIntoViewIfNeeded();
       await expect(ctaLink).toBeVisible();
-      await expect(ctaLink).toHaveText(messages.navigation.contactSales);
+      await expect(ctaLink).toHaveText(navigationLabels.contactSales);
 
       const report = await measurePanelContainment(
         drawer,
-        messages.navigation.contactSales,
+        navigationLabels.contactSales,
       );
       assertPanelContainment(report, "touch tap 320x568 32px");
 
@@ -224,7 +225,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     page,
   }) => {
     const locale = LOCALES_CONFIG.defaultLocale;
-    const messages = getLocaleMessages(locale);
+    const navigationLabels = getFormattedNavigationLabels(locale);
     const pageErrors = collectBrowserErrors(page);
 
     await page.setViewportSize({ width: 320, height: 568 });
@@ -238,7 +239,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
     await assertLanguageSwitcherState(
       drawer,
       locale,
-      messages.navigation.language,
+      navigationLabels.language,
     );
 
     if (HAS_LANGUAGE_SWITCHER) {
@@ -350,7 +351,7 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
   test.use({ javaScriptEnabled: false });
 
   for (const locale of LOCALES_CONFIG.locales) {
-    const messages = getLocaleMessages(locale);
+    const navigationLabels = getFormattedNavigationLabels(locale);
 
     for (const viewport of MOBILE_VIEWPORTS) {
       test(`${locale} home at ${viewport.name} keeps no-JS fallback panel contained across 16px and 32px`, async ({
@@ -374,7 +375,7 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
           await setRootFontSize(page, fontSize);
           const report = await measurePanelContainment(
             fallbackPanel,
-            messages.navigation.contactSales,
+            navigationLabels.contactSales,
             { waitForFrames: false },
           );
           assertPanelContainment(
@@ -384,12 +385,12 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
           const fallbackCtaLink = getInquiryCtaLink(fallbackPanel, locale);
           await expect(fallbackCtaLink).toBeVisible();
           await expect(fallbackCtaLink).toHaveText(
-            messages.navigation.contactSales,
+            navigationLabels.contactSales,
           );
           await assertLanguageSwitcherState(
             fallbackPanel,
             locale,
-            messages.navigation.language,
+            navigationLabels.language,
           );
           if (HAS_LANGUAGE_SWITCHER) {
             const trigger = fallbackPanel.getByTestId(
@@ -402,7 +403,7 @@ test.describe("Mobile navigation no-JS fallback 200% text scaling", () => {
             await expect(switcher).toHaveAttribute("open", "");
             const expandedReport = await measurePanelContainment(
               fallbackPanel,
-              messages.navigation.contactSales,
+              navigationLabels.contactSales,
               { waitForFrames: false },
             );
             assertPanelContainment(

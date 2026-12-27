@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { createTranslator, type Messages } from "next-intl";
 import {
   LOCALES_CONFIG,
   type ConfiguredLocale,
@@ -7,6 +8,29 @@ import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import { getLocaleMessages, localizePath } from "../site-page-cases";
 
 export const HAS_LANGUAGE_SWITCHER = LOCALES_CONFIG.locales.length > 1;
+
+// 使用 next-intl 按语种格式化源文案，避免合法 ICU 转义（如 "RFQ '{A}'"）在断言时误红。
+function createLocaleTranslator<Namespace extends "navigation" | "cookie">(
+  locale: ConfiguredLocale,
+  namespace: Namespace,
+) {
+  return createTranslator({
+    locale,
+    messages: getLocaleMessages(locale) as Messages,
+    namespace,
+    onError: (error) => {
+      throw error;
+    },
+  });
+}
+
+export function getFormattedNavigationLabels(locale: ConfiguredLocale) {
+  const t = createLocaleTranslator(locale, "navigation");
+  return {
+    contactSales: t("contactSales"),
+    language: t("language"),
+  };
+}
 
 export async function setRootFontSize(page: Page, fontSize: string) {
   await page.evaluate((size) => {
@@ -72,12 +96,12 @@ export async function dismissCookieBannerIfVisible(
   page: Page,
   locale: ConfiguredLocale,
 ) {
-  const { cookie } = getLocaleMessages(locale);
-  const rejectButton = page.getByRole("button", { name: cookie.rejectAll });
+  const tCookie = createLocaleTranslator(locale, "cookie");
+  const rejectButton = page.getByRole("button", { name: tCookie("rejectAll") });
   if (await rejectButton.isVisible().catch(() => false)) {
     await rejectButton.click();
     await expect(
-      page.getByRole("region", { name: cookie.title }),
+      page.getByRole("region", { name: tCookie("title") }),
     ).not.toBeVisible();
   }
 }
