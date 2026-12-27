@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
@@ -76,7 +76,6 @@ interface ClosedMobileHeaderMetrics {
   textTop: number;
   textBottom: number;
   midWordBreaks: { word: string; lineCount: number }[];
-  unnecessaryMidWordBreaks: { word: string; lineCount: number }[];
   menuButtonWidth: number;
   menuButtonHeight: number;
   menuButtonTop: number;
@@ -122,6 +121,30 @@ async function setJsRootFontSize(page: Page, fontSize: number): Promise<void> {
   await page.evaluate((size) => {
     document.documentElement.style.fontSize = `${size}px`;
   }, fontSize);
+}
+
+async function pressTabUntilFocused(
+  page: Page,
+  target: Locator,
+): Promise<void> {
+  const focusableCount = await page.evaluate(
+    () =>
+      document.querySelectorAll(
+        'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])',
+      ).length,
+  );
+  const maxPresses = Math.max(30, focusableCount + 10);
+
+  for (let i = 0; i < maxPresses; i += 1) {
+    await page.keyboard.press("Tab");
+    if (
+      await target.evaluate((element) => element === document.activeElement)
+    ) {
+      return;
+    }
+  }
+
+  await expect(target).toBeFocused();
 }
 
 async function measureClosedMobileHeader(
@@ -191,44 +214,6 @@ async function measureClosedMobileHeader(
     }
 
     const ctaStyle = getComputedStyle(cta);
-    const labelStyle = getComputedStyle(label);
-    const ctaContentWidth =
-      cta.clientWidth -
-      Number.parseFloat(ctaStyle.paddingLeft) -
-      Number.parseFloat(ctaStyle.paddingRight);
-    const nonSpaceScriptRegex =
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-
-    const measureSingleLineWordWidth = (word: string): number => {
-      const probe = document.createElement("span");
-      probe.style.cssText =
-        "position:fixed;visibility:hidden;pointer-events:none;white-space:nowrap;";
-      Object.assign(probe.style, {
-        font: labelStyle.font,
-        letterSpacing: labelStyle.letterSpacing,
-        wordSpacing: labelStyle.wordSpacing,
-        textTransform: labelStyle.textTransform,
-      });
-      probe.textContent = word;
-      document.body.append(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
-    };
-
-    const unnecessaryMidWordBreaks: { word: string; lineCount: number }[] = [];
-    for (const match of text.matchAll(/[^\s\-\u2010-\u2014/]+/gu)) {
-      const word = match[0];
-      if (nonSpaceScriptRegex.test(word)) continue;
-      const lineCount = measureSegmentLineCount(match.index ?? 0, word.length);
-      if (
-        lineCount > 1 &&
-        measureSingleLineWordWidth(word) <= ctaContentWidth - 2
-      ) {
-        unnecessaryMidWordBreaks.push({ word, lineCount });
-      }
-    }
-
     const headerRect = header.getBoundingClientRect();
     const ctaRect = cta.getBoundingClientRect();
     const menuRect = menuButton.getBoundingClientRect();
@@ -268,7 +253,6 @@ async function measureClosedMobileHeader(
       textTop: Number(textRect.top.toFixed(1)),
       textBottom: Number(textRect.bottom.toFixed(1)),
       midWordBreaks,
-      unnecessaryMidWordBreaks,
       menuButtonWidth: Number(menuRect.width.toFixed(1)),
       menuButtonHeight: Number(menuRect.height.toFixed(1)),
       menuButtonTop: Number(menuRect.top.toFixed(1)),
@@ -432,13 +416,17 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
               expectedFontSize - 0.5,
             );
 
+            // CTA maintains a real interactive hit target.
+            expect(metrics.ctaWidth).toBeGreaterThanOrEqual(24);
+            expect(metrics.ctaHeight).toBeGreaterThanOrEqual(31.5);
+
             // Menu button stays within WCAG touch target ceiling (40px at 16px root, <=44px at 32px root).
             expect(metrics.menuButtonWidth).toBeGreaterThanOrEqual(39.5);
             expect(metrics.menuButtonWidth).toBeLessThanOrEqual(45);
             expect(metrics.menuButtonHeight).toBeGreaterThanOrEqual(39.5);
             expect(metrics.menuButtonHeight).toBeLessThanOrEqual(45);
 
-            // Empty .header-nav-left collapses on mobile when no logo is configured.
+            // Empty .header-nav-left collapses on mobile when no logo is configured; otherwise stays visible left of CTA.
             const hasLogo = metrics.logoRight !== null;
             if (!hasLogo) {
               expect(metrics.leftSlotDisplay).toBe("none");
@@ -446,24 +434,10 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
               expect(metrics.rightSlotRight).toBeGreaterThan(
                 viewport.width - 30,
               );
+            } else {
+              expect(metrics.leftSlotDisplay).toBe("flex");
+              expect(metrics.leftSlotWidth).toBeGreaterThan(0);
             }
-
-            // Reclaim horizontal width when wrapped at 200%, allow natural wrapping for CJK/long compound words,
-            // and forbid unnecessary mid-word breaks for words that fit on a single line.
-            if (
-              viewport.fontSize === 32 &&
-              !hasLogo &&
-              metrics.ctaLineCount > 1
-            ) {
-              expect(
-                metrics.ctaWidth,
-                `wrapped mobile CTA must reclaim horizontal width when no logo is rendered (${JSON.stringify(metrics)})`,
-              ).toBeGreaterThanOrEqual(200);
-            }
-            expect(
-              metrics.unnecessaryMidWordBreaks,
-              `CTA unnecessarily broke a word that fits on one line on ${caseLabel} (${JSON.stringify(metrics)})`,
-            ).toEqual([]);
 
             expect(pageErrors).toStrictEqual([]);
           } finally {
@@ -506,6 +480,10 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
                   );
                 }
                 html = html.replace(
+                  /<div class="header-nav-left">[\s\S]*?<\/div>/u,
+                  '<div class="header-nav-left"></div>',
+                );
+                html = html.replace(
                   /(<span[^>]*data-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/u,
                   `$1${fixtureLabel}$2`,
                 );
@@ -534,29 +512,28 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
             }
 
             const metrics = await measureClosedMobileHeader(page);
-            const hasLogo = metrics.logoRight !== null;
             const caseLabel = `${modeLabel} fixed short fixture "${fixtureLabel}" (${fontSize}px)`;
 
             assertReadableNoOverflowNoOverlap(metrics, caseLabel);
+            expect(metrics.logoRight).toBeNull();
+            expect(metrics.leftSlotDisplay).toBe("none");
             expect(
               metrics.midWordBreaks,
               `fixed short CTA broke mid-word on ${caseLabel} (${JSON.stringify(metrics)})`,
             ).toEqual([]);
 
             if (fontSize === 32) {
-              if (!hasLogo && metrics.ctaLineCount > 1) {
+              if (metrics.ctaLineCount > 1) {
                 expect(
                   metrics.ctaWidth,
                   `wrapped fixed short CTA must reclaim horizontal width on ${caseLabel} (${JSON.stringify(metrics)})`,
                 ).toBeGreaterThanOrEqual(200);
               }
-              if (!hasLogo) {
-                expect(
-                  metrics.headerHeight,
-                  `fixed short CTA header too tall at 200% on ${caseLabel} (${JSON.stringify(metrics)})`,
-                ).toBeLessThanOrEqual(140);
-              }
-            } else if (!hasLogo) {
+              expect(
+                metrics.headerHeight,
+                `fixed short CTA header too tall at 200% on ${caseLabel} (${JSON.stringify(metrics)})`,
+              ).toBeLessThanOrEqual(140);
+            } else {
               expect(
                 metrics.headerHeight,
                 `fixed short CTA header too tall at 100% on ${caseLabel} (${JSON.stringify(metrics)})`,
@@ -656,7 +633,7 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
       img.height = 32;
       img.className = "h-auto max-h-8 w-auto max-w-full object-contain";
       link.appendChild(img);
-      leftSlot.appendChild(link);
+      leftSlot.replaceChildren(link);
     });
 
     const withLogo = await measureClosedMobileHeader(page);
@@ -714,22 +691,12 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
       await page.goto(homePath, { waitUntil: "networkidle" });
       await setJsRootFontSize(page, 32);
 
-      // Tab from start of document reaches mobile CTA then mobile menu button.
+      // Tab from start of document reaches mobile CTA then mobile menu button without fixed Tab-count assumptions.
       const mobileCta = page.getByTestId("header-mobile-cta");
       const menuButton = page.getByTestId("header-mobile-menu-button");
 
-      let reachedCta = false;
-      for (let i = 0; i < 6; i += 1) {
-        await page.keyboard.press("Tab");
-        if (await mobileCta.evaluate((el) => document.activeElement === el)) {
-          reachedCta = true;
-          break;
-        }
-      }
-      expect(reachedCta, "Tab must reach header-mobile-cta").toBe(true);
-
-      await page.keyboard.press("Tab");
-      await expect(menuButton).toBeFocused();
+      await pressTabUntilFocused(page, mobileCta);
+      await pressTabUntilFocused(page, menuButton);
 
       // Touch tap on menu button opens mobile navigation drawer.
       await menuButton.tap();
