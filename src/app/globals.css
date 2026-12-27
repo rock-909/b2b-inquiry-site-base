@@ -372,6 +372,21 @@ html[data-cookie-banner-flow] [data-cookie-banner] {
   overflow-y: visible;
 }
 
+/* 多行页头叠加可见语言建议条导致粘性态剩余可视高度不足时，仅将页头回落到文档流并解除面板高度扣减，
+   避免面板在 >480px 视口且 Cookie 已决定时被压成零高度。 */
+html[data-header-flow] {
+  scroll-padding-top: 0;
+}
+
+html[data-header-flow] body > header {
+  position: relative;
+  top: auto;
+}
+
+html[data-header-flow] body > header [data-nav-panel] {
+  max-height: calc(100dvh - 2px);
+}
+
 /* ==================== PRINT STYLES ==================== */
 
 @media print {

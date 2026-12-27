@@ -1,6 +1,4 @@
-/* eslint-disable security/detect-non-literal-fs-filename -- 仅写入 OS 临时隔离构建目录内的测试配置与词典 */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -10,11 +8,11 @@ import {
   CONSENT_STORAGE_KEY,
   CONSENT_VERSION,
 } from "@/lib/cookie-consent/types";
+import { writeDerivedHeaderFixture } from "./helpers/header-desktop-overflow-fixture";
 import { getHeaderMobileMenuButton } from "./helpers/navigation";
 import {
   prepareTurnstileLiveBuild,
   resolveInstalledNextCli,
-  writeIsolatedBuildFile,
   type TurnstileLiveBuildHandle,
 } from "./helpers/turnstile-live-build";
 import { DEFAULT_LOCALE, localizePath, SECOND_LOCALE } from "./site-page-cases";
@@ -32,17 +30,6 @@ const DESKTOP_VIEWPORTS = [
 ] as const;
 
 const FONT_ROOTS = [16, 32] as const;
-
-const GROUP_LINK_COUNT = 18;
-
-const LONG_CTA_ICU_BY_LOCALE = {
-  default: "Request technical quotation & ''B2B'' spec sheet",
-  secondary: "Solicitar presupuesto técnico y cotización ''B2B''",
-} as const;
-
-function padIndex(index: number): string {
-  return String(index).padStart(2, "0");
-}
 
 interface RectBox {
   label: string;
@@ -93,177 +80,6 @@ async function waitForServerReady(baseUrl: string, timeoutMs = 45_000) {
   throw new Error(
     `Timed out waiting for derived-header fixture server at ${baseUrl}`,
   );
-}
-
-function writeDerivedHeaderFixture(buildRoot: string): void {
-  const logoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="32" viewBox="0 0 140 32"><rect width="140" height="32" rx="4" fill="#1d4ed8"/><text x="70" y="21" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="14" font-weight="bold">ACME IND.</text></svg>\n`;
-  writeIsolatedBuildFile(
-    buildRoot,
-    join("public", "synthetic-logo-140x32.svg"),
-    logoSvg,
-  );
-
-  // 通过独立配置叠加层覆写 brandAssets.logo，不匹配模板字面量（兼容自定义 favicon 与已有 ready logo 的合法派生站）。
-  const siteConfigSource = readFileSync(
-    join(buildRoot, "src", "config", "single-site.ts"),
-    "utf8",
-  );
-  writeIsolatedBuildFile(
-    buildRoot,
-    join("src", "config", "single-site.fixture-base.ts"),
-    siteConfigSource,
-  );
-  const siteConfigOverlay = `import {
-  SINGLE_SITE_CONFIG as BASE_SITE_CONFIG,
-  SINGLE_SITE_FOOTER_COLUMNS,
-  type SiteConfig,
-} from "./single-site.fixture-base";
-import {
-  assertLogoFileExists,
-  assertValidSiteConfig,
-} from "@/config/site-config-schema";
-import { getPublicRuntimeEnvString } from "@/lib/public-runtime-env";
-
-export type {
-  CompanyInfo,
-  ContactInfo,
-  SiteConfig,
-  SiteNavigationItem,
-  SiteSeoConfig,
-  SocialLinks,
-} from "./single-site.fixture-base";
-export { SINGLE_SITE_FOOTER_COLUMNS };
-
-const fixtureSiteConfig: SiteConfig = {
-  ...BASE_SITE_CONFIG,
-  brandAssets: {
-    ...BASE_SITE_CONFIG.brandAssets,
-    logo: {
-      status: "ready",
-      horizontal: "/synthetic-logo-140x32.svg",
-      width: 140,
-      height: 32,
-    },
-  },
-};
-
-assertValidSiteConfig(fixtureSiteConfig);
-const publicAssetPathsJson = getPublicRuntimeEnvString("PUBLIC_ASSET_PATHS");
-assertLogoFileExists(
-  fixtureSiteConfig,
-  publicAssetPathsJson
-    ? (JSON.parse(publicAssetPathsJson) as string[])
-    : undefined,
-);
-
-export const SINGLE_SITE_CONFIG: SiteConfig = fixtureSiteConfig;
-`;
-  writeIsolatedBuildFile(
-    buildRoot,
-    join("src", "config", "single-site.ts"),
-    siteConfigOverlay,
-  );
-
-  const groupALinks: { key: string; href: string; messageKey: string }[] = [];
-  const groupBLinks: { key: string; href: string; messageKey: string }[] = [];
-  const groupNavEntriesEn: [string, string][] = [];
-  const groupNavEntriesSecondary: [string, string][] = [];
-
-  for (let i = 1; i <= GROUP_LINK_COUNT; i += 1) {
-    const id = padIndex(i);
-    const keyA = `catalogA${id}`;
-    const keyB = `catalogB${id}`;
-    groupNavEntriesEn.push([keyA, `Series A Unit ${id}`]);
-    groupNavEntriesEn.push([keyB, `Series B Unit ${id}`]);
-    groupNavEntriesSecondary.push([keyA, `Serie A Unidad ${id}`]);
-    groupNavEntriesSecondary.push([keyB, `Serie B Unidad ${id}`]);
-    groupALinks.push({
-      key: `series-a-${id}`,
-      href: i === GROUP_LINK_COUNT ? PATHS_CONFIG.privacy : PATHS_CONFIG.terms,
-      messageKey: keyA,
-    });
-    groupBLinks.push({
-      key: `series-b-${id}`,
-      href:
-        i === GROUP_LINK_COUNT ? PATHS_CONFIG.contact : PATHS_CONFIG.privacy,
-      messageKey: keyB,
-    });
-  }
-
-  const navConfigSource = `import type { SiteNavigationItem } from "@/config/site-types";
-
-export type { SiteNavigationItem } from "@/config/site-types";
-
-export const SINGLE_SITE_NAVIGATION: readonly SiteNavigationItem[] = [
-  { key: "home", href: "/", messageKey: "home" },
-  {
-    key: "catalog",
-    messageKey: "catalogMenu",
-    groups: [
-      {
-        key: "lines-a",
-        messageKey: "catalogGroupA",
-        links: ${JSON.stringify(groupALinks, null, 8)},
-      },
-      {
-        key: "lines-b",
-        messageKey: "catalogGroupB",
-        links: ${JSON.stringify(groupBLinks, null, 8)},
-      },
-    ],
-  },
-  { key: "solutions", href: ${JSON.stringify(PATHS_CONFIG.privacy)}, messageKey: "solutions" },
-  { key: "resources", href: ${JSON.stringify(PATHS_CONFIG.terms)}, messageKey: "resources" },
-];
-`;
-  writeIsolatedBuildFile(
-    buildRoot,
-    join("src", "config", "single-site-navigation.ts"),
-    navConfigSource,
-  );
-
-  // site-types.ts 的 NavigationLabelKey 来自 messages/base/en/messages.json；
-  // 即使合法派生站仅启用 es（es-only），也同步补齐 en 词典源以保持类型检查一致。
-  const localesToPatch = new Set<string>([...LOCALES_CONFIG.locales, "en"]);
-  for (const locale of localesToPatch) {
-    const relativeMessagesPath = join(
-      "messages",
-      "base",
-      locale,
-      "messages.json",
-    );
-    const messagesPath = join(buildRoot, relativeMessagesPath);
-    if (!existsSync(messagesPath)) continue;
-    const parsed = JSON.parse(readFileSync(messagesPath, "utf8")) as {
-      navigation: Record<string, string>;
-    };
-    const isSecondary = locale !== "en";
-    parsed.navigation = {
-      ...parsed.navigation,
-      contactSales: isSecondary
-        ? LONG_CTA_ICU_BY_LOCALE.secondary
-        : LONG_CTA_ICU_BY_LOCALE.default,
-      catalogMenu: isSecondary ? "Catálogo industrial" : "Industrial Catalog",
-      catalogGroupA: isSecondary
-        ? "Líneas principales"
-        : "Primary Product Lines",
-      catalogGroupB: isSecondary
-        ? "Líneas secundarias"
-        : "Secondary Product Lines",
-      solutions: isSecondary ? "Soluciones a medida" : "Custom Solutions",
-      resources: isSecondary
-        ? "Documentación técnica"
-        : "Technical Documentation",
-      ...Object.fromEntries(
-        isSecondary ? groupNavEntriesSecondary : groupNavEntriesEn,
-      ),
-    };
-    writeIsolatedBuildFile(
-      buildRoot,
-      relativeMessagesPath,
-      `${JSON.stringify(parsed, null, 2)}\n`,
-    );
-  }
 }
 
 async function wheelElementToBottom(
@@ -673,12 +489,14 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
     async function openMultiRowCatalogMenu(
       page: Page,
       viewport: { width: number; height: number },
+      options?: { preferredLocale?: string },
     ) {
       const targetLocale = SECOND_LOCALE ?? DEFAULT_LOCALE;
       const routePath = localizePath(targetLocale, "/");
       const contactPath = localizePath(targetLocale, PATHS_CONFIG.contact);
+      const preferredLocale = options?.preferredLocale ?? targetLocale;
 
-      // 决定 Cookie 同意状态并固定当前语言偏好（无语言建议条），聚焦检验页头自身与二级菜单高度交互。
+      // 决定 Cookie 同意状态并按需设置首选语言（与当前页一致时无语言建议条，不同时触发真实语言建议条）。
       await page.addInitScript(
         ({ storageKey, version, locale }) => {
           const record = {
@@ -692,7 +510,7 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
         {
           storageKey: CONSENT_STORAGE_KEY,
           version: CONSENT_VERSION,
-          locale: targetLocale,
+          locale: preferredLocale,
         },
       );
 
@@ -719,6 +537,9 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
         const header = document.querySelector<HTMLElement>("body > header");
         const outer = document.getElementById("header-nav-panel-catalog");
         const inner = outer?.firstElementChild as HTMLElement | null;
+        const suggestion = document.querySelector<HTMLElement>(
+          '[id^="language-suggestion-"]:not([hidden])',
+        );
         if (!header || !outer || !inner) {
           throw new Error("Missing header or catalog panel elements");
         }
@@ -728,6 +549,9 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
           viewportHeight: window.innerHeight,
           headerPosition: getComputedStyle(header).position,
           headerHeight: Number(hRect.height.toFixed(2)),
+          suggestionHeight: suggestion
+            ? Number(suggestion.getBoundingClientRect().height.toFixed(2))
+            : 0,
           outerHeight: Number(oRect.height.toFixed(2)),
           outerBottom: Number(oRect.bottom.toFixed(2)),
           outerOverflowY: getComputedStyle(outer).overflowY,
@@ -833,6 +657,54 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
         outerPanel,
         contactPath,
         "End-focused last link on short 1024x360 desktop viewport",
+        true,
+      );
+    });
+
+    test("keeps long grouped submenu non-zero and last link reachable at 1024x481 (32px root) with visible LanguageSuggestion and decided Cookie", async ({
+      page,
+    }) => {
+      test.skip(
+        SECOND_LOCALE === null,
+        "LanguageSuggestion requires at least two configured locales",
+      );
+
+      const { contactPath, outerPanel, metrics } =
+        await openMultiRowCatalogMenu(
+          page,
+          { width: 1024, height: 481 },
+          { preferredLocale: DEFAULT_LOCALE },
+        );
+
+      // 481px 高于固定 480px 媒体查询且 Cookie 已决定（隐藏），但多行页头叠加真实语言建议条后剩余空间不足，
+      // 必须依据实际剩余空间回落到文档流并保留非零可滚面板高度。
+      expect(
+        metrics.suggestionHeight,
+        `expected visible LanguageSuggestion bar (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThanOrEqual(80);
+      expect(
+        metrics.headerHeight + metrics.suggestionHeight,
+        `expected header + LanguageSuggestion to exceed 481px viewport (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThanOrEqual(metrics.viewportHeight);
+      expect(metrics.headerPosition).toBe("relative");
+      expect(
+        metrics.outerHeight,
+        `submenu panel must not collapse to zero height under multi-row header + LanguageSuggestion (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(100);
+      expect(
+        metrics.innerClientHeight,
+        `submenu scroll container must have visible space (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(100);
+      expect(
+        metrics.innerScrollHeight,
+        `long submenu must scroll internally (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(metrics.innerClientHeight);
+
+      await assertEndFocusedLastLinkNavigates(
+        page,
+        outerPanel,
+        contactPath,
+        "End-focused last link at 1024x481 with LanguageSuggestion",
         true,
       );
     });
