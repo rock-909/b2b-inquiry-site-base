@@ -5,7 +5,11 @@ import {
 } from "./og-image-contract";
 
 export type SupportedIconMediaType =
-  "image/svg+xml" | "image/png" | "image/x-icon" | "image/vnd.microsoft.icon";
+  | "image/svg+xml"
+  | "image/png"
+  | "image/jpeg"
+  | "image/x-icon"
+  | "image/vnd.microsoft.icon";
 
 export interface DeclaredIconLink {
   readonly href: string | null;
@@ -17,10 +21,12 @@ export interface IconCheckTarget {
   readonly declaredTypes: readonly SupportedIconMediaType[];
 }
 
-type IconMediaFamily = "svg" | "png" | "ico";
+type IconMediaFamily = "svg" | "png" | "jpeg" | "ico";
 
 const PNG_SIGNATURE_LENGTH = 8;
 const PNG_SIGNATURE_HEX = "89504e470d0a1a0a";
+const JPEG_SIGNATURE_LENGTH = 3;
+const JPEG_SIGNATURE_HEX = "ffd8ff";
 
 const ICO_HEADER_SIZE = 6;
 const ICO_DIR_ENTRY_SIZE = 16;
@@ -31,6 +37,7 @@ const ICO_ENTRY_DATA_OFFSET = 12;
 const SUPPORTED_ICON_MEDIA_TYPES = new Set<SupportedIconMediaType>([
   "image/svg+xml",
   "image/png",
+  "image/jpeg",
   "image/x-icon",
   "image/vnd.microsoft.icon",
 ]);
@@ -50,6 +57,9 @@ function getIconMediaFamily(
   if (mediaType === "image/png") {
     return "png";
   }
+  if (mediaType === "image/jpeg") {
+    return "jpeg";
+  }
   return "ico";
 }
 
@@ -59,7 +69,7 @@ function normalizeDeclaredIconType(
   const normalizedDeclared = normalizeMediaType(declaredType);
   if (!isSupportedIconMediaType(normalizedDeclared)) {
     throw new Error(
-      `Unsupported or malformed declared icon link[type] "${declaredType}" (normalized: "${normalizedDeclared}"). Expected image/svg+xml, image/png, image/x-icon, or image/vnd.microsoft.icon.`,
+      `Unsupported or malformed declared icon link[type] "${declaredType}" (normalized: "${normalizedDeclared}"). Expected image/svg+xml, image/png, image/jpeg, image/x-icon, or image/vnd.microsoft.icon.`,
     );
   }
   return normalizedDeclared;
@@ -99,6 +109,14 @@ function hasValidPngSignature(body: Buffer): boolean {
   return (
     body.length >= PNG_SIGNATURE_LENGTH &&
     body.subarray(0, PNG_SIGNATURE_LENGTH).toString("hex") === PNG_SIGNATURE_HEX
+  );
+}
+
+function hasValidJpegSignature(body: Buffer): boolean {
+  return (
+    body.length >= JPEG_SIGNATURE_LENGTH &&
+    body.subarray(0, JPEG_SIGNATURE_LENGTH).toString("hex") ===
+      JPEG_SIGNATURE_HEX
   );
 }
 
@@ -201,6 +219,8 @@ function hasValidIconBytes(
   switch (mediaType) {
     case "image/png":
       return hasValidPngSignature(body);
+    case "image/jpeg":
+      return hasValidJpegSignature(body);
     case "image/x-icon":
     case "image/vnd.microsoft.icon":
       return hasValidIcoSignature(body);
@@ -228,7 +248,7 @@ function assertDeclaredTypeCompatible(
 
 /**
  * 按严格归一化后的 MIME 类型与对应的真实文件头签名校验站点图标，
- * 支持 SVG、PNG 与 ICO；若 `<link>` 声明了一个或多个 `type` 属性，则逐一校验其为受支持类型
+ * 支持 SVG、PNG、JPEG 与 ICO；若 `<link>` 声明了一个或多个 `type` 属性，则逐一校验其为受支持类型
  * 且与实际响应 MIME 兼容（允许 ICO 的 `image/x-icon` 与 `image/vnd.microsoft.icon` 别名互认）。
  */
 export function assertValidIconResponse(
@@ -239,7 +259,7 @@ export function assertValidIconResponse(
   const mediaType = normalizeMediaType(contentType);
   if (!isSupportedIconMediaType(mediaType)) {
     throw new Error(
-      `Unsupported or malformed icon Content-Type "${contentType ?? ""}" (normalized: "${mediaType}"). Expected image/svg+xml, image/png, image/x-icon, or image/vnd.microsoft.icon.`,
+      `Unsupported or malformed icon Content-Type "${contentType ?? ""}" (normalized: "${mediaType}"). Expected image/svg+xml, image/png, image/jpeg, image/x-icon, or image/vnd.microsoft.icon.`,
     );
   }
 

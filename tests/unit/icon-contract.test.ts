@@ -6,6 +6,10 @@ import {
 } from "../e2e/helpers/icon-contract";
 
 const VALID_PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+const VALID_JPEG_BYTES = Buffer.from(
+  "ffd8ffe000104a46494600010100000100010000ffd9",
+  "hex",
+);
 const VALID_SVG_BYTES = Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16"/></svg>',
   "utf8",
@@ -39,7 +43,7 @@ const VALID_ICO_BYTES = createValidIcoBytes();
 
 describe("icon-contract helper", () => {
   describe("assertValidIconResponse", () => {
-    it("accepts valid SVG, PNG, and ICO responses with exact normalized MIME types", () => {
+    it("accepts valid SVG, PNG, JPEG, and ICO responses with exact normalized MIME types", () => {
       expect(assertValidIconResponse("image/svg+xml", VALID_SVG_BYTES)).toBe(
         "image/svg+xml",
       );
@@ -55,6 +59,12 @@ describe("icon-contract helper", () => {
       expect(
         assertValidIconResponse("Image/PNG; charset=binary", VALID_PNG_BYTES),
       ).toBe("image/png");
+      expect(assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES)).toBe(
+        "image/jpeg",
+      );
+      expect(
+        assertValidIconResponse("IMAGE/JPEG; charset=binary", VALID_JPEG_BYTES),
+      ).toBe("image/jpeg");
       expect(assertValidIconResponse("image/x-icon", VALID_ICO_BYTES)).toBe(
         "image/x-icon",
       );
@@ -68,7 +78,7 @@ describe("icon-contract helper", () => {
         assertValidIconResponse("image/svg+xml-extra", VALID_SVG_BYTES),
       ).toThrow(/Unsupported or malformed icon Content-Type/u);
       expect(() =>
-        assertValidIconResponse("image/jpeg", VALID_PNG_BYTES),
+        assertValidIconResponse("image/webp", VALID_PNG_BYTES),
       ).toThrow(/Unsupported or malformed icon Content-Type/u);
       expect(() =>
         assertValidIconResponse("text/html; charset=utf-8", VALID_SVG_BYTES),
@@ -78,12 +88,21 @@ describe("icon-contract helper", () => {
       );
     });
 
-    it("rejects MIME-to-signature mismatches across SVG, PNG, and ICO", () => {
+    it("rejects MIME-to-signature mismatches across SVG, PNG, JPEG, and ICO", () => {
       expect(() =>
         assertValidIconResponse("image/png", VALID_SVG_BYTES),
       ).toThrow(/signature does not match/u);
       expect(() =>
         assertValidIconResponse("image/svg+xml", VALID_PNG_BYTES),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse("image/jpeg", VALID_PNG_BYTES),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse("image/jpeg", Buffer.from("ffd8", "hex")),
+      ).toThrow(/signature does not match/u);
+      expect(() =>
+        assertValidIconResponse("image/png", VALID_JPEG_BYTES),
       ).toThrow(/signature does not match/u);
       expect(() =>
         assertValidIconResponse("image/x-icon", VALID_PNG_BYTES),
@@ -146,6 +165,15 @@ describe("icon-contract helper", () => {
         assertValidIconResponse("image/png", VALID_PNG_BYTES, "image/png"),
       ).toBe("image/png");
       expect(
+        assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, "image/jpeg"),
+      ).toBe("image/jpeg");
+      expect(
+        assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, "IMAGE/JPEG"),
+      ).toBe("image/jpeg");
+      expect(
+        assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, null),
+      ).toBe("image/jpeg");
+      expect(
         assertValidIconResponse(
           "image/svg+xml; charset=utf-8",
           VALID_SVG_BYTES,
@@ -179,6 +207,12 @@ describe("icon-contract helper", () => {
         assertValidIconResponse("image/png", VALID_PNG_BYTES, "image/svg+xml"),
       ).toThrow(/conflicts with served Content-Type/u);
       expect(() =>
+        assertValidIconResponse("image/jpeg", VALID_JPEG_BYTES, "image/png"),
+      ).toThrow(/conflicts with served Content-Type/u);
+      expect(() =>
+        assertValidIconResponse("image/png", VALID_PNG_BYTES, "image/jpeg"),
+      ).toThrow(/conflicts with served Content-Type/u);
+      expect(() =>
         assertValidIconResponse("image/x-icon", VALID_ICO_BYTES, "image/png"),
       ).toThrow(/conflicts with served Content-Type/u);
       // 同一 URL 上的多个声明 type 逐一核对：ICO 别名组合放行，冲突组合失败。
@@ -210,6 +244,8 @@ describe("icon-contract helper", () => {
     <link rel="apple-touch-icon" href="/apple.png">
     <link rel="mask-icon" href="/mask.svg">
     <link rel="icon" href="/icon.svg?v=1&amp;rev=2" sizes="any" type="image/svg+xml"/>
+    <link rel="icon" href="/icon.jpg?v=3&amp;rev=4" type="image/jpeg">
+    <link rel="icon" href="/icon.jpeg?build=7">
     <LINK REL="SHORTCUT ICON" HREF='/favicon.ico?build=42' TYPE=image/x-icon title="a > b">
     <link rel="icon" type="image/png">
   </HEAD>
@@ -220,6 +256,8 @@ describe("icon-contract helper", () => {
 
       expect(extractIconLinksFromHtml(html, "http://localhost:3000/")).toEqual([
         { href: "/icon.svg?v=1&rev=2", type: "image/svg+xml" },
+        { href: "/icon.jpg?v=3&rev=4", type: "image/jpeg" },
+        { href: "/icon.jpeg?build=7", type: null },
         { href: "/favicon.ico?build=42", type: "image/x-icon" },
         { href: null, type: "image/png" },
       ]);
@@ -259,6 +297,8 @@ describe("icon-contract helper", () => {
             { href: "/icon.png?v=1", type: "image/png" },
             { href: "http://localhost:3000/icon.png?v=1", type: "IMAGE/PNG" },
             { href: "/icon.png?v=1", type: "image/svg+xml" },
+            { href: "/icon.jpg?v=2&rev=1", type: "image/jpeg" },
+            { href: "/icon.jpeg?build=7", type: null },
             { href: "/favicon.ico", type: "image/x-icon" },
             { href: "/favicon.ico", type: "image/vnd.microsoft.icon" },
             { href: "/plain.ico", type: null },
@@ -269,6 +309,14 @@ describe("icon-contract helper", () => {
         {
           url: "http://localhost:3000/icon.png?v=1",
           declaredTypes: ["image/png", "image/svg+xml"],
+        },
+        {
+          url: "http://localhost:3000/icon.jpg?v=2&rev=1",
+          declaredTypes: ["image/jpeg"],
+        },
+        {
+          url: "http://localhost:3000/icon.jpeg?build=7",
+          declaredTypes: [],
         },
         {
           url: "http://localhost:3000/favicon.ico",
