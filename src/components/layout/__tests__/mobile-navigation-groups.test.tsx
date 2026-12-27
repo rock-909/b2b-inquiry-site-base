@@ -314,7 +314,7 @@ describe("MobileNavigationLinks with sub-items", () => {
     ).not.toBeNull();
   });
 
-  it("renders no details elements when all grouped items are empty while preserving contact CTA", () => {
+  it("renders no details or empty list when all grouped items are empty while preserving contact CTA and language switcher", () => {
     mockNavigation.items = [
       { key: "empty-1", messageKey: "language", groups: [] },
       {
@@ -324,10 +324,22 @@ describe("MobileNavigationLinks with sub-items", () => {
       },
     ];
 
-    const doc = renderStatic("/");
+    const html = renderToStaticMarkup(
+      <MobileNavigationLinks
+        currentPathname="/"
+        languageSwitcher={<div data-testid="mock-lang-switcher">Lang</div>}
+      />,
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+
+    // 全部导航项为空时不渲染空的 details 或 ul，但保留联系 CTA 与语言切换。
     expect(doc.querySelectorAll("details")).toHaveLength(0);
+    expect(doc.querySelector("ul")).toBeNull();
     expect(doc.querySelector('a[href="/contact"]')?.textContent).toBe(
       label("contactSales"),
     );
+    expect(
+      doc.querySelector('[data-testid="mock-lang-switcher"]'),
+    ).not.toBeNull();
   });
 });

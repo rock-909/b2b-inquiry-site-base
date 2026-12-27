@@ -352,6 +352,42 @@ describe("MobileNavigationInteractive", () => {
       );
       expect(drawer.querySelector('a[href="/contact"]')).not.toBeNull();
     });
+
+    it("omits empty navigation list in the interactive drawer when all items are empty while keeping CTA and language switcher", async () => {
+      const emptyFixture: readonly SiteNavigationItem[] = [
+        { key: "empty-groups", messageKey: "language", groups: [] },
+        {
+          key: "empty-links",
+          messageKey: "siteDescription",
+          groups: [{ key: "g-empty", messageKey: "home", links: [] }],
+        },
+      ];
+
+      const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+      mutableNavigation.splice(0, mutableNavigation.length, ...emptyFixture);
+
+      render(
+        <MobileNavigation
+          siteName="Test Site"
+          languageSwitcher={<div data-testid="drawer-lang-switcher">Lang</div>}
+          {...MOBILE_NAV_LABELS}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: /menu/i }));
+
+      const drawer = screen.getByTestId("mobile-menu-content");
+      // 全部导航项为空时不渲染空的 ul 或 details，保留 nav、联系 CTA 与语言切换。
+      expect(
+        screen.getByRole("navigation", { name: MOBILE_NAV_LANDMARK_LABEL }),
+      ).toBeInTheDocument();
+      expect(drawer.querySelector("ul")).toBeNull();
+      expect(drawer.querySelectorAll("details")).toHaveLength(0);
+      expect(drawer.querySelector('a[href="/contact"]')).not.toBeNull();
+      expect(
+        drawer.querySelector('[data-testid="drawer-lang-switcher"]'),
+      ).not.toBeNull();
+    });
   });
 
   describe("Keyboard", () => {
