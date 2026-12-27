@@ -2,6 +2,10 @@ import { expect, test } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import {
+  assertValidIconResponse,
+  resolveIconCheckUrls,
+} from "./helpers/icon-contract";
+import {
   assertRenderedOgMetadata,
   assertValidOgImageResponse,
   isExternalHttpUrl,
@@ -107,7 +111,6 @@ test("real resources retain their response bodies and MIME types", async ({
     ["/.well-known/security.txt", "text/plain", "Contact:"],
     ["/robots.txt", "text/plain", "User-Agent:"],
     ["/sitemap.xml", "application/xml", "<urlset"],
-    ["/icon.svg", "image/svg+xml", "<svg"],
     ["/api/health", "application/json", "status"],
   ]) {
     const assetUrl = resolveSameOriginAssetUrl(path!, initialServerOrigin);
@@ -195,5 +198,53 @@ test("real resources retain their response bodies and MIME types", async ({
     expect(response.headers()["content-type"]).toContain(mime);
     expect((await response.body()).length).toBeGreaterThan(0);
     expect(await response.text()).not.toContain("<!DOCTYPE html>");
+  }
+});
+
+test("declared or fallback site icon serves a valid supported format without external requests", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
+    .origin;
+  const blockedExternalRequests: string[] = [];
+
+  await page.context().route("**/*", async (route) => {
+    const requestUrl = route.request().url();
+    if (isExternalHttpUrl(requestUrl, initialServerOrigin)) {
+      blockedExternalRequests.push(requestUrl);
+      await route.abort("blockedbyclient");
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto("/");
+
+  const actualServerOrigin = new URL(page.url()).origin;
+  expect(actualServerOrigin).toBe(initialServerOrigin);
+  expect(blockedExternalRequests).toEqual([]);
+
+  // 独立校验页面实际声明的图标（rel 含 icon，如 icon / shortcut icon）；
+  // 若页面未声明任何图标链接，则回退校验标准 /favicon.ico。
+  const iconLinks = page.locator('head link[rel~="icon" i]');
+  const iconCount = await iconLinks.count();
+  const declaredHrefs: (string | null)[] = [];
+  for (let index = 0; index < iconCount; index += 1) {
+    declaredHrefs.push(await iconLinks.nth(index).getAttribute("href"));
+  }
+
+  const iconUrls = resolveIconCheckUrls(declaredHrefs, actualServerOrigin);
+  expect(iconUrls.length).toBeGreaterThan(0);
+
+  for (const iconUrl of iconUrls) {
+    expect(new URL(iconUrl).origin).toBe(actualServerOrigin);
+    const response = await request.get(iconUrl, { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    assertValidIconResponse(
+      response.headers()["content-type"],
+      await response.body(),
+    );
   }
 });

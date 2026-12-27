@@ -30,18 +30,25 @@ describe("next.config contract", () => {
   });
 
   // 站内和 hreflang 从不输出默认语言前缀；外站误链的默认语言前缀路径用永久跳转合并权重。
+  // 派生站可在两条默认语言前缀规则之后追加旧网址永久跳转（见 docs/派生项目交接.md），
+  // 但前两条规则的顺序、目标路径与 permanent 标志不可被挪动或削弱。
   it("permanently redirects the default-locale prefix to unprefixed URLs", async () => {
     const nextConfigModule = await import("../../next.config");
     const defaultPrefix = `/${LOCALES_CONFIG.defaultLocale}`;
-
-    expect(await nextConfigModule.default.redirects?.()).toEqual([
+    const requiredRedirects = [
       { source: defaultPrefix, destination: "/", permanent: true },
       {
         source: `${defaultPrefix}/:path*`,
         destination: "/:path*",
         permanent: true,
       },
-    ]);
+    ];
+    const redirects = await nextConfigModule.default.redirects?.();
+
+    expect(Array.isArray(redirects)).toBe(true);
+    expect(redirects?.slice(0, requiredRedirects.length)).toEqual(
+      requiredRedirects,
+    );
   });
 
   // NEXT_PUBLIC_APP_ENV 不是用户输入，是构建时从 APP_ENV 派生的客户端标签。
