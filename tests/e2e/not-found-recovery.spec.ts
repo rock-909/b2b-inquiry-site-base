@@ -197,3 +197,41 @@ test("real resources retain their response bodies and MIME types", async ({
     expect(await response.text()).not.toContain("<!DOCTYPE html>");
   }
 });
+
+// 首页声明的 App Router 图标 URL（含构建查询串）与对应裸路径均应返回 200 且字节一致。
+test("declared App Router icon URL and bare path serve identical icon bytes", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const origin = new URL(baseURL ?? "http://localhost:3000").origin;
+  await page.goto("/");
+
+  const iconLink = page.locator('link[rel="icon"]').first();
+  const declaredHref = await iconLink.getAttribute("href");
+  const declaredType = await iconLink.getAttribute("type");
+  expect(declaredHref).toBeTruthy();
+
+  const declaredUrl = new URL(resolveSameOriginAssetUrl(declaredHref!, origin));
+  expect(declaredUrl.origin).toBe(origin);
+  expect(declaredUrl.search.length).toBeGreaterThan(0);
+
+  const bareUrl = new URL(declaredUrl.pathname, origin);
+  const declaredResponse = await request.get(declaredUrl.href, {
+    maxRedirects: 0,
+  });
+  const bareResponse = await request.get(bareUrl.href, { maxRedirects: 0 });
+
+  expect(declaredResponse.status()).toBe(200);
+  expect(bareResponse.status()).toBe(200);
+  if (declaredType) {
+    expect(declaredResponse.headers()["content-type"]).toContain(declaredType);
+    expect(bareResponse.headers()["content-type"]).toContain(declaredType);
+  }
+
+  const declaredBytes = await declaredResponse.body();
+  const bareBytes = await bareResponse.body();
+  expect(declaredBytes.length).toBeGreaterThan(0);
+  expect(declaredBytes.equals(bareBytes)).toBe(true);
+  expect(declaredBytes.toString("utf8")).not.toContain("<!DOCTYPE html>");
+});

@@ -37,6 +37,7 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/",
-    "/((?!api(?:/|$)|_next(?:/|$)|robots\\.txt$|llms\\.txt$|sitemap\\.xml$|icon\\.svg$).*)",
+    // 仅放行框架内部路由、根级元数据路由及 Next.js 文档支持的根级 App Router 图标文件约定。
+    "/((?!api(?:/|$)|_next(?:/|$)|robots\\.txt$|llms\\.txt$|sitemap\\.xml$|favicon\\.ico$|icon\\.(?:ico|jpg|jpeg|png|svg)$|apple-icon\\.(?:jpg|jpeg|png)$).*)",
   ],
 };
