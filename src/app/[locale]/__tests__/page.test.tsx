@@ -43,20 +43,49 @@ describe("home page metadata", () => {
         params: Promise.resolve({ locale }),
       });
 
+      const homeDescription =
+        localeMessages.get("home.metadata.description") ?? "";
+      const expectedDescription =
+        homeDescription.trim().length > 0
+          ? homeDescription
+          : locale === defaultLocale
+            ? SINGLE_SITE_CONFIG.seo.defaultDescription
+            : undefined;
+
       expect(metadata.title).toBe(SINGLE_SITE_CONFIG.name);
-      expect(metadata.description).toBe(
-        localeMessages.get("home.metadata.description"),
-      );
-      expect(metadata.openGraph).toMatchObject({
-        title: metadata.title,
-        description: metadata.description,
-        siteName: SINGLE_SITE_CONFIG.name,
-        locale: expect.stringContaining(`${locale}_`),
-      });
-      expect(metadata.twitter).toMatchObject({
-        title: metadata.title,
-        description: metadata.description,
-      });
+      // 非默认语言首页描述为空或全空白时应省略 description，不回退英文默认描述也不输出空白值。
+      if (expectedDescription !== undefined) {
+        expect(metadata.description).toBe(expectedDescription);
+        expect(metadata.openGraph).toMatchObject({
+          title: metadata.title,
+          description: expectedDescription,
+          siteName: SINGLE_SITE_CONFIG.name,
+          locale: expect.stringContaining(`${locale}_`),
+        });
+        expect(metadata.twitter).toMatchObject({
+          title: metadata.title,
+          description: expectedDescription,
+        });
+      } else {
+        expect(metadata.description).toBeUndefined();
+        expect("description" in metadata).toBe(false);
+        expect(metadata.openGraph).toMatchObject({
+          title: metadata.title,
+          siteName: SINGLE_SITE_CONFIG.name,
+          locale: expect.stringContaining(`${locale}_`),
+        });
+        expect(metadata.openGraph?.description).toBeUndefined();
+        expect(
+          metadata.openGraph ? "description" in metadata.openGraph : false,
+        ).toBe(false);
+        expect(metadata.twitter).toMatchObject({
+          title: metadata.title,
+        });
+        expect(metadata.twitter?.description).toBeUndefined();
+        expect(
+          metadata.twitter ? "description" in metadata.twitter : false,
+        ).toBe(false);
+      }
       expect(metadata.alternates).toMatchObject({
         canonical: urlFor(homePathFor(locale)),
         languages: {

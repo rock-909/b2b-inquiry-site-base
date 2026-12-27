@@ -33,7 +33,12 @@ function pageLink(page: PublicStaticPageDefinition, locale: Locale): string {
           getStaticPage(page.contentSlug, locale).metadata,
         );
   const url = buildCanonicalForPath(page.path, locale);
-  return `- [${title ?? page.pageType}](${url})${description ? `: ${description}` : ""}`;
+  // 纯空白描述不输出尾随冒号与空白。
+  const normalizedDescription =
+    description !== undefined && description.trim().length > 0
+      ? description
+      : undefined;
+  return `- [${title ?? page.pageType}](${url})${normalizedDescription ? `: ${normalizedDescription}` : ""}`;
 }
 
 export function GET(): Response {
