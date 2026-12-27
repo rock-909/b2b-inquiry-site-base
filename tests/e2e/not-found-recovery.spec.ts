@@ -3,7 +3,8 @@ import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { SINGLE_SITE_CONFIG } from "@/config/single-site";
 import {
   assertValidIconResponse,
-  resolveIconCheckUrls,
+  extractIconLinksFromHtml,
+  resolveIconCheckTargets,
 } from "./helpers/icon-contract";
 import {
   assertRenderedOgMetadata,
@@ -202,49 +203,36 @@ test("real resources retain their response bodies and MIME types", async ({
 });
 
 test("declared or fallback site icon serves a valid supported format without external requests", async ({
-  page,
   request,
   baseURL,
 }) => {
   const initialServerOrigin = new URL(baseURL ?? "http://localhost:3000")
     .origin;
-  const blockedExternalRequests: string[] = [];
+  const homeUrl = resolveSameOriginAssetUrl("/", initialServerOrigin);
+  expect(new URL(homeUrl).origin).toBe(initialServerOrigin);
 
-  await page.context().route("**/*", async (route) => {
-    const requestUrl = route.request().url();
-    if (isExternalHttpUrl(requestUrl, initialServerOrigin)) {
-      blockedExternalRequests.push(requestUrl);
-      await route.abort("blockedbyclient");
-      return;
-    }
-    await route.continue();
-  });
+  // 使用禁重定向的同源 HTTP 请求读取首页 HTML，不触发浏览器导航重定向或任何子资源加载。
+  const homeResponse = await request.get(homeUrl, { maxRedirects: 0 });
+  expect(homeResponse.status()).toBe(200);
+  const html = await homeResponse.text();
 
-  await page.goto("/");
-
-  const actualServerOrigin = new URL(page.url()).origin;
-  expect(actualServerOrigin).toBe(initialServerOrigin);
-  expect(blockedExternalRequests).toEqual([]);
-
-  // 独立校验页面实际声明的图标（rel 含 icon，如 icon / shortcut icon）；
+  // 独立解析页面实际声明的图标（rel 含 icon，如 icon / shortcut icon）；
   // 若页面未声明任何图标链接，则回退校验标准 /favicon.ico。
-  const iconLinks = page.locator('head link[rel~="icon" i]');
-  const iconCount = await iconLinks.count();
-  const declaredHrefs: (string | null)[] = [];
-  for (let index = 0; index < iconCount; index += 1) {
-    declaredHrefs.push(await iconLinks.nth(index).getAttribute("href"));
-  }
+  const declaredLinks = extractIconLinksFromHtml(html);
+  const iconTargets = resolveIconCheckTargets(
+    declaredLinks,
+    initialServerOrigin,
+  );
+  expect(iconTargets.length).toBeGreaterThan(0);
 
-  const iconUrls = resolveIconCheckUrls(declaredHrefs, actualServerOrigin);
-  expect(iconUrls.length).toBeGreaterThan(0);
-
-  for (const iconUrl of iconUrls) {
-    expect(new URL(iconUrl).origin).toBe(actualServerOrigin);
+  for (const { url: iconUrl, declaredType } of iconTargets) {
+    expect(new URL(iconUrl).origin).toBe(initialServerOrigin);
     const response = await request.get(iconUrl, { maxRedirects: 0 });
     expect(response.status()).toBe(200);
     assertValidIconResponse(
       response.headers()["content-type"],
       await response.body(),
+      declaredType,
     );
   }
 });

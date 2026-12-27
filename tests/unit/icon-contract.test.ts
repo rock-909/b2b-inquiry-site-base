@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   assertValidIconResponse,
-  resolveIconCheckUrls,
+  extractIconLinksFromHtml,
+  resolveIconCheckTargets,
 } from "../e2e/helpers/icon-contract";
 
 const VALID_PNG_BYTES = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -139,53 +140,142 @@ describe("icon-contract helper", () => {
         assertValidIconResponse("image/x-icon", VALID_ICO_BYTES.subarray(0, 6)),
       ).toThrow(/signature does not match/u);
     });
+
+    it("validates optional link[type] against supported icon MIME types and served Content-Type", () => {
+      expect(
+        assertValidIconResponse("image/png", VALID_PNG_BYTES, "image/png"),
+      ).toBe("image/png");
+      expect(
+        assertValidIconResponse(
+          "image/svg+xml; charset=utf-8",
+          VALID_SVG_BYTES,
+          "IMAGE/SVG+XML",
+        ),
+      ).toBe("image/svg+xml");
+      // ICO 的 image/x-icon 与 image/vnd.microsoft.icon 别名应互认。
+      expect(
+        assertValidIconResponse(
+          "image/vnd.microsoft.icon",
+          VALID_ICO_BYTES,
+          "image/x-icon",
+        ),
+      ).toBe("image/vnd.microsoft.icon");
+      expect(
+        assertValidIconResponse(
+          "image/x-icon",
+          VALID_ICO_BYTES,
+          "image/vnd.microsoft.icon",
+        ),
+      ).toBe("image/x-icon");
+
+      // 即使响应头和字节都是合法 PNG，冲突的 link[type] 也必须失败。
+      expect(() =>
+        assertValidIconResponse("image/png", VALID_PNG_BYTES, "text/plain"),
+      ).toThrow(/Unsupported or malformed declared icon link\[type\]/u);
+      expect(() =>
+        assertValidIconResponse("image/png", VALID_PNG_BYTES, ""),
+      ).toThrow(/Unsupported or malformed declared icon link\[type\]/u);
+      expect(() =>
+        assertValidIconResponse("image/png", VALID_PNG_BYTES, "image/svg+xml"),
+      ).toThrow(/conflicts with served Content-Type/u);
+      expect(() =>
+        assertValidIconResponse("image/x-icon", VALID_ICO_BYTES, "image/png"),
+      ).toThrow(/conflicts with served Content-Type/u);
+    });
   });
 
-  describe("resolveIconCheckUrls", () => {
-    it("resolves and deduplicates declared same-origin icon hrefs", () => {
+  describe("extractIconLinksFromHtml", () => {
+    it("extracts icon and shortcut icon links with query strings, entity decoding, and case-insensitive attributes", () => {
+      const html = `<!doctype html>
+<html>
+  <HEAD>
+    <!-- <link rel="icon" href="/commented.png" type="image/png"> -->
+    <script>const fake = '<link rel="icon" href="/from-script.png">';</script>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="apple-touch-icon" href="/apple.png">
+    <link rel="mask-icon" href="/mask.svg">
+    <link rel="icon" href="/icon.svg?v=1&amp;rev=2" sizes="any" type="image/svg+xml"/>
+    <LINK REL="SHORTCUT ICON" HREF='/favicon.ico?build=42' TYPE=image/x-icon title="a > b">
+    <link rel="icon" type="image/png">
+  </HEAD>
+  <body>
+    <link rel="icon" href="/body-ignored.png">
+  </body>
+</html>`;
+
+      expect(extractIconLinksFromHtml(html)).toEqual([
+        { href: "/icon.svg?v=1&rev=2", type: "image/svg+xml" },
+        { href: "/favicon.ico?build=42", type: "image/x-icon" },
+        { href: null, type: "image/png" },
+      ]);
+    });
+
+    it("returns an empty list when no icon link is declared", () => {
+      const html =
+        '<!doctype html><html><head><link rel="canonical" href="/"></head><body></body></html>';
+      expect(extractIconLinksFromHtml(html)).toEqual([]);
+    });
+  });
+
+  describe("resolveIconCheckTargets", () => {
+    it("resolves and deduplicates declared same-origin icon targets while keeping distinct declared types", () => {
       expect(
-        resolveIconCheckUrls(
+        resolveIconCheckTargets(
           [
-            "/icon.png?v=1",
-            "http://localhost:3000/icon.png?v=1",
-            "/favicon.ico",
+            { href: "/icon.png?v=1", type: "image/png" },
+            { href: "http://localhost:3000/icon.png?v=1", type: "image/png" },
+            { href: "/icon.png?v=1", type: "text/plain" },
+            { href: "/favicon.ico", type: null },
           ],
           "http://localhost:3000",
         ),
       ).toEqual([
-        "http://localhost:3000/icon.png?v=1",
-        "http://localhost:3000/favicon.ico",
+        {
+          url: "http://localhost:3000/icon.png?v=1",
+          declaredType: "image/png",
+        },
+        {
+          url: "http://localhost:3000/icon.png?v=1",
+          declaredType: "text/plain",
+        },
+        { url: "http://localhost:3000/favicon.ico", declaredType: null },
       ]);
     });
 
     it("falls back to same-origin /favicon.ico when no icon link is declared", () => {
-      expect(resolveIconCheckUrls([], "http://localhost:3000")).toEqual([
-        "http://localhost:3000/favicon.ico",
+      expect(resolveIconCheckTargets([], "http://localhost:3000")).toEqual([
+        { url: "http://localhost:3000/favicon.ico", declaredType: null },
       ]);
     });
 
     it("rejects empty, cross-origin, protocol-relative, or non-HTTP(S) icon hrefs", () => {
-      expect(() => resolveIconCheckUrls([""], "http://localhost:3000")).toThrow(
-        /must not be empty/u,
-      );
       expect(() =>
-        resolveIconCheckUrls([null], "http://localhost:3000"),
+        resolveIconCheckTargets(
+          [{ href: "", type: null }],
+          "http://localhost:3000",
+        ),
       ).toThrow(/must not be empty/u);
       expect(() =>
-        resolveIconCheckUrls(
-          ["https://cdn.example.com/icon.png"],
+        resolveIconCheckTargets(
+          [{ href: null, type: "image/png" }],
+          "http://localhost:3000",
+        ),
+      ).toThrow(/must not be empty/u);
+      expect(() =>
+        resolveIconCheckTargets(
+          [{ href: "https://cdn.example.com/icon.png", type: "image/png" }],
           "http://localhost:3000",
         ),
       ).toThrow(/Cross-origin asset URL/u);
       expect(() =>
-        resolveIconCheckUrls(
-          ["//evil.example/icon.svg"],
+        resolveIconCheckTargets(
+          [{ href: "//evil.example/icon.svg", type: null }],
           "http://localhost:3000",
         ),
       ).toThrow(/Protocol-relative/u);
       expect(() =>
-        resolveIconCheckUrls(
-          ["data:image/svg+xml,<svg/>"],
+        resolveIconCheckTargets(
+          [{ href: "data:image/svg+xml,<svg/>", type: "image/svg+xml" }],
           "http://localhost:3000",
         ),
       ).toThrow(/Unsupported asset URL protocol/u);
