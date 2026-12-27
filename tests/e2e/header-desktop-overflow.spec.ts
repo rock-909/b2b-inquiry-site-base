@@ -633,12 +633,19 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
       const { contactPath, outerPanel, metrics } =
         await openMultiRowCatalogMenu(page, { width: 1024, height: 360 });
 
-      // 矮屏（<=480px）下页头回落为 relative 随文档流滚动；即使多行页头高度超过视口高度，面板也必须保持可见非零空间。
+      // 矮屏（<=480px）下页头回落为 relative 随文档流滚动；确认多行页头若继续按 sticky 扣减会不足 100px
+      // （双语含语言切换时甚至超过整个 360px 视口导致负值钳成 0px），但面板仍保持可见非零空间。
       expect(metrics.headerPosition).toBe("relative");
       expect(
-        metrics.headerHeight,
-        `expected wrapped multi-row header taller than 360px viewport (${JSON.stringify(metrics)})`,
-      ).toBeGreaterThan(metrics.viewportHeight);
+        metrics.viewportHeight - metrics.headerHeight,
+        `expected multi-row header to leave <100px under sticky deduction (${JSON.stringify(metrics)})`,
+      ).toBeLessThan(100);
+      if (SECOND_LOCALE !== undefined) {
+        expect(
+          metrics.headerHeight,
+          `expected wrapped multi-row header taller than 360px viewport (${JSON.stringify(metrics)})`,
+        ).toBeGreaterThan(metrics.viewportHeight);
+      }
       expect(
         metrics.outerHeight,
         `short-viewport submenu panel must not collapse to zero height (${JSON.stringify(metrics)})`,
@@ -665,7 +672,7 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
       page,
     }) => {
       test.skip(
-        SECOND_LOCALE === null,
+        SECOND_LOCALE === undefined,
         "LanguageSuggestion requires at least two configured locales",
       );
 
