@@ -163,3 +163,34 @@ export function isActivePath(currentPath: string, itemPath: string): boolean {
 
   return normalizedCurrentPath.startsWith(normalizedItemPath);
 }
+
+interface NavGroupWithLinks {
+  readonly links: readonly unknown[];
+}
+
+// 过滤掉无链接的导航分组，保持其余分组原有顺序。
+export function filterVisibleNavigationGroups<TGroup extends NavGroupWithLinks>(
+  groups: readonly TGroup[],
+): TGroup[] {
+  return groups.filter((group) => group.links.length > 0);
+}
+
+// 过滤掉无可见分组的二级菜单项，并剔除混合菜单中的空分组，保留平级链接与原有顺序。
+export function filterVisibleNavigationItems<
+  TItem extends
+    | { readonly groups?: never }
+    | { readonly groups: readonly NavGroupWithLinks[] },
+>(items: readonly TItem[]): TItem[] {
+  const visibleItems: TItem[] = [];
+  for (const item of items) {
+    if (!item.groups) {
+      visibleItems.push(item);
+      continue;
+    }
+    const visibleGroups = filterVisibleNavigationGroups(item.groups);
+    if (visibleGroups.length > 0) {
+      visibleItems.push({ ...item, groups: visibleGroups } as TItem);
+    }
+  }
+  return visibleItems;
+}

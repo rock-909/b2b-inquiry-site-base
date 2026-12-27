@@ -59,6 +59,15 @@ function getSocialLinks() {
   ].filter((link) => typeof link === "object");
 }
 
+// 过滤掉无链接的空页脚列；开启 GA 时保留仅含 Cookie 设置按钮的 support 列。
+function getVisibleFooterColumns(hasCookieSettings: boolean) {
+  return SINGLE_SITE_FOOTER_COLUMNS.filter(
+    (column) =>
+      column.links.length > 0 ||
+      (column.key === "support" && hasCookieSettings),
+  );
+}
+
 export interface FooterProps {
   themeToggleSlot?: ReactNode;
   className?: string;
@@ -71,6 +80,12 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
   const address = formatCompanyAddress(company?.location);
   const contactLinks = getContactLinks();
   const socialLinks = getSocialLinks();
+  const hasCookieSettings = Boolean(
+    getPublicRuntimeEnvString("NEXT_PUBLIC_GA_MEASUREMENT_ID"),
+  );
+  const visibleColumns = getVisibleFooterColumns(hasCookieSettings);
+  const hasFooterNavigation =
+    visibleColumns.length > 0 || socialLinks.length > 0;
   // shortcut: 年份在静态生成时确定，跨年后需重新部署才会更新。
   const year = new Date().getFullYear();
   return (
@@ -103,54 +118,55 @@ export function Footer({ themeToggleSlot, className }: FooterProps) {
               </address>
             ) : null}
           </div>
-          <nav
-            aria-label={t("accessibility.footerNavigation")}
-            className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-8 sm:grid-cols-2 md:grid-cols-3 lg:gap-x-16"
-          >
-            {SINGLE_SITE_FOOTER_COLUMNS.map((column) => (
-              <div key={column.key} className="min-w-0">
-                <h2 className={COLUMN_TITLE}>
-                  {t(`footer.columns.${column.key}`)}
-                </h2>
-                <ul className="mt-3 space-y-1">
-                  {column.links.map((link) => (
-                    <li key={link.key}>
-                      <Link
-                        href={link.href}
-                        prefetch={false}
-                        className={cn(FOOTER_LINK, "inline-block py-1")}
-                      >
-                        {t(link.translationKey)}
-                      </Link>
-                    </li>
-                  ))}
-                  {column.key === "support" &&
-                  getPublicRuntimeEnvString("NEXT_PUBLIC_GA_MEASUREMENT_ID") ? (
-                    <li className="print:hidden">
-                      <CookieSettingsButton label={t("cookie.settings")} />
-                    </li>
-                  ) : null}
-                </ul>
-              </div>
-            ))}
-            {socialLinks.length ? (
-              <div className="min-w-0">
-                <h2 className={COLUMN_TITLE}>{t("footer.columns.social")}</h2>
-                <ul className="mt-3 space-y-1">
-                  {socialLinks.map(({ key, href, label }) => (
-                    <li key={key}>
-                      <a
-                        href={href}
-                        className={cn(FOOTER_LINK, "inline-block py-1")}
-                      >
-                        {label}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </nav>
+          {hasFooterNavigation ? (
+            <nav
+              aria-label={t("accessibility.footerNavigation")}
+              className="grid min-w-0 grid-cols-1 gap-x-8 gap-y-8 sm:grid-cols-2 md:grid-cols-3 lg:gap-x-16"
+            >
+              {visibleColumns.map((column) => (
+                <div key={column.key} className="min-w-0">
+                  <h2 className={COLUMN_TITLE}>
+                    {t(`footer.columns.${column.key}`)}
+                  </h2>
+                  <ul className="mt-3 space-y-1">
+                    {column.links.map((link) => (
+                      <li key={link.key}>
+                        <Link
+                          href={link.href}
+                          prefetch={false}
+                          className={cn(FOOTER_LINK, "inline-block py-1")}
+                        >
+                          {t(link.translationKey)}
+                        </Link>
+                      </li>
+                    ))}
+                    {column.key === "support" && hasCookieSettings ? (
+                      <li className="print:hidden">
+                        <CookieSettingsButton label={t("cookie.settings")} />
+                      </li>
+                    ) : null}
+                  </ul>
+                </div>
+              ))}
+              {socialLinks.length ? (
+                <div className="min-w-0">
+                  <h2 className={COLUMN_TITLE}>{t("footer.columns.social")}</h2>
+                  <ul className="mt-3 space-y-1">
+                    {socialLinks.map(({ key, href, label }) => (
+                      <li key={key}>
+                        <a
+                          href={href}
+                          className={cn(FOOTER_LINK, "inline-block py-1")}
+                        >
+                          {label}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </nav>
+          ) : null}
         </div>
         <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6">
           <p className="min-w-0 text-sm [overflow-wrap:anywhere] text-muted-foreground">

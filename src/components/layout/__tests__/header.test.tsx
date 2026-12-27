@@ -325,4 +325,65 @@ describe("Header", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
     expect(trigger).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("omits the desktop nav landmark when all mainNavItems only have empty groups", () => {
+    renderHeader([
+      { key: "empty-groups", label: "Empty Groups", groups: [] },
+      {
+        key: "empty-links",
+        label: "Empty Links",
+        groups: [{ key: "g1", label: "Empty Group", links: [] }],
+      },
+    ]);
+
+    expect(screen.queryByTestId("header-desktop-nav")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("navigation", {
+        name: HEADER_LABELS.mainNavigationLabel,
+      }),
+    ).not.toBeInTheDocument();
+    // 联系 CTA 与语言切换保持不变。
+    expect(screen.getByTestId("header-cta")).toBeInTheDocument();
+    expect(screen.getByTestId("language-toggle-island")).toBeInTheDocument();
+  });
+
+  it("keeps flat links and non-empty groups while omitting empty groups in server-rendered Header", () => {
+    const html = renderToStaticMarkup(
+      Header({
+        ...HEADER_LABELS,
+        locale: DEFAULT_LOCALE,
+        mainNavItems: [
+          { key: "overview", href: "/overview", label: "Overview" },
+          { key: "dropped", label: "Dropped Menu", groups: [] },
+          {
+            key: "mixed",
+            label: "Mixed Menu",
+            groups: [
+              { key: "empty-g", label: "Empty Section", links: [] },
+              {
+                key: "valid-g",
+                label: "Valid Section",
+                links: [{ key: "doc", href: "/doc", label: "Spec Sheet" }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const nav = doc.querySelector('nav[data-testid="header-desktop-nav"]');
+
+    expect(nav).not.toBeNull();
+    expect(nav?.textContent).not.toContain("Dropped Menu");
+    expect(nav?.textContent).not.toContain("Empty Section");
+    expect(nav?.querySelector('ul[aria-label="Empty Section"]')).toBeNull();
+    expect(
+      nav
+        ?.querySelector('ul[aria-label="Valid Section"] a')
+        ?.getAttribute("href"),
+    ).toBe("/doc");
+    expect(nav?.querySelector('a[href="/overview"]')?.textContent).toBe(
+      "Overview",
+    );
+  });
 });

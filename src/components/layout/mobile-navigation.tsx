@@ -7,7 +7,12 @@ import {
   SINGLE_SITE_NAVIGATION,
   type SiteNavigationItem,
 } from "@/config/single-site-navigation";
-import { isActivePath, resolvePublicStaticAssetHref } from "@/lib/navigation";
+import {
+  filterVisibleNavigationGroups,
+  filterVisibleNavigationItems,
+  isActivePath,
+  resolvePublicStaticAssetHref,
+} from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { Link } from "@/i18n/routing";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -34,6 +39,9 @@ export function MobileNavigationLinks({
   const tAccessibility = useTranslations("accessibility");
   const resolvedContactSalesLabel = contactSalesLabel ?? t("contactSales");
   const contactHref = PATHS_CONFIG.contact;
+  const visibleNavigationItems = filterVisibleNavigationItems(
+    SINGLE_SITE_NAVIGATION,
+  );
 
   return (
     <nav
@@ -42,7 +50,7 @@ export function MobileNavigationLinks({
       {...props}
     >
       <ul className="space-y-1">
-        {SINGLE_SITE_NAVIGATION.map((item) => {
+        {visibleNavigationItems.map((item) => {
           if (item.groups) {
             return (
               <li key={item.key}>
@@ -115,6 +123,8 @@ function MobileNavigationGroups({
   onNavigate?: MouseEventHandler<HTMLAnchorElement> | undefined;
 }) {
   const t = useTranslations("navigation");
+  const visibleGroups = filterVisibleNavigationGroups(item.groups);
+  if (visibleGroups.length === 0) return null;
 
   return (
     <details name="mobile-navigation-groups" className="group">
@@ -126,7 +136,7 @@ function MobileNavigationGroups({
         />
       </summary>
       <div className="flex flex-col gap-6 px-3 pt-2 pb-4">
-        {item.groups.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.key}>
             <div className="mb-2 text-sm font-medium text-muted-foreground">
               {t(group.messageKey)}

@@ -297,6 +297,61 @@ describe("MobileNavigationInteractive", () => {
       await user.click(subLink);
       expect(trigger).toHaveAttribute("aria-expanded", "false");
     });
+
+    it("omits empty-only groups and keeps non-empty groups and CTA in the interactive drawer", async () => {
+      const siteDescriptionLabel = lookupMessage(
+        messages,
+        "navigation.siteDescription",
+      );
+      const homeLabel = lookupMessage(messages, "navigation.home");
+      const mixedFixture: readonly SiteNavigationItem[] = [
+        { key: "empty-groups", messageKey: "language", groups: [] },
+        {
+          key: "empty-links",
+          messageKey: "siteDescription",
+          groups: [{ key: "g-empty", messageKey: "home", links: [] }],
+        },
+        {
+          key: "mixed-drawer",
+          messageKey: "language",
+          groups: [
+            { key: "g-dropped", messageKey: "home", links: [] },
+            {
+              key: "g-kept",
+              messageKey: "siteDescription",
+              links: [{ key: "kept", href: "/terms", messageKey: "home" }],
+            },
+          ],
+        },
+      ];
+
+      const mutableNavigation = SINGLE_SITE_NAVIGATION as SiteNavigationItem[];
+      mutableNavigation.splice(0, mutableNavigation.length, ...mixedFixture);
+
+      render(<MobileNavigation siteName="Test Site" {...MOBILE_NAV_LABELS} />);
+
+      const trigger = screen.getByRole("button", { name: /menu/i });
+      await user.click(trigger);
+
+      const drawer = screen.getByTestId("mobile-menu-content");
+      const detailsList = [...drawer.querySelectorAll("details")];
+      expect(detailsList).toHaveLength(1);
+      const groupLists = [
+        ...(detailsList[0]?.querySelectorAll("ul") ?? []),
+      ].map((ul) => ul.getAttribute("aria-label"));
+      expect(groupLists).toEqual([siteDescriptionLabel]);
+
+      const summary = detailsList[0]?.querySelector("summary");
+      if (!summary) {
+        throw new Error("Expected kept submenu summary in interactive drawer");
+      }
+      await user.click(summary);
+      expect(screen.getByRole("link", { name: homeLabel })).toHaveAttribute(
+        "href",
+        "/terms",
+      );
+      expect(drawer.querySelector('a[href="/contact"]')).not.toBeNull();
+    });
   });
 
   describe("Keyboard", () => {
