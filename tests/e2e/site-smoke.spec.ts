@@ -196,6 +196,7 @@ async function scanLoopbackLocalePage(
   fetchDoc: (url: string) => Promise<ProbeRes> = (u) =>
     fetchLoopback(u, "GET", true),
   probe?: ProbeFn,
+  reg: ReadonlySet<string> = REGISTERED_PATHS,
 ): Promise<void> {
   const init = new URL(path, origin);
   if (resolveLoopbackOrigin(origin) !== origin || init.origin !== origin)
@@ -215,7 +216,7 @@ async function scanLoopbackLocalePage(
       href: e.getAttribute("href"),
       hasDownload: e.hasAttribute("download"),
     }));
-    await verifyLocalDownloadLinks(links, out.url, origin, probe);
+    await verifyLocalDownloadLinks(links, out.url, origin, probe, reg);
   } finally {
     dom.window.close();
   }
@@ -271,12 +272,14 @@ test.describe("site smoke", () => {
   test("local download link check handles valid downloads, non-downloads, redirects, and broken targets", async () => {
     const o = "http://localhost:3000";
     const ext = "https://staging.example.com";
-    const reg = new Set([
-      ...REGISTERED_PATHS,
-      ...["/docs/release.2026.1", "/es/catálogo.pdf", "/es/cat/logo.pdf"].map(
-        norm,
-      ),
-    ]);
+    const reg = new Set(
+      [
+        "/contact",
+        "/docs/release.2026.1",
+        "/es/catálogo.pdf",
+        "/es/cat/logo.pdf",
+      ].map(norm),
+    );
     const doc = (href: string, nav = false) =>
       `${nav ? '<nav><a href="/downloads/nav.pdf">N</a></nav>' : ""}<main id="main-content"><a href="${href}">X</a></main>`;
     const stubs: Record<string, [number, string?, string?]> = {
@@ -358,7 +361,7 @@ test.describe("site smoke", () => {
 
     // 3. 非默认语种惰性扫描：跨源 302 拒绝且零外访、同源 308 跟随、非 HTML 200 拒绝、坏链与环路失败
     const scan = (p: string) =>
-      scanLoopbackLocalePage(p, o, (u) => req(u), req);
+      scanLoopbackLocalePage(p, o, (u) => req(u), req, reg);
     await scan("/es/p");
     expect(log).toContain(`HEAD ${o}/downloads/raw.pdf`);
     expect(log.some((u) => u.includes("nav.pdf"))).toBe(false);
