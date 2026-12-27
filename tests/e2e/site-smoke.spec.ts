@@ -30,7 +30,10 @@ const DL_EXT_RE =
   /\.(?:pdf|zip|csv|xlsx?|docx?|pptx?|txt|tar|gz|7z|rar|st(?:p|ep)|dxf|dwg)$/iu;
 const EXT_RE = /^[^/.][^/]*\.[a-z0-9]{1,10}$/iu;
 const HTML_EXT_RE = /\.(?:html?|xhtml)$/iu;
-const norm = (p: string) => p.replace(/^\/?/u, "/").replace(/(?<=.)\/$/u, "");
+const norm = (p: string) =>
+  new URL(
+    `http://localhost${p.startsWith("/") ? p : `/${p}`}`,
+  ).pathname.replace(/(?<=.)\/$/u, "");
 const mime = (h?: string | null) =>
   h?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 const isHtml = (m: string) =>
@@ -268,7 +271,14 @@ test.describe("site smoke", () => {
   test("local download link check handles valid downloads, non-downloads, redirects, and broken targets", async () => {
     const o = "http://localhost:3000";
     const ext = "https://staging.example.com";
-    const reg = new Set([...REGISTERED_PATHS, "/docs/release.2026.1"]);
+    const reg = new Set([
+      ...REGISTERED_PATHS,
+      ...[
+        "/docs/release.2026.1",
+        "/downloads/guías",
+        "/es/downloads/guías",
+      ].map(norm),
+    ]);
     const doc = (href: string, nav = false) =>
       `${nav ? '<nav><a href="/downloads/nav.pdf">N</a></nav>' : ""}<main id="main-content"><a href="${href}">X</a></main>`;
     const stubs: Record<string, [number, string?, string?]> = {
@@ -328,7 +338,10 @@ test.describe("site smoke", () => {
       /Refused non-loopback/u,
     );
     expect(localePaths([])).toStrictEqual([]);
-    await check("/contact");
+    expect(norm("/downloads/a%2Fb/")).toBe("/downloads/a%2Fb");
+    await check(
+      "/contact /downloads/guías /downloads/gu%C3%ADas @/es/downloads/guías @/es/downloads/gu%C3%ADas",
+    );
     expect(log).toStrictEqual([]);
 
     // 2. 绿例与红例（206/octet-stream/缺省 CT/attachment/HEAD 405&501->GET/跨源静默停止/各类失败）
