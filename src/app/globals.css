@@ -338,6 +338,11 @@
     top: auto;
   }
 
+  /* 页头已回落到正常文档流随正文滚走，不再扣减页头 100% 高度，避免多行页头超过矮屏高度时把面板钳成 0px。 */
+  body > header [data-nav-panel] {
+    max-height: calc(100dvh - 2px);
+  }
+
   [data-cookie-banner] {
     position: static;
     margin-top: 0;
@@ -354,6 +359,10 @@ html[data-cookie-banner-flow] {
 html[data-cookie-banner-flow] body > header {
   position: relative;
   top: auto;
+}
+
+html[data-cookie-banner-flow] body > header [data-nav-panel] {
+  max-height: calc(100dvh - 2px);
 }
 
 html[data-cookie-banner-flow] [data-cookie-banner] {

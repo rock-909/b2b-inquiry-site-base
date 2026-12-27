@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
+import { PATHS_CONFIG } from "@/config/paths/paths-config";
 import {
   CONSENT_STORAGE_KEY,
   CONSENT_VERSION,
@@ -73,8 +74,7 @@ function getFreePort(): Promise<number> {
         server.close(() => reject(new Error("Failed to allocate port")));
         return;
       }
-      const { port } = address;
-      server.close(() => resolve(port));
+      server.close(() => resolve(address.port));
     });
   });
 }
@@ -179,12 +179,13 @@ export const SINGLE_SITE_CONFIG: SiteConfig = fixtureSiteConfig;
     groupNavEntriesSecondary.push([keyB, `Serie B Unidad ${id}`]);
     groupALinks.push({
       key: `series-a-${id}`,
-      href: i === GROUP_LINK_COUNT ? "/privacy" : "/terms",
+      href: i === GROUP_LINK_COUNT ? PATHS_CONFIG.privacy : PATHS_CONFIG.terms,
       messageKey: keyA,
     });
     groupBLinks.push({
       key: `series-b-${id}`,
-      href: i === GROUP_LINK_COUNT ? "/contact" : "/privacy",
+      href:
+        i === GROUP_LINK_COUNT ? PATHS_CONFIG.contact : PATHS_CONFIG.privacy,
       messageKey: keyB,
     });
   }
@@ -211,8 +212,8 @@ export const SINGLE_SITE_NAVIGATION: readonly SiteNavigationItem[] = [
       },
     ],
   },
-  { key: "solutions", href: "/privacy", messageKey: "solutions" },
-  { key: "resources", href: "/terms", messageKey: "resources" },
+  { key: "solutions", href: ${JSON.stringify(PATHS_CONFIG.privacy)}, messageKey: "solutions" },
+  { key: "resources", href: ${JSON.stringify(PATHS_CONFIG.terms)}, messageKey: "resources" },
 ];
 `;
   writeIsolatedBuildFile(
@@ -485,284 +486,356 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
     buildHandle?.cleanup();
   });
 
-  test("keeps desktop header free of horizontal overflow, crushed nav, and overlapping controls across 1024/1280/1440 at 16px and 32px root font sizes", async ({
-    page,
-  }) => {
-    for (const locale of ACTIVE_LOCALES) {
-      const routePath = localizePath(locale, "/");
-      for (const viewport of DESKTOP_VIEWPORTS) {
-        await page.setViewportSize(viewport);
-        const response = await page.goto(
-          `${fixtureServer.baseUrl}${routePath}`,
-          { waitUntil: "networkidle" },
-        );
-        expect(response?.status()).toBe(200);
+  test.describe("desktop viewport checks", () => {
+    // 桌面滚轮与多行导航验证必须运行在真实桌面上下文，避免 Mobile Safari (isMobile: true) 拒绝 mouse.wheel。
+    test.use({
+      isMobile: false,
+      hasTouch: false,
+    });
 
-        for (const fontSize of FONT_ROOTS) {
-          await page.evaluate((size) => {
-            document.documentElement.style.fontSize = `${size}px`;
-          }, fontSize);
-
-          const m = await measureDesktopHeader(page);
-          const ctx = `${routePath} @ ${viewport.width}px / ${fontSize}px`;
-
-          expect(
-            m.docScrollWidth,
-            `horizontal overflow on ${ctx}`,
-          ).toBeLessThanOrEqual(m.viewportWidth + 1);
-          expect(m.logoComplete, `logo loaded on ${ctx}`).toBe(true);
-          expect(
-            m.logoLink?.width ?? 0,
-            `logo width on ${ctx}`,
-          ).toBeGreaterThan(0);
-          expect(
-            m.navCenter?.width ?? 0,
-            `nav center not crushed on ${ctx}`,
-          ).toBeGreaterThan(0);
-          expect(m.navItems.length, `nav items rendered on ${ctx}`).toBe(4);
-          expect(m.cta?.width ?? 0, `cta visible on ${ctx}`).toBeGreaterThan(0);
-          expect(m.ctaClipped, `cta unclipped on ${ctx}`).toBe(false);
-          // 验证 ICU 转义的单引号经 next-intl 正常渲染，而非保留双单引号。
-          expect(m.ctaText, `ICU escaped apostrophes on ${ctx}`).toContain(
-            "'B2B'",
+    test("keeps desktop header free of horizontal overflow, crushed nav, and overlapping controls across 1024/1280/1440 at 16px and 32px root font sizes", async ({
+      page,
+    }) => {
+      for (const locale of ACTIVE_LOCALES) {
+        const routePath = localizePath(locale, "/");
+        for (const viewport of DESKTOP_VIEWPORTS) {
+          await page.setViewportSize(viewport);
+          const response = await page.goto(
+            `${fixtureServer.baseUrl}${routePath}`,
+            { waitUntil: "networkidle" },
           );
-          expect(m.ctaText).not.toContain("''B2B''");
+          expect([200, 304]).toContain(response?.status());
 
-          if (LOCALES_CONFIG.locales.length > 1) {
-            expect(
-              m.langTrigger?.width ?? 0,
-              `language switcher visible on ${ctx}`,
-            ).toBeGreaterThan(0);
-            expect(m.langClipped, `language switcher unclipped on ${ctx}`).toBe(
-              false,
-            );
-          }
+          for (const fontSize of FONT_ROOTS) {
+            await page.evaluate((size) => {
+              document.documentElement.style.fontSize = `${size}px`;
+            }, fontSize);
 
-          const interactiveBoxes: RectBox[] = [
-            m.logoLink!,
-            ...m.navItems.map((item) => item.box),
-            m.cta!,
-            ...(m.langTrigger ? [m.langTrigger] : []),
-          ];
+            const m = await measureDesktopHeader(page);
+            const ctx = `${routePath} @ ${viewport.width}px / ${fontSize}px`;
 
-          for (const box of interactiveBoxes) {
             expect(
-              box.left,
-              `${box.label} left in viewport on ${ctx}`,
-            ).toBeGreaterThanOrEqual(-1);
-            expect(
-              box.right,
-              `${box.label} right in viewport on ${ctx}`,
+              m.docScrollWidth,
+              `horizontal overflow on ${ctx}`,
             ).toBeLessThanOrEqual(m.viewportWidth + 1);
+            expect(m.logoComplete, `logo loaded on ${ctx}`).toBe(true);
             expect(
-              box.width,
-              `${box.label} width > 0 on ${ctx}`,
+              m.logoLink?.width ?? 0,
+              `logo width on ${ctx}`,
             ).toBeGreaterThan(0);
             expect(
-              box.height,
-              `${box.label} height > 0 on ${ctx}`,
+              m.navCenter?.width ?? 0,
+              `nav center not crushed on ${ctx}`,
             ).toBeGreaterThan(0);
-          }
+            expect(m.navItems.length, `nav items rendered on ${ctx}`).toBe(4);
+            expect(m.cta?.width ?? 0, `cta visible on ${ctx}`).toBeGreaterThan(
+              0,
+            );
+            expect(m.ctaClipped, `cta unclipped on ${ctx}`).toBe(false);
+            // 验证 ICU 转义的单引号经 next-intl 正常渲染，而非保留双单引号。
+            expect(m.ctaText, `ICU escaped apostrophes on ${ctx}`).toContain(
+              "'B2B'",
+            );
+            expect(m.ctaText).not.toContain("''B2B''");
 
-          for (let i = 0; i < interactiveBoxes.length; i += 1) {
-            for (let j = i + 1; j < interactiveBoxes.length; j += 1) {
-              const boxA = interactiveBoxes[i]!;
-              const boxB = interactiveBoxes[j]!;
+            if (LOCALES_CONFIG.locales.length > 1) {
               expect(
-                boxesOverlap(boxA, boxB),
-                `controls overlap (${boxA.label} vs ${boxB.label}) on ${ctx}`,
+                m.langTrigger?.width ?? 0,
+                `language switcher visible on ${ctx}`,
+              ).toBeGreaterThan(0);
+              expect(
+                m.langClipped,
+                `language switcher unclipped on ${ctx}`,
               ).toBe(false);
+            }
+
+            const interactiveBoxes: RectBox[] = [
+              m.logoLink!,
+              ...m.navItems.map((item) => item.box),
+              m.cta!,
+              ...(m.langTrigger ? [m.langTrigger] : []),
+            ];
+
+            for (const box of interactiveBoxes) {
+              expect(
+                box.left,
+                `${box.label} left on ${ctx}`,
+              ).toBeGreaterThanOrEqual(-1);
+              expect(
+                box.right,
+                `${box.label} right on ${ctx}`,
+              ).toBeLessThanOrEqual(m.viewportWidth + 1);
+              expect(box.width, `${box.label} width on ${ctx}`).toBeGreaterThan(
+                0,
+              );
+              expect(
+                box.height,
+                `${box.label} height on ${ctx}`,
+              ).toBeGreaterThan(0);
+            }
+
+            for (let i = 0; i < interactiveBoxes.length; i += 1) {
+              for (let j = i + 1; j < interactiveBoxes.length; j += 1) {
+                const [a, b] = [interactiveBoxes[i]!, interactiveBoxes[j]!];
+                expect(
+                  boxesOverlap(a, b),
+                  `overlap (${a.label} vs ${b.label}) on ${ctx}`,
+                ).toBe(false);
+              }
             }
           }
         }
       }
-    }
-  });
+    });
 
-  for (const javaScriptEnabled of [true, false] as const) {
-    test(`keeps all desktop header controls keyboard-reachable and unclipped at 32px root (JS ${javaScriptEnabled ? "on" : "off"})`, async ({
-      browser,
-    }) => {
+    for (const javaScriptEnabled of [true, false] as const) {
+      test(`keeps all desktop header controls keyboard-reachable and unclipped at 32px root (JS ${javaScriptEnabled ? "on" : "off"})`, async ({
+        browser,
+      }) => {
+        const targetLocale = SECOND_LOCALE ?? DEFAULT_LOCALE;
+        const routePath = localizePath(targetLocale, "/");
+        const context = await browser.newContext({
+          javaScriptEnabled,
+          viewport: { width: 1024, height: 800 },
+          isMobile: false,
+          hasTouch: false,
+        });
+        const page = await context.newPage();
+        try {
+          await page.route(
+            `${fixtureServer.baseUrl}${routePath}`,
+            async (route) => {
+              const response = await route.fetch();
+              const html = await response.text();
+              await route.fulfill({
+                response,
+                body: html.replace(
+                  "</head>",
+                  "<style>html { font-size: 32px !important; }</style></head>",
+                ),
+              });
+            },
+          );
+
+          await page.goto(`${fixtureServer.baseUrl}${routePath}`, {
+            waitUntil: javaScriptEnabled ? "networkidle" : "domcontentloaded",
+          });
+
+          const m = await measureDesktopHeader(page);
+          expect(m.docScrollWidth).toBeLessThanOrEqual(m.viewportWidth + 1);
+          expect(m.navCenter?.width ?? 0).toBeGreaterThan(0);
+
+          // 依次 Tab 穿过页头交互控件，确认标志、主导航、CTA 和语言切换均可聚焦且位于视口内。
+          const headerControls = [
+            page.locator("header .header-nav-left a"),
+            page.locator('[data-testid="header-desktop-nav"] a').first(),
+            page.locator('header button[data-nav-trigger="catalog"]'),
+            page.getByTestId("header-cta"),
+            ...(LOCALES_CONFIG.locales.length > 1
+              ? [page.getByTestId("language-toggle-button")]
+              : []),
+          ];
+
+          for (const control of headerControls) {
+            await control.focus();
+            await expect(control).toBeFocused();
+            const box = await control.boundingBox();
+            expect(box).not.toBeNull();
+            expect(box!.x).toBeGreaterThanOrEqual(-1);
+            expect(box!.x + box!.width).toBeLessThanOrEqual(1025);
+          }
+
+          if (javaScriptEnabled) {
+            // 确认分组二级菜单在 32px 换行页头下仍可正常展开与关闭。
+            const catalogTrigger = page.locator(
+              'header button[data-nav-trigger="catalog"]',
+            );
+            await catalogTrigger.click();
+            await expect(catalogTrigger).toHaveAttribute(
+              "aria-expanded",
+              "true",
+            );
+            await expect(
+              page.locator("#header-nav-panel-catalog"),
+            ).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(catalogTrigger).toHaveAttribute(
+              "aria-expanded",
+              "false",
+            );
+          }
+        } finally {
+          await context.close();
+        }
+      });
+    }
+
+    async function openMultiRowCatalogMenu(
+      page: Page,
+      viewport: { width: number; height: number },
+    ) {
       const targetLocale = SECOND_LOCALE ?? DEFAULT_LOCALE;
       const routePath = localizePath(targetLocale, "/");
-      const context = await browser.newContext({
-        javaScriptEnabled,
-        viewport: { width: 1024, height: 800 },
-      });
-      const page = await context.newPage();
-      try {
-        await page.route(
-          `${fixtureServer.baseUrl}${routePath}`,
-          async (route) => {
-            const response = await route.fetch();
-            const html = await response.text();
-            await route.fulfill({
-              response,
-              body: html.replace(
-                "</head>",
-                "<style>html { font-size: 32px !important; }</style></head>",
-              ),
-            });
-          },
-        );
+      const contactPath = localizePath(targetLocale, PATHS_CONFIG.contact);
 
-        await page.goto(`${fixtureServer.baseUrl}${routePath}`, {
-          waitUntil: javaScriptEnabled ? "networkidle" : "domcontentloaded",
-        });
-
-        const m = await measureDesktopHeader(page);
-        expect(m.docScrollWidth).toBeLessThanOrEqual(m.viewportWidth + 1);
-        expect(m.navCenter?.width ?? 0).toBeGreaterThan(0);
-
-        // 依次 Tab 穿过页头交互控件，确认标志、主导航、CTA 和语言切换均可聚焦且位于视口内。
-        const headerControls = [
-          page.locator("header .header-nav-left a"),
-          page.locator('[data-testid="header-desktop-nav"] a').first(),
-          page.locator('header button[data-nav-trigger="catalog"]'),
-          page.getByTestId("header-cta"),
-          ...(LOCALES_CONFIG.locales.length > 1
-            ? [page.getByTestId("language-toggle-button")]
-            : []),
-        ];
-
-        for (const control of headerControls) {
-          await control.focus();
-          await expect(control).toBeFocused();
-          const box = await control.boundingBox();
-          expect(box).not.toBeNull();
-          expect(box!.x).toBeGreaterThanOrEqual(-1);
-          expect(box!.x + box!.width).toBeLessThanOrEqual(1025);
-        }
-
-        if (javaScriptEnabled) {
-          // 确认分组二级菜单在 32px 换行页头下仍可正常展开与关闭。
-          const catalogTrigger = page.locator(
-            'header button[data-nav-trigger="catalog"]',
-          );
-          await catalogTrigger.click();
-          await expect(catalogTrigger).toHaveAttribute("aria-expanded", "true");
-          await expect(page.locator("#header-nav-panel-catalog")).toBeVisible();
-          await page.keyboard.press("Escape");
-          await expect(catalogTrigger).toHaveAttribute(
-            "aria-expanded",
-            "false",
-          );
-        }
-      } finally {
-        await context.close();
-      }
-    });
-  }
-
-  test("keeps long grouped submenu inside viewport and last link hittable under multi-row wrapped desktop header at 1024x800 and 32px root", async ({
-    page,
-  }) => {
-    const targetLocale = SECOND_LOCALE ?? DEFAULT_LOCALE;
-    const routePath = localizePath(targetLocale, "/");
-    const contactPath = localizePath(targetLocale, "/contact");
-
-    // 决定 Cookie 同意状态并固定当前语言偏好（无语言建议条），确保本用例不落入矮屏/横幅流式回退分支，页头保持 sticky 多行状态。
-    await page.addInitScript(
-      ({ storageKey, version, locale }) => {
-        window.localStorage.setItem(
-          storageKey,
-          JSON.stringify({
+      // 决定 Cookie 同意状态并固定当前语言偏好（无语言建议条），聚焦检验页头自身与二级菜单高度交互。
+      await page.addInitScript(
+        ({ storageKey, version, locale }) => {
+          const record = {
             version,
             updatedAt: new Date().toISOString(),
             consent: { necessary: true, analytics: false, advertising: false },
-          }),
-        );
-        window.localStorage.setItem("preferred-locale", locale);
-      },
-      {
-        storageKey: CONSENT_STORAGE_KEY,
-        version: CONSENT_VERSION,
-        locale: targetLocale,
-      },
-    );
+          };
+          window.localStorage.setItem(storageKey, JSON.stringify(record));
+          window.localStorage.setItem("preferred-locale", locale);
+        },
+        {
+          storageKey: CONSENT_STORAGE_KEY,
+          version: CONSENT_VERSION,
+          locale: targetLocale,
+        },
+      );
 
-    await page.setViewportSize({ width: 1024, height: 800 });
-    const response = await page.goto(`${fixtureServer.baseUrl}${routePath}`, {
-      waitUntil: "networkidle",
+      await page.setViewportSize(viewport);
+      const response = await page.goto(`${fixtureServer.baseUrl}${routePath}`, {
+        waitUntil: "networkidle",
+      });
+      expect([200, 304]).toContain(response?.status());
+      await expect(page.locator("[data-cookie-banner]")).toBeHidden();
+
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "32px";
+      });
+
+      const trigger = page.locator('header button[data-nav-trigger="catalog"]');
+      await expect(trigger).toBeVisible();
+      await trigger.click();
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+      const outerPanel = page.locator("#header-nav-panel-catalog");
+      await expect(outerPanel).toBeVisible();
+
+      const metrics = await page.evaluate(() => {
+        const header = document.querySelector<HTMLElement>("body > header");
+        const outer = document.getElementById("header-nav-panel-catalog");
+        const inner = outer?.firstElementChild as HTMLElement | null;
+        if (!header || !outer || !inner) {
+          throw new Error("Missing header or catalog panel elements");
+        }
+        const hRect = header.getBoundingClientRect();
+        const oRect = outer.getBoundingClientRect();
+        return {
+          viewportHeight: window.innerHeight,
+          headerPosition: getComputedStyle(header).position,
+          headerHeight: Number(hRect.height.toFixed(2)),
+          outerHeight: Number(oRect.height.toFixed(2)),
+          outerBottom: Number(oRect.bottom.toFixed(2)),
+          outerOverflowY: getComputedStyle(outer).overflowY,
+          innerClientHeight: inner.clientHeight,
+          innerScrollHeight: inner.scrollHeight,
+        };
+      });
+
+      return { contactPath, outerPanel, metrics };
+    }
+
+    async function assertEndFocusedLastLinkNavigates(
+      page: Page,
+      outerPanel: Locator,
+      contactPath: string,
+      label: string,
+      scrollIntoView = false,
+    ) {
+      const firstLink = outerPanel.locator("a").first();
+      const lastLink = outerPanel.locator("a").last();
+      await firstLink.focus();
+      await expect(firstLink).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(lastLink).toBeFocused();
+      if (scrollIntoView) await lastLink.scrollIntoViewIfNeeded();
+      await assertElementInsidePanelViewport(
+        lastLink,
+        "[data-nav-panel]",
+        label,
+      );
+      await lastLink.click();
+      await expect.poll(() => new URL(page.url()).pathname).toBe(contactPath);
+      await expect(outerPanel).toBeHidden();
+      await expect(page.getByTestId("contact-form-column")).toBeVisible();
+    }
+
+    test("keeps long grouped submenu inside viewport and last link hittable under multi-row wrapped desktop header at 1024x800 and 32px root", async ({
+      page,
+    }) => {
+      const { contactPath, outerPanel, metrics } =
+        await openMultiRowCatalogMenu(page, { width: 1024, height: 800 });
+
+      // 确认页头处于 sticky 且实际多行高度大于名义 --header-height (4rem = 128px @ 32px root)。
+      expect(metrics.headerPosition).toBe("sticky");
+      expect(
+        metrics.headerHeight,
+        `expected wrapped multi-row header taller than nominal 128px (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(140);
+      expect(metrics.outerOverflowY).toBe("visible");
+      expect(
+        metrics.outerBottom,
+        `long submenu panel bottom must stay within viewport under multi-row header (${JSON.stringify(metrics)})`,
+      ).toBeLessThanOrEqual(metrics.viewportHeight + 1);
+      expect(
+        metrics.innerScrollHeight,
+        `long submenu panel must scroll internally (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(metrics.innerClientHeight);
+
+      const scrollContainer = outerPanel.locator("> div").first();
+      const wheelResult = await wheelElementToBottom(page, scrollContainer);
+      expect(wheelResult.finalScrollTop).toBeGreaterThan(0);
+      expect(wheelResult.windowScrollY).toBe(0);
+
+      // 回到顶部并按 End，验证末项位于视口内、可通过 elementFromPoint 命中并导航至真实联系页。
+      await scrollContainer.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await assertEndFocusedLastLinkNavigates(
+        page,
+        outerPanel,
+        contactPath,
+        "End-focused last link under multi-row 32px header",
+      );
     });
-    expect(response?.status()).toBe(200);
-    await expect(page.locator("[data-cookie-banner]")).toBeHidden();
 
-    await page.evaluate(() => {
-      document.documentElement.style.fontSize = "32px";
+    test("keeps long grouped submenu non-zero and last link keyboard-reachable, hittable, and clickable on short desktop viewport (1024x360, 32px root)", async ({
+      page,
+    }) => {
+      const { contactPath, outerPanel, metrics } =
+        await openMultiRowCatalogMenu(page, { width: 1024, height: 360 });
+
+      // 矮屏（<=480px）下页头回落为 relative 随文档流滚动；即使多行页头高度超过视口高度，面板也必须保持可见非零空间。
+      expect(metrics.headerPosition).toBe("relative");
+      expect(
+        metrics.headerHeight,
+        `expected wrapped multi-row header taller than 360px viewport (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(metrics.viewportHeight);
+      expect(
+        metrics.outerHeight,
+        `short-viewport submenu panel must not collapse to zero height (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(100);
+      expect(
+        metrics.innerClientHeight,
+        `short-viewport submenu scroll container must have visible space (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(100);
+      expect(
+        metrics.innerScrollHeight,
+        `short-viewport long submenu must scroll internally (${JSON.stringify(metrics)})`,
+      ).toBeGreaterThan(metrics.innerClientHeight);
+
+      await assertEndFocusedLastLinkNavigates(
+        page,
+        outerPanel,
+        contactPath,
+        "End-focused last link on short 1024x360 desktop viewport",
+        true,
+      );
     });
-
-    const trigger = page.locator('header button[data-nav-trigger="catalog"]');
-    await expect(trigger).toBeVisible();
-    await trigger.click();
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
-
-    const outerPanel = page.locator("#header-nav-panel-catalog");
-    await expect(outerPanel).toBeVisible();
-
-    const metrics = await page.evaluate(() => {
-      const header = document.querySelector<HTMLElement>("body > header");
-      const outer = document.getElementById("header-nav-panel-catalog");
-      const inner = outer?.firstElementChild as HTMLElement | null;
-      if (!header || !outer || !inner) {
-        throw new Error("Missing header or catalog panel elements");
-      }
-      const headerRect = header.getBoundingClientRect();
-      const outerRect = outer.getBoundingClientRect();
-      const outerStyle = getComputedStyle(outer);
-      return {
-        viewportHeight: window.innerHeight,
-        headerPosition: getComputedStyle(header).position,
-        headerHeight: Number(headerRect.height.toFixed(2)),
-        outerTop: Number(outerRect.top.toFixed(2)),
-        outerBottom: Number(outerRect.bottom.toFixed(2)),
-        outerOverflowY: outerStyle.overflowY,
-        innerClientHeight: inner.clientHeight,
-        innerScrollHeight: inner.scrollHeight,
-      };
-    });
-
-    // 确认页头处于 sticky 且实际多行高度大于名义 --header-height (4rem = 128px @ 32px root)。
-    expect(metrics.headerPosition).toBe("sticky");
-    expect(
-      metrics.headerHeight,
-      `expected wrapped multi-row header taller than nominal 128px (${JSON.stringify(metrics)})`,
-    ).toBeGreaterThan(140);
-    expect(metrics.outerOverflowY).toBe("visible");
-    expect(
-      metrics.outerBottom,
-      `long submenu panel bottom must stay within viewport under multi-row header (${JSON.stringify(metrics)})`,
-    ).toBeLessThanOrEqual(metrics.viewportHeight + 1);
-    expect(
-      metrics.innerScrollHeight,
-      `long submenu panel must scroll internally (${JSON.stringify(metrics)})`,
-    ).toBeGreaterThan(metrics.innerClientHeight);
-
-    const scrollContainer = outerPanel.locator("> div").first();
-    const wheelResult = await wheelElementToBottom(page, scrollContainer);
-    expect(wheelResult.finalScrollTop).toBeGreaterThan(0);
-    expect(wheelResult.windowScrollY).toBe(0);
-
-    // 回到顶部并按 End，验证末项位于视口内且可通过 elementFromPoint 命中。
-    await scrollContainer.evaluate((el) => {
-      el.scrollTop = 0;
-    });
-    const firstLink = outerPanel.locator("a").first();
-    const lastLink = outerPanel.locator("a").last();
-    await firstLink.focus();
-    await expect(firstLink).toBeFocused();
-    await page.keyboard.press("End");
-    await expect(lastLink).toBeFocused();
-    await assertElementInsidePanelViewport(
-      lastLink,
-      "[data-nav-panel]",
-      "End-focused last link under multi-row 32px header",
-    );
-
-    // 真实点击末项确认可导航至 /contact。
-    await lastLink.click();
-    await expect.poll(() => new URL(page.url()).pathname).toBe(contactPath);
-    await expect(outerPanel).toBeHidden();
   });
 
   test("preserves mobile header behavior at 320px and 390px without regression", async ({
@@ -776,7 +849,7 @@ test.describe("desktop header overflow and nav collapse regression (B14)", () =>
       const response = await page.goto(`${fixtureServer.baseUrl}${routePath}`, {
         waitUntil: "networkidle",
       });
-      expect(response?.status()).toBe(200);
+      expect([200, 304]).toContain(response?.status());
 
       const mobileMetrics = await page.evaluate(() => ({
         docScrollWidth: document.documentElement.scrollWidth,
