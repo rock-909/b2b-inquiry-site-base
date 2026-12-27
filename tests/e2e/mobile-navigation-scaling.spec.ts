@@ -253,6 +253,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
       await expect(
         drawer.getByTestId("mobile-language-switcher"),
       ).toHaveAttribute("open", "");
+      await waitForPanelSettled(drawer);
     }
 
     const longUnbreakable =
@@ -352,6 +353,7 @@ test.describe("Mobile navigation 200% text scaling and long-label regression", (
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
+    await waitForPanelSettled(drawer);
 
     const report = await measurePanelContainment(drawer, longCtaLabel);
     assertPanelContainment(report, "long owner labels 320x568 32px");
