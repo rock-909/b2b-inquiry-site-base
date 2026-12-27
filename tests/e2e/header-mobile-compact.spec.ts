@@ -110,6 +110,37 @@ async function routeDocumentHtml(
   });
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function replaceUniqueHtmlFragment(
+  html: string,
+  pattern: RegExp,
+  replacement: string | ((...args: string[]) => string),
+  description: string,
+): string {
+  let matchCount = 0;
+  const nextHtml = html.replace(pattern, (...args) => {
+    matchCount += 1;
+    if (typeof replacement === "function") {
+      return replacement(...(args as string[]));
+    }
+    return replacement;
+  });
+  if (matchCount !== 1) {
+    throw new Error(
+      `Expected exactly 1 match for ${description}, found ${matchCount}`,
+    );
+  }
+  return nextHtml;
+}
+
 async function applyRootFontSize(
   page: Page,
   path: string,
@@ -437,6 +468,9 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
       baseURL,
     }) => {
       const homePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
+      const originalContactLabel = createLocaleTranslator(DEFAULT_LOCALE)(
+        "navigation.contactSales",
+      );
 
       for (const fixtureLabel of FIXED_SHORT_CTA_FIXTURES) {
         for (const fontSize of [16, 32] as const) {
@@ -458,15 +492,19 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
                     `<style>html { font-size: ${fontSize}px !important; }</style></head>`,
                   );
                 }
-                return html
-                  .replace(
-                    /<div class="header-nav-left">[\s\S]*?<\/div>/u,
-                    '<div class="header-nav-left"></div>',
-                  )
-                  .replace(
-                    /(<span[^>]*data-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/u,
-                    `$1${fixtureLabel}$2`,
-                  );
+                html = replaceUniqueHtmlFragment(
+                  html,
+                  /<div class="header-nav-left">[\s\S]*?<\/div>/gu,
+                  '<div class="header-nav-left"></div>',
+                  "header-nav-left slot",
+                );
+                return replaceUniqueHtmlFragment(
+                  html,
+                  /(<span\b[^>]*\bdata-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/gu,
+                  (_match, openTag, closeTag) =>
+                    `${openTag}${escapeHtml(fixtureLabel)}${closeTag}`,
+                  "header-mobile-contact-label span",
+                );
               });
             }
 
@@ -489,6 +527,13 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
                 label.textContent = text;
               }, fixtureLabel);
             }
+
+            await expect(
+              page.getByTestId("header-mobile-contact-label"),
+            ).toHaveText(fixtureLabel);
+            await expect(
+              page.getByTestId("header-contact-sales-label"),
+            ).toHaveText(originalContactLabel);
 
             const metrics = await measureClosedMobileHeader(page);
             const caseLabel = `${modeLabel} fixed short fixture "${fixtureLabel}" (${fontSize}px)`;

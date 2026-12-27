@@ -95,7 +95,7 @@ async function measureAndAssertFocus(
   focusTarget: Locator,
   details: string,
   expectedMinScrollY: number,
-): Promise<void> {
+): Promise<{ fitsInsidePanel: boolean }> {
   const metrics = await focusTarget.evaluate((targetEl) => {
     const summaryEl = document.querySelector<HTMLElement>(
       '[data-testid="header-mobile-menu-button"]',
@@ -389,6 +389,8 @@ async function measureAndAssertFocus(
   } else {
     gte(metrics.windowScrollY, expectedMinScrollY, "pre-scrolled winY");
   }
+
+  return { fitsInsidePanel: metrics.fitsInsidePanel };
 }
 
 async function assertKeyboardActivationAndClose(
@@ -639,4 +641,125 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
       }
     });
   }
+
+  test("single-locale tall last inquiry CTA at 320x360 (32px root) reaches both ends via scroll and activates via keyboard without clobbering header CTA", async ({
+    browser,
+    baseURL,
+  }) => {
+    const hasLanguageSwitch = LOCALES_CONFIG.locales.length > 1;
+    const homePath = localizePath(DEFAULT_LOCALE, PATHS_CONFIG.home);
+    const originalContactLabel = createLocaleTranslator(DEFAULT_LOCALE)(
+      "navigation.contactSales",
+    );
+    const longPanelCtaText =
+      "提交项目图纸和定制尺寸 & <OEM/ODM> '24h'，联系工程团队获取材料规格、交货周期与详细报价";
+
+    const context = await browser.newContext({
+      ...(baseURL ? { baseURL } : {}),
+      javaScriptEnabled: false,
+      viewport: { width: 320, height: 360 },
+    });
+    const page = await context.newPage();
+    const pageErrors = collectBrowserErrors(page);
+
+    try {
+      await routeDocumentHtml(page, homePath, (rawHtml) => {
+        let html = rawHtml.replace(
+          "</head>",
+          "<style>html { font-size: 32px !important; }</style></head>",
+        );
+        html = replaceUniqueHtmlFragment(
+          html,
+          /(<nav\b[^>]*\bdata-testid="header-mobile-navigation-fallback-links"[^>]*>[\s\S]*?<div\b[^>]*class="pt-3"[^>]*>\s*<a\b[^>]*>)([\s\S]*?)(<\/a>\s*<\/div>)/gu,
+          (_match, beforeText, _inner, afterText) =>
+            `${beforeText}${escapeHtml(longPanelCtaText)}${afterText}`,
+          "fallback panel inquiry CTA link",
+        );
+        if (hasLanguageSwitch) {
+          html = replaceUniqueHtmlFragment(
+            html,
+            /(<nav\b[^>]*\bdata-testid="header-mobile-navigation-fallback-links"[^>]*>[\s\S]*?)<div\b[^>]*class="mt-4 border-t border-border pt-4"[^>]*>[\s\S]*?<\/div>\s*(<\/nav>)/gu,
+            (_match, beforeBlock, closeNav) => `${beforeBlock}${closeNav}`,
+            "fallback panel language switcher block",
+          );
+        }
+        return html;
+      });
+
+      const response = await page.goto(homePath, {
+        waitUntil: "domcontentloaded",
+      });
+      expect(response?.status()).toBe(200);
+
+      // Targeted fixture replacement: only the fallback panel CTA changed; header CTAs stayed intact.
+      await expect(page.getByTestId("header-mobile-contact-label")).toHaveText(
+        originalContactLabel,
+      );
+      await expect(page.getByTestId("header-contact-sales-label")).toHaveText(
+        originalContactLabel,
+      );
+
+      const menuSummary = page.getByTestId("header-mobile-menu-button");
+      await expect(menuSummary).toBeVisible();
+      await menuSummary.focus();
+      await page.keyboard.press("Enter");
+
+      const fallbackPanel = page.getByTestId(
+        "header-mobile-navigation-fallback-panel",
+      );
+      await expect(fallbackPanel).toBeVisible();
+      await expect(
+        fallbackPanel.getByTestId("mobile-language-trigger"),
+      ).toHaveCount(0);
+
+      const focusTarget = fallbackPanel.locator("a[href], summary").last();
+      await expect(focusTarget).toHaveText(longPanelCtaText);
+      await pressTabUntilFocused(page, focusTarget);
+
+      const afterTab = await measureAndAssertFocus(
+        focusTarget,
+        "no-JS single-locale tall CTA at 320x360 (32px) after Tab",
+        0,
+      );
+      expect(
+        afterTab.fitsInsidePanel,
+        "long owner CTA at 320x360 32px must exceed panel clip height to exercise oversized branch",
+      ).toBe(false);
+
+      await page.keyboard.press("Home");
+      await expect
+        .poll(() => fallbackPanel.evaluate((el) => Math.round(el.scrollTop)))
+        .toBe(0);
+      const firstPanelItem = fallbackPanel.locator("a[href], summary").first();
+      await firstPanelItem.focus();
+      await page.keyboard.press("End");
+      await expect
+        .poll(() =>
+          fallbackPanel.evaluate((el) =>
+            Math.abs(el.scrollTop - (el.scrollHeight - el.clientHeight)),
+          ),
+        )
+        .toBeLessThanOrEqual(2);
+
+      await menuSummary.focus();
+      await pressTabUntilFocused(page, focusTarget);
+      const afterHomeEndTab = await measureAndAssertFocus(
+        focusTarget,
+        "no-JS single-locale tall CTA at 320x360 (32px) after Home/End/Tab",
+        0,
+      );
+      expect(afterHomeEndTab.fitsInsidePanel).toBe(false);
+
+      await assertKeyboardActivationAndClose(
+        page,
+        menuSummary,
+        fallbackPanel,
+        focusTarget,
+      );
+
+      expect(pageErrors).toStrictEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
 });
