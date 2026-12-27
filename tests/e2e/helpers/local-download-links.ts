@@ -21,6 +21,8 @@ export interface CollectLocalDownloadLinksOptions {
 export interface LocalDownloadProbeResponse {
   readonly status: number;
   readonly location: string | null;
+  readonly contentType: string | null;
+  readonly contentDisposition: string | null;
 }
 
 export type LocalDownloadProbeFn = (
@@ -41,8 +43,16 @@ const HTTP_STATUS_REDIRECT_MAX = 399;
 const HTTP_STATUS_METHOD_NOT_ALLOWED = 405;
 const HTTP_STATUS_NOT_IMPLEMENTED = 501;
 
+// 仅接受实际可交付文件内容的 2xx 状态码，排除 204/205 等无内容终点。
+const DELIVERABLE_OK_STATUSES = new Set<number>([200, 206]);
+const HTML_FILE_EXTENSIONS = new Set<string>(["html", "htm", "xhtml"]);
+const HTML_MEDIA_TYPES = new Set<string>([
+  "text/html",
+  "application/xhtml+xml",
+]);
+
 // 仅检查末段文件名是否带 1-10 位字母数字后缀，不硬编码目录或文件名白名单。
-const FILE_EXTENSION_PATTERN = /^[^/.][^/]*\.[a-z0-9]{1,10}$/iu;
+const FILE_EXTENSION_PATTERN = /^[^/.][^/]*\.([a-z0-9]{1,10})$/iu;
 const URI_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/iu;
 
 function isHttpProtocol(protocol: string): boolean {
@@ -106,20 +116,61 @@ function isRegisteredInternalPath(
   return false;
 }
 
-function hasFileExtensionSegment(pathname: string): boolean {
+function extractFileExtension(pathname: string): string | null {
   if (pathname.endsWith("/")) {
-    return false;
+    return null;
   }
   const lastSlashIndex = pathname.lastIndexOf("/");
   const rawLastSegment = pathname.slice(lastSlashIndex + 1);
   if (rawLastSegment.length === 0) {
-    return false;
+    return null;
   }
   const decodedSegment = safeDecodePathSegment(rawLastSegment);
   if (decodedSegment === "." || decodedSegment === "..") {
+    return null;
+  }
+  const match = FILE_EXTENSION_PATTERN.exec(decodedSegment);
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
+function hasFileExtensionSegment(pathname: string): boolean {
+  return extractFileExtension(pathname) !== null;
+}
+
+function parseMediaType(contentType: string | null): string | null {
+  if (contentType === null) {
+    return null;
+  }
+  const essence = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return essence.length > 0 ? essence : null;
+}
+
+function isAttachmentContentDisposition(
+  contentDisposition: string | null,
+): boolean {
+  if (contentDisposition === null) {
     return false;
   }
-  return FILE_EXTENSION_PATTERN.test(decodedSegment);
+  const dispositionType =
+    contentDisposition.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return dispositionType === "attachment";
+}
+
+function normalizeRegisteredPaths(
+  registeredPaths: readonly string[],
+  allowedOrigin: string,
+): ReadonlySet<string> {
+  return new Set(
+    registeredPaths.map((path) =>
+      normalizePathname(new URL(path, allowedOrigin).pathname),
+    ),
+  );
+}
+
+function normalizeLocales(locales: readonly string[]): readonly string[] {
+  return locales
+    .map((locale) => locale.trim().replace(/^\/+|\/+$/gu, ""))
+    .filter((locale) => locale.length > 0);
 }
 
 function resolveCandidateUrl(
@@ -167,14 +218,11 @@ export function collectLocalDownloadLinkCandidates(
   const parsedPageUrl = parseHttpUrl(options.pageUrl, "pageUrl");
   const sourcePage = `${parsedPageUrl.pathname}${parsedPageUrl.search}`;
 
-  const normalizedRegisteredPaths = new Set(
-    options.registeredPaths.map((path) =>
-      normalizePathname(new URL(path, parsedAllowed.origin).pathname),
-    ),
+  const normalizedRegisteredPaths = normalizeRegisteredPaths(
+    options.registeredPaths,
+    parsedAllowed.origin,
   );
-  const normalizedLocales = options.locales
-    .map((locale) => locale.trim().replace(/^\/+|\/+$/gu, ""))
-    .filter((locale) => locale.length > 0);
+  const normalizedLocales = normalizeLocales(options.locales);
 
   const seenProbeUrls = new Set<string>();
   const candidates: LocalDownloadLinkCandidate[] = [];
@@ -246,11 +294,59 @@ async function probeSingleHop(
   return headResponse;
 }
 
+function validateDeliverableResponse(
+  candidate: LocalDownloadLinkCandidate,
+  finalUrl: string,
+  response: LocalDownloadProbeResponse,
+  registeredPaths: ReadonlySet<string>,
+  locales: readonly string[],
+): string | null {
+  if (!DELIVERABLE_OK_STATUSES.has(response.status)) {
+    return `sourcePage="${candidate.sourcePage}" href="${candidate.href}" probeUrl="${finalUrl}" returned HTTP ${response.status} with no downloadable content`;
+  }
+
+  const mediaType = parseMediaType(response.contentType);
+  const isOrdinaryHtml =
+    mediaType !== null &&
+    HTML_MEDIA_TYPES.has(mediaType) &&
+    !isAttachmentContentDisposition(response.contentDisposition);
+
+  if (!isOrdinaryHtml) {
+    return null;
+  }
+
+  const candidateExtension = extractFileExtension(
+    new URL(candidate.probeUrl).pathname,
+  );
+  if (
+    candidateExtension !== null &&
+    !HTML_FILE_EXTENSIONS.has(candidateExtension)
+  ) {
+    return `sourcePage="${candidate.sourcePage}" href="${candidate.href}" probeUrl="${finalUrl}" returned unexpected HTML (${mediaType}) for .${candidateExtension} download`;
+  }
+
+  // 下载链接被重定向到已注册站内页面且仅返回普通 HTML（非 attachment）时，视为未交付下载文件。
+  if (
+    finalUrl !== candidate.probeUrl &&
+    isRegisteredInternalPath(
+      new URL(finalUrl).pathname,
+      registeredPaths,
+      locales,
+    )
+  ) {
+    return `sourcePage="${candidate.sourcePage}" href="${candidate.href}" probeUrl="${finalUrl}" redirected to registered HTML page (${mediaType}) instead of a downloadable file`;
+  }
+
+  return null;
+}
+
 async function probeCandidate(
   candidate: LocalDownloadLinkCandidate,
   allowedOrigin: string,
   probe: LocalDownloadProbeFn,
   maxRedirects: number,
+  registeredPaths: ReadonlySet<string>,
+  locales: readonly string[],
 ): Promise<string | null> {
   const visited = new Set<string>([candidate.probeUrl]);
   let currentUrl = candidate.probeUrl;
@@ -260,7 +356,13 @@ async function probeCandidate(
     const { status, location } = response;
 
     if (status >= HTTP_STATUS_OK_MIN && status <= HTTP_STATUS_OK_MAX) {
-      return null;
+      return validateDeliverableResponse(
+        candidate,
+        currentUrl,
+        response,
+        registeredPaths,
+        locales,
+      );
     }
 
     if (
@@ -323,6 +425,12 @@ export async function verifyLocalDownloadLinks(
     return candidates;
   }
 
+  const normalizedRegisteredPaths = normalizeRegisteredPaths(
+    options.registeredPaths,
+    parsedAllowed.origin,
+  );
+  const normalizedLocales = normalizeLocales(options.locales);
+
   const failures: string[] = [];
   for (const candidate of candidates) {
     const failure = await probeCandidate(
@@ -330,6 +438,8 @@ export async function verifyLocalDownloadLinks(
       parsedAllowed.origin,
       options.probe,
       maxRedirects,
+      normalizedRegisteredPaths,
+      normalizedLocales,
     );
     if (failure !== null) {
       failures.push(failure);

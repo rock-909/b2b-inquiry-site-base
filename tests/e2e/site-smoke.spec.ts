@@ -119,9 +119,12 @@ test.describe("local download links", () => {
             method,
             maxRedirects: 0,
           });
+          const headers = probeResponse.headers();
           return {
             status: probeResponse.status(),
-            location: probeResponse.headers().location ?? null,
+            location: headers.location ?? null,
+            contentType: headers["content-type"] ?? null,
+            contentDisposition: headers["content-disposition"] ?? null,
           };
         },
       });
