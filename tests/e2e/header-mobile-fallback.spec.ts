@@ -1,24 +1,29 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
-import {
-  DEFAULT_LOCALE,
-  getLocaleMessages,
-  localizePath,
-} from "./site-page-cases";
+import { DEFAULT_LOCALE, localizePath } from "./site-page-cases";
 import { collectBrowserErrors } from "./test-environment-setup";
 
-function createLocaleTranslator(
-  locale: (typeof LOCALES_CONFIG.locales)[number],
-) {
-  return createTranslator({
-    locale,
-    messages: getLocaleMessages(locale) as Messages,
-    onError: (error) => {
-      throw error;
-    },
+function replaceUniqueHtmlFragment(
+  html: string,
+  pattern: RegExp,
+  replacement: string | ((...args: string[]) => string),
+  description: string,
+): string {
+  let matchCount = 0;
+  const nextHtml = html.replace(pattern, (...args) => {
+    matchCount += 1;
+    if (typeof replacement === "function") {
+      return replacement(...(args as string[]));
+    }
+    return replacement;
   });
+  if (matchCount !== 1) {
+    throw new Error(
+      `Expected exactly 1 match for ${description}, found ${matchCount}`,
+    );
+  }
+  return nextHtml;
 }
 
 async function routeDocumentHtml(
@@ -86,16 +91,90 @@ async function measureAndAssertFocus(
       panelRect.top + (Number.parseFloat(panelStyle.borderTopWidth) || 0);
     const panelClipBottom =
       panelRect.bottom - (Number.parseFloat(panelStyle.borderBottomWidth) || 0);
+    const panelClipLeft =
+      panelRect.left + (Number.parseFloat(panelStyle.borderLeftWidth) || 0);
+    const panelClipRight =
+      panelRect.right - (Number.parseFloat(panelStyle.borderRightWidth) || 0);
     const targetRect = targetEl.getBoundingClientRect();
     const targetStyle = getComputedStyle(targetEl);
     const outlineWidth = Number.parseFloat(targetStyle.outlineWidth) || 0;
     const outlineOffset = Number.parseFloat(targetStyle.outlineOffset) || 0;
     const ringExpand = outlineWidth + outlineOffset;
-    const range = document.createRange();
-    range.selectNodeContents(targetEl);
-    const textRect = range.getBoundingClientRect();
+    const measureVertical = () => {
+      const tRect = targetEl.getBoundingClientRect();
+      const r = document.createRange();
+      r.selectNodeContents(targetEl);
+      const txtRect = r.getBoundingClientRect();
+      return {
+        targetTop: Number(tRect.top.toFixed(1)),
+        targetBottom: Number(tRect.bottom.toFixed(1)),
+        textTop: Number(txtRect.top.toFixed(1)),
+        textBottom: Number(txtRect.bottom.toFixed(1)),
+        focusRingTop: Number((tRect.top - ringExpand).toFixed(1)),
+        focusRingBottom: Number((tRect.bottom + ringExpand).toFixed(1)),
+      };
+    };
+
+    const initialVertical = measureVertical();
+    const panelClipHeight = panelClipBottom - panelClipTop;
+    const focusRingHeight =
+      initialVertical.focusRingBottom - initialVertical.focusRingTop;
+    const fitsInsidePanel = focusRingHeight <= panelClipHeight + 1;
+    const maxScroll = Math.max(0, panelEl.scrollHeight - panelEl.clientHeight);
+    const originalScrollTop = panelEl.scrollTop;
+
+    const visLeft = Math.max(targetRect.left, panelClipLeft, 0);
+    const visRight = Math.min(
+      targetRect.right,
+      panelClipRight,
+      window.innerWidth,
+    );
+    const visTop = Math.max(targetRect.top, panelClipTop, 0);
+    const visBottom = Math.min(
+      targetRect.bottom,
+      panelClipBottom,
+      window.innerHeight,
+    );
+    const hasVisibleArea = visRight - visLeft > 1 && visBottom - visTop > 1;
+    const targetHit = hasVisibleArea
+      ? document.elementFromPoint(
+          (visLeft + visRight) / 2,
+          (visTop + visBottom) / 2,
+        )
+      : null;
+    const targetUnobstructed =
+      targetHit !== null &&
+      (targetHit === targetEl || targetEl.contains(targetHit));
+    const isOperable =
+      targetEl.tagName === "A"
+        ? Boolean(targetEl.getAttribute("href")?.trim())
+        : targetEl.tagName === "SUMMARY" || targetEl.tagName === "BUTTON";
+
+    let topReach: ReturnType<typeof measureVertical> | null = null;
+    let bottomReach: ReturnType<typeof measureVertical> | null = null;
+    if (!fitsInsidePanel) {
+      const topDelta = initialVertical.focusRingTop - panelClipTop;
+      panelEl.scrollTop = Math.max(
+        0,
+        Math.min(maxScroll, originalScrollTop + topDelta - 4),
+      );
+      topReach = measureVertical();
+
+      const bottomDelta = measureVertical().focusRingBottom - panelClipBottom;
+      panelEl.scrollTop = Math.max(
+        0,
+        Math.min(maxScroll, panelEl.scrollTop + bottomDelta + 4),
+      );
+      bottomReach = measureVertical();
+
+      panelEl.scrollTop = originalScrollTop;
+    }
 
     return {
+      isFocused: document.activeElement === targetEl,
+      targetUnobstructed,
+      isOperable,
+      fitsInsidePanel,
       windowScrollY: Math.round(window.scrollY),
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
@@ -108,16 +187,15 @@ async function measureAndAssertFocus(
       panelRight: Number(panelRect.right.toFixed(1)),
       panelClipTop: Number(panelClipTop.toFixed(1)),
       panelClipBottom: Number(panelClipBottom.toFixed(1)),
-      scrollTop: Number(panelEl.scrollTop.toFixed(1)),
-      maxScroll: Number(
-        Math.max(0, panelEl.scrollHeight - panelEl.clientHeight).toFixed(1),
-      ),
-      targetTop: Number(targetRect.top.toFixed(1)),
-      targetBottom: Number(targetRect.bottom.toFixed(1)),
-      textTop: Number(textRect.top.toFixed(1)),
-      textBottom: Number(textRect.bottom.toFixed(1)),
-      focusRingTop: Number((targetRect.top - ringExpand).toFixed(1)),
-      focusRingBottom: Number((targetRect.bottom + ringExpand).toFixed(1)),
+      panelClipLeft: Number(panelClipLeft.toFixed(1)),
+      panelClipRight: Number(panelClipRight.toFixed(1)),
+      scrollTop: Number(originalScrollTop.toFixed(1)),
+      maxScroll: Number(maxScroll.toFixed(1)),
+      targetLeft: Number(targetRect.left.toFixed(1)),
+      targetRight: Number(targetRect.right.toFixed(1)),
+      ...initialVertical,
+      topReach,
+      bottomReach,
     };
   });
 
@@ -127,6 +205,15 @@ async function measureAndAssertFocus(
   const gte = (v: number, min: number, msg: string) =>
     expect(v, `${msg} on ${ctx}`).toBeGreaterThanOrEqual(min);
 
+  expect(metrics.isFocused, `target must hold DOM focus on ${ctx}`).toBe(true);
+  expect(
+    metrics.targetUnobstructed,
+    `visible target area must be unobstructed on ${ctx}`,
+  ).toBe(true);
+  expect(
+    metrics.isOperable,
+    `target must be operable (valid href/trigger) on ${ctx}`,
+  ).toBe(true);
   expect(
     metrics.summaryUnobstructed,
     `open summary trigger must remain unobstructed on ${ctx}`,
@@ -143,51 +230,130 @@ async function measureAndAssertFocus(
   gte(metrics.panelLeft, -1, "panel left overflow");
   lte(metrics.panelRight, metrics.viewportWidth + 1, "panel right");
 
-  // Trigger text against BOTH panel clipping rect AND viewport
-  gte(metrics.textTop, metrics.panelClipTop - 1, "text top vs panel clip");
-  lte(
-    metrics.textBottom,
-    metrics.panelClipBottom + 1,
-    "text bottom vs panel clip",
-  );
-  gte(metrics.textTop, -1, "text top vs viewport");
-  lte(metrics.textBottom, metrics.viewportHeight + 1, "text bot vs vp");
+  // Horizontal bounds of focus target inside panel
+  gte(metrics.targetLeft, metrics.panelClipLeft - 1, "target left vs panel");
+  lte(metrics.targetRight, metrics.panelClipRight + 1, "target right vs panel");
 
-  // Trigger outer box against BOTH panel clipping rect AND viewport
-  gte(
-    metrics.targetTop,
-    metrics.panelClipTop - 1,
-    "outer box top vs panel clip",
-  );
-  lte(
-    metrics.targetBottom,
-    metrics.panelClipBottom + 1,
-    "outer box bottom vs panel clip",
-  );
-  gte(metrics.targetTop, -1, "outer box top vs viewport");
-  lte(
-    metrics.targetBottom,
-    metrics.viewportHeight + 1,
-    "outer box bottom vs viewport",
-  );
+  if (metrics.fitsInsidePanel) {
+    // Short/normal target: entire text, outer box, and focus ring must fit simultaneously
+    gte(metrics.textTop, metrics.panelClipTop - 1, "text top vs panel clip");
+    lte(
+      metrics.textBottom,
+      metrics.panelClipBottom + 1,
+      "text bottom vs panel clip",
+    );
+    gte(metrics.textTop, -1, "text top vs viewport");
+    lte(metrics.textBottom, metrics.viewportHeight + 1, "text bot vs vp");
 
-  // Focus ring against BOTH panel clipping rect AND viewport
-  gte(
-    metrics.focusRingTop,
-    metrics.panelClipTop - 1,
-    "focus ring top vs panel clip",
-  );
-  lte(
-    metrics.focusRingBottom,
-    metrics.panelClipBottom + 1,
-    "focus ring bottom vs panel clip",
-  );
-  gte(metrics.focusRingTop, -1, "focus ring top vs viewport");
-  lte(
-    metrics.focusRingBottom,
-    metrics.viewportHeight + 1,
-    "focus ring bottom vs viewport",
-  );
+    gte(
+      metrics.targetTop,
+      metrics.panelClipTop - 1,
+      "outer box top vs panel clip",
+    );
+    lte(
+      metrics.targetBottom,
+      metrics.panelClipBottom + 1,
+      "outer box bottom vs panel clip",
+    );
+    gte(metrics.targetTop, -1, "outer box top vs viewport");
+    lte(
+      metrics.targetBottom,
+      metrics.viewportHeight + 1,
+      "outer box bottom vs viewport",
+    );
+
+    gte(
+      metrics.focusRingTop,
+      metrics.panelClipTop - 1,
+      "focus ring top vs panel clip",
+    );
+    lte(
+      metrics.focusRingBottom,
+      metrics.panelClipBottom + 1,
+      "focus ring bottom vs panel clip",
+    );
+    gte(metrics.focusRingTop, -1, "focus ring top vs viewport");
+    lte(
+      metrics.focusRingBottom,
+      metrics.viewportHeight + 1,
+      "focus ring bottom vs viewport",
+    );
+
+    if (metrics.maxScroll > 0) {
+      expect(
+        metrics.scrollTop,
+        `panel must scroll internally to trigger on ${ctx}`,
+      ).toBeGreaterThan(0);
+    }
+  } else {
+    // Genuinely oversized target (taller than panel clip height, e.g. single-locale long CTA at 320x360/32px):
+    // verify it intersects the visible panel and both its top and bottom (text + focus ring) are reachable via panel scroll.
+    expect(
+      metrics.maxScroll,
+      `oversized target must make panel scrollable on ${ctx}`,
+    ).toBeGreaterThan(0);
+    expect(
+      metrics.targetBottom,
+      `oversized target must intersect panel top on ${ctx}`,
+    ).toBeGreaterThan(metrics.panelClipTop + 1);
+    expect(
+      metrics.targetTop,
+      `oversized target must intersect panel bottom on ${ctx}`,
+    ).toBeLessThan(metrics.panelClipBottom - 1);
+
+    expect(metrics.topReach, `missing topReach on ${ctx}`).not.toBeNull();
+    expect(metrics.bottomReach, `missing bottomReach on ${ctx}`).not.toBeNull();
+
+    if (metrics.topReach && metrics.bottomReach) {
+      gte(
+        metrics.topReach.textTop,
+        metrics.panelClipTop - 1,
+        "oversized text top reachable vs panel clip",
+      );
+      gte(metrics.topReach.textTop, -1, "oversized text top vs viewport");
+      gte(
+        metrics.topReach.targetTop,
+        metrics.panelClipTop - 1,
+        "oversized box top reachable vs panel clip",
+      );
+      gte(
+        metrics.topReach.focusRingTop,
+        metrics.panelClipTop - 1,
+        "oversized focus ring top reachable vs panel clip",
+      );
+      gte(
+        metrics.topReach.focusRingTop,
+        -1,
+        "oversized focus ring top vs viewport",
+      );
+
+      lte(
+        metrics.bottomReach.textBottom,
+        metrics.panelClipBottom + 1,
+        "oversized text bottom reachable vs panel clip",
+      );
+      lte(
+        metrics.bottomReach.textBottom,
+        metrics.viewportHeight + 1,
+        "oversized text bottom vs viewport",
+      );
+      lte(
+        metrics.bottomReach.targetBottom,
+        metrics.panelClipBottom + 1,
+        "oversized box bottom reachable vs panel clip",
+      );
+      lte(
+        metrics.bottomReach.focusRingBottom,
+        metrics.panelClipBottom + 1,
+        "oversized focus ring bottom reachable vs panel clip",
+      );
+      lte(
+        metrics.bottomReach.focusRingBottom,
+        metrics.viewportHeight + 1,
+        "oversized focus ring bottom vs viewport",
+      );
+    }
+  }
 
   if (expectedMinScrollY === 0) {
     expect(
@@ -196,13 +362,6 @@ async function measureAndAssertFocus(
     ).toBe(0);
   } else {
     gte(metrics.windowScrollY, expectedMinScrollY, "pre-scrolled winY");
-  }
-
-  if (metrics.maxScroll > 0) {
-    expect(
-      metrics.scrollTop,
-      `panel must scroll internally to trigger on ${ctx}`,
-    ).toBeGreaterThan(0);
   }
 }
 
@@ -266,9 +425,6 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
         '<svg xmlns="http://www.w3.org/2000/svg" width="140" height="32"><rect width="140" height="32" fill="#0f172a"/></svg>',
       )}`;
       const syntheticLogoHtml = `<a aria-label="Synthetic Brand" class="flex max-w-full min-w-0 items-center rounded-sm transition-opacity hover:opacity-80" href="${localizePath(secondaryOrDefaultLocale, PATHS_CONFIG.home)}"><img alt="Synthetic Brand Logo" loading="eager" width="140" height="32" decoding="async" class="h-auto max-h-8 w-auto max-w-full object-contain" src="${syntheticLogoSvg}"/></a>`;
-      const contactOriginalLabel = createLocaleTranslator(
-        secondaryOrDefaultLocale,
-      )("navigation.contactSales");
 
       for (const viewport of VIEWPORTS) {
         const context = await browser.newContext({
@@ -289,12 +445,19 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
               `<style>html { font-size: 32px !important; } ${extraStyles}</style></head>`,
             );
             if (scenario.wrappedHeader) {
-              html = html
-                .replace(
-                  /<div class="header-nav-left">[\s\S]*?<\/div>/u,
-                  `<div class="header-nav-left">${syntheticLogoHtml}</div>`,
-                )
-                .replaceAll(contactOriginalLabel, wrappedCtaText);
+              html = replaceUniqueHtmlFragment(
+                html,
+                /<div class="header-nav-left">[\s\S]*?<\/div>/gu,
+                `<div class="header-nav-left">${syntheticLogoHtml}</div>`,
+                "header-nav-left slot",
+              );
+              html = replaceUniqueHtmlFragment(
+                html,
+                /(<span\b[^>]*\bdata-testid="header-mobile-contact-label"[^>]*>)[\s\S]*?(<\/span>)/gu,
+                (_match, openTag, closeTag) =>
+                  `${openTag}${wrappedCtaText}${closeTag}`,
+                "header-mobile-contact-label span",
+              );
             }
             if (scenario.emptyNav) {
               html = html.replace(
@@ -309,6 +472,15 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
             waitUntil: "domcontentloaded",
           });
           expect(response?.status()).toBe(200);
+
+          if (scenario.wrappedHeader) {
+            await expect(
+              page.getByTestId("header-mobile-contact-label"),
+            ).toHaveText(wrappedCtaText);
+            await expect(
+              page.locator('.header-nav-left img[alt="Synthetic Brand Logo"]'),
+            ).toBeVisible();
+          }
 
           const appliedPreScroll =
             scenario.preScrollY > 0
