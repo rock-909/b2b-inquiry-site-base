@@ -84,7 +84,12 @@ interface ClosedMobileHeaderMetrics {
   menuButtonRight: number;
   leftSlotDisplay: string;
   leftSlotWidth: number;
+  logoLeft: number | null;
   logoRight: number | null;
+  logoTop: number | null;
+  logoBottom: number | null;
+  logoWidth: number | null;
+  logoHeight: number | null;
   rightSlotRight: number;
 }
 
@@ -220,8 +225,16 @@ async function measureClosedMobileHeader(
     const leftRect = leftSlot.getBoundingClientRect();
     const rightRect = rightSlot.getBoundingClientRect();
     const logoLink = leftSlot.querySelector<HTMLElement>("a");
-    const logoRight = logoLink
-      ? Number(logoLink.getBoundingClientRect().right.toFixed(1))
+    const logoImg = leftSlot.querySelector<HTMLElement>("img");
+    const logoRect = logoLink ? logoLink.getBoundingClientRect() : null;
+    const logoImgRect = logoImg ? logoImg.getBoundingClientRect() : logoRect;
+    const logoLeft = logoRect ? Number(logoRect.left.toFixed(1)) : null;
+    const logoRight = logoRect ? Number(logoRect.right.toFixed(1)) : null;
+    const logoTop = logoRect ? Number(logoRect.top.toFixed(1)) : null;
+    const logoBottom = logoRect ? Number(logoRect.bottom.toFixed(1)) : null;
+    const logoWidth = logoImgRect ? Number(logoImgRect.width.toFixed(1)) : null;
+    const logoHeight = logoImgRect
+      ? Number(logoImgRect.height.toFixed(1))
       : null;
 
     return {
@@ -261,7 +274,12 @@ async function measureClosedMobileHeader(
       menuButtonRight: Number(menuRect.right.toFixed(1)),
       leftSlotDisplay: getComputedStyle(leftSlot).display,
       leftSlotWidth: Number(leftRect.width.toFixed(1)),
+      logoLeft,
       logoRight,
+      logoTop,
+      logoBottom,
+      logoWidth,
+      logoHeight,
       rightSlotRight: Number(rightRect.right.toFixed(1)),
     };
   });
@@ -340,11 +358,30 @@ function assertReadableNoOverflowNoOverlap(
     metrics.ctaRight,
     `CTA overlaps menu button on ${contextLabel} (${JSON.stringify(metrics)})`,
   ).toBeLessThanOrEqual(metrics.menuButtonLeft + 1);
-  if (metrics.logoRight !== null) {
+  if (
+    metrics.logoLeft !== null &&
+    metrics.logoRight !== null &&
+    metrics.logoTop !== null &&
+    metrics.logoBottom !== null
+  ) {
+    const horizontalOverlap =
+      metrics.logoRight > metrics.ctaLeft + 1 &&
+      metrics.logoLeft < metrics.ctaRight - 1;
+    const verticalOverlap =
+      metrics.logoBottom > metrics.ctaTop + 1 &&
+      metrics.logoTop < metrics.ctaBottom - 1;
     expect(
-      metrics.logoRight,
+      horizontalOverlap && verticalOverlap,
       `logo overlaps CTA on ${contextLabel} (${JSON.stringify(metrics)})`,
-    ).toBeLessThanOrEqual(metrics.ctaLeft + 1);
+    ).toBe(false);
+    expect(
+      metrics.logoTop,
+      `logo overflows header top on ${contextLabel} (${JSON.stringify(metrics)})`,
+    ).toBeGreaterThanOrEqual(metrics.headerTop - 1);
+    expect(
+      metrics.logoBottom,
+      `logo overflows header bottom on ${contextLabel} (${JSON.stringify(metrics)})`,
+    ).toBeLessThanOrEqual(metrics.headerBottom + 1);
   }
   expect(
     metrics.ctaTop,
@@ -639,16 +676,20 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
     const withLogo = await measureClosedMobileHeader(page);
     expect(withLogo.leftSlotDisplay).toBe("flex");
     expect(withLogo.logoRight).not.toBeNull();
+    expect(withLogo.logoWidth).toBeGreaterThanOrEqual(100);
+    expect(withLogo.logoHeight).toBeGreaterThanOrEqual(22);
     assertReadableNoOverflowNoOverlap(
       withLogo,
       "synthetic logo at 320x568 200%",
     );
 
-    // 2. Long compound, CJK, and multi-word owner CTA labels still wrap safely without overflow, clipping, or overlap.
+    // 2. Long compound, CJK, and multi-word owner CTA labels still wrap safely without overflow, clipping, or overlap,
+    // while keeping the 140x32 brand logo legible instead of squeezing it down to an unreadable strip.
     for (const syntheticLabel of [
       "UltraLongUnbreakableTechnicalSpecificationRequestLabel",
       "联系工程师获取报价",
       "Request comprehensive custom industrial fabrication quotation today",
+      "Solicitar información técnica y presupuesto para proyectos industriales",
     ]) {
       await page.evaluate((text) => {
         const label = document.querySelector(
@@ -663,6 +704,14 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
         metrics,
         `synthetic CTA "${syntheticLabel}"`,
       );
+      expect(metrics.logoWidth).toBeGreaterThanOrEqual(100);
+      expect(metrics.logoHeight).toBeGreaterThanOrEqual(22);
+      if (
+        syntheticLabel ===
+        "Solicitar información técnica y presupuesto para proyectos industriales"
+      ) {
+        expect(metrics.midWordBreaks).toEqual([]);
+      }
     }
 
     expect(pageErrors).toStrictEqual([]);
