@@ -16,6 +16,7 @@ import {
   prepareTurnstileLiveBuild,
   resolveInstalledNextCli,
   SHARED_LIVE_DIST_DIR,
+  writeIsolatedBuildFile,
 } from "../e2e/helpers/turnstile-live-build";
 
 const REPO_ROOT = resolve(__dirname, "../..");
@@ -470,5 +471,106 @@ describe("turnstile live build concurrency isolation", () => {
     expect(readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8")).toBe(
       initialLockfile,
     );
+  });
+
+  // 共享配置/词典通过软链（文件软链与目录软链）挂载在 src/ 与 messages/ 下时，
+  // 隔离构建根必须将其物化为私有常规文件；通过 writeIsolatedBuildFile 改写后原共享文件字节不变，
+  // 且 writeIsolatedBuildFile 拒绝越界路径、软链父目录和软链目标文件。
+  it("dereferences symlinked src/messages files and directories and refuses unsafe writes outside the isolated root", async () => {
+    const sharedDir = mkdtempSync(join(tmpdir(), "b2b-shared-config-"));
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "b2b-symlinked-dirs-"));
+    createdDirs.push(sharedDir, fixtureRoot);
+
+    const sharedSiteConfig = join(sharedDir, "shared-single-site.ts");
+    const sharedMessagesDir = join(sharedDir, "shared-messages-base");
+    const sharedEnMessages = join(sharedMessagesDir, "en", "messages.json");
+    const originalSiteConfigBytes = Buffer.from(
+      'export const SINGLE_SITE_CONFIG = { name: "Shared Brand" };\n',
+      "utf8",
+    );
+    const originalMessagesBytes = Buffer.from(
+      '{"navigation":{"home":"Home"}}\n',
+      "utf8",
+    );
+
+    mkdirSync(dirname(sharedEnMessages), { recursive: true });
+    writeFileSync(sharedSiteConfig, originalSiteConfigBytes);
+    writeFileSync(sharedEnMessages, originalMessagesBytes);
+
+    mkdirSync(join(fixtureRoot, "src", "config"), { recursive: true });
+    mkdirSync(join(fixtureRoot, "messages"), { recursive: true });
+    symlinkSync(
+      sharedSiteConfig,
+      join(fixtureRoot, "src", "config", "single-site.ts"),
+    );
+    symlinkSync(sharedMessagesDir, join(fixtureRoot, "messages", "base"));
+
+    const handle = await prepareTurnstileLiveBuild({
+      repoRoot: fixtureRoot,
+      runBuild: ({ buildRoot }) => {
+        const isolatedConfig = join(
+          buildRoot,
+          "src",
+          "config",
+          "single-site.ts",
+        );
+        const isolatedMessagesBase = join(buildRoot, "messages", "base");
+        const isolatedEnMessages = join(
+          buildRoot,
+          "messages",
+          "base",
+          "en",
+          "messages.json",
+        );
+
+        expect(lstatSync(isolatedConfig).isSymbolicLink()).toBe(false);
+        expect(lstatSync(isolatedConfig).isFile()).toBe(true);
+        expect(lstatSync(isolatedMessagesBase).isSymbolicLink()).toBe(false);
+        expect(lstatSync(isolatedMessagesBase).isDirectory()).toBe(true);
+        expect(lstatSync(isolatedEnMessages).isSymbolicLink()).toBe(false);
+        expect(lstatSync(isolatedEnMessages).isFile()).toBe(true);
+
+        writeIsolatedBuildFile(
+          buildRoot,
+          join("src", "config", "single-site.ts"),
+          'export const SINGLE_SITE_CONFIG = { name: "Mutated In Isolated Root" };\n',
+        );
+        writeIsolatedBuildFile(
+          buildRoot,
+          join("messages", "base", "en", "messages.json"),
+          '{"navigation":{"home":"Mutated"}}\n',
+        );
+
+        // 验证 writeIsolatedBuildFile 拒绝越界路径、软链父目录与软链目标。
+        expect(() =>
+          writeIsolatedBuildFile(buildRoot, "../escape.txt", "bad"),
+        ).toThrow(/outside buildRoot/u);
+
+        symlinkSync(sharedDir, join(buildRoot, "linked-parent"));
+        expect(() =>
+          writeIsolatedBuildFile(
+            buildRoot,
+            join("linked-parent", "shared-single-site.ts"),
+            "bad",
+          ),
+        ).toThrow(/non-private parent directory/u);
+
+        symlinkSync(sharedSiteConfig, join(buildRoot, "linked-file.ts"));
+        expect(() =>
+          writeIsolatedBuildFile(buildRoot, "linked-file.ts", "bad"),
+        ).toThrow(/symlink or non-regular target/u);
+      },
+    });
+
+    // 原共享文件字节必须完全不变。
+    expect(readFileSync(sharedSiteConfig).equals(originalSiteConfigBytes)).toBe(
+      true,
+    );
+    expect(readFileSync(sharedEnMessages).equals(originalMessagesBytes)).toBe(
+      true,
+    );
+
+    handle.cleanup();
+    expect(hasPathEntry(handle.buildRoot)).toBe(false);
   });
 });

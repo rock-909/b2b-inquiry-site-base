@@ -132,10 +132,7 @@ function HeaderUtilityControls({
         href={contactHref}
         prefetch={false}
         data-testid="header-cta"
-        className={cn(
-          HEADER_CTA_CLASS,
-          "header-cta-desktop-only shrink-0 whitespace-nowrap",
-        )}
+        className={cn(HEADER_CTA_CLASS, "header-cta-desktop-only")}
       >
         <span data-testid="header-contact-sales-label" translate="no">
           {contactSalesLabel}
@@ -159,7 +156,7 @@ function HeaderUtilityControls({
         </Link>
       </div>
       {hasLanguageSwitch ? (
-        <div className="header-desktop-only h-10 items-center">
+        <div className="header-desktop-only min-h-10 max-w-full items-center">
           <LanguageToggleIsland ariaLabel={languageAriaLabel} locale={locale} />
         </div>
       ) : null}
