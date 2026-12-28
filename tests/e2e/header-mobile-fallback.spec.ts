@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { JSDOM } from "jsdom";
 import { createTranslator, type Messages } from "next-intl";
 import { LOCALES_CONFIG } from "@/config/paths/locales-config";
 import { PATHS_CONFIG } from "@/config/paths/paths-config";
@@ -53,64 +54,60 @@ function replaceUniqueHtmlFragment(
 }
 
 function removeUniqueFallbackLanguageSwitcherBlock(navHtml: string): string {
-  const detailsMatches = [
-    ...navHtml.matchAll(
-      /<details\b[^>]*\bdata-testid="mobile-language-switcher"[^>]*>/gu,
-    ),
-  ];
-  if (detailsMatches.length !== 1 || detailsMatches[0]?.index === undefined) {
-    throw new Error(
-      `Expected exactly 1 match for fallback panel language switcher block, found ${detailsMatches.length}`,
+  const dom = new JSDOM(navHtml);
+  try {
+    const switchers = dom.window.document.querySelectorAll(
+      'details[data-testid="mobile-language-switcher"]',
     );
-  }
-
-  const detailsIndex = detailsMatches[0].index;
-  const divTagPattern = /<\/?div\b[^>]*>/gu;
-  const openDivIndices: number[] = [];
-  let startIndex = -1;
-  let endIndex = -1;
-  let remainingDepth = 0;
-
-  for (
-    let tagMatch = divTagPattern.exec(navHtml);
-    tagMatch !== null;
-    tagMatch = divTagPattern.exec(navHtml)
-  ) {
-    const isClosing = tagMatch[0].startsWith("</");
-    if (tagMatch.index < detailsIndex) {
-      if (isClosing) {
-        openDivIndices.pop();
-      } else {
-        openDivIndices.push(tagMatch.index);
-      }
-      continue;
+    const [switcher] = Array.from(switchers);
+    if (switchers.length !== 1 || !switcher) {
+      throw new Error(
+        `Expected exactly 1 match for fallback panel language switcher block, found ${switchers.length}`,
+      );
     }
-
-    if (startIndex === -1) {
-      const enclosingStart = openDivIndices.pop();
-      if (enclosingStart === undefined) {
-        throw new Error(
-          "Missing enclosing <div> for fallback panel language switcher block",
-        );
-      }
-      startIndex = enclosingStart;
-      remainingDepth = 1;
+    const wrapper = switcher.parentElement;
+    if (!wrapper || wrapper.tagName !== "DIV") {
+      throw new Error(
+        "Missing enclosing <div> for fallback panel language switcher block",
+      );
     }
-
-    remainingDepth += isClosing ? -1 : 1;
-    if (remainingDepth === 0) {
-      endIndex = divTagPattern.lastIndex;
-      break;
-    }
-  }
-
-  if (startIndex === -1 || endIndex === -1) {
-    throw new Error(
-      "Unclosed enclosing <div> for fallback panel language switcher block",
+    wrapper.remove();
+    const nav = dom.window.document.querySelector(
+      'nav[data-testid="header-mobile-navigation-fallback-links"]',
     );
+    if (!nav) {
+      throw new Error("Missing fallback navigation element");
+    }
+    return nav.outerHTML;
+  } finally {
+    dom.window.close();
   }
+}
 
-  return `${navHtml.slice(0, startIndex)}${navHtml.slice(endIndex)}`;
+function removeFallbackNavDirectList(html: string): string {
+  const dom = new JSDOM(html);
+  try {
+    const navs = dom.window.document.querySelectorAll(
+      'nav[data-testid="header-mobile-navigation-fallback-links"]',
+    );
+    const [nav] = Array.from(navs);
+    if (navs.length !== 1 || !nav) {
+      throw new Error(
+        `Expected exactly 1 match for fallback panel navigation links, found ${navs.length}`,
+      );
+    }
+    for (const child of Array.from(nav.children)) {
+      if (child.tagName === "UL") {
+        child.remove();
+      }
+    }
+    const doctype = dom.window.document.doctype
+      ? `<!DOCTYPE ${dom.window.document.doctype.name}>`
+      : "";
+    return `${doctype}${dom.window.document.documentElement.outerHTML}`;
+  } finally {
+    dom.window.close();
+  }
 }
 
 async function routeDocumentHtml(
@@ -516,6 +513,33 @@ async function assertKeyboardActivationAndClose(
   expect(new URL(page.url()).pathname).toBe(expectedPathname);
 }
 
+async function assertEmptyNavPanelControls(
+  page: Page,
+  fallbackPanel: Locator,
+  originalContactLabel: string,
+  hasLanguageSwitch: boolean,
+): Promise<Locator> {
+  const panelInquiryCta = fallbackPanel
+    .locator(
+      '[data-testid="header-mobile-navigation-fallback-links"] > div > a[href]',
+    )
+    .first();
+  await expect(
+    fallbackPanel.locator(
+      '[data-testid="header-mobile-navigation-fallback-links"] ul',
+    ),
+  ).toHaveCount(0);
+  await expect(panelInquiryCta).toBeVisible();
+  await expect(panelInquiryCta).toHaveText(originalContactLabel);
+  if (hasLanguageSwitch) {
+    await expect(
+      fallbackPanel.getByTestId("mobile-language-trigger"),
+    ).toBeVisible();
+    await pressTabUntilFocused(page, panelInquiryCta);
+  }
+  return panelInquiryCta;
+}
+
 const NO_JS_SCENARIOS = [
   {
     name: "ordinary-nav home",
@@ -617,10 +641,7 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
               );
             }
             if (scenario.emptyNav) {
-              html = html.replace(
-                /(<nav[^>]*data-testid="header-mobile-navigation-fallback-links"[^>]*>)<ul[\s\S]*?<\/ul>/u,
-                "$1",
-              );
+              html = removeFallbackNavDirectList(html);
             }
             return html;
           });
@@ -669,6 +690,15 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
           );
           await expect(fallbackPanel).toBeVisible();
 
+          const panelInquiryCta = scenario.emptyNav
+            ? await assertEmptyNavPanelControls(
+                page,
+                fallbackPanel,
+                originalContactLabel,
+                hasLanguageSwitch,
+              )
+            : null;
+
           const focusTarget = hasLanguageSwitch
             ? fallbackPanel.getByTestId("mobile-language-trigger")
             : fallbackPanel.locator("a[href], summary").last();
@@ -699,6 +729,19 @@ test.describe("No-JS mobile navigation fallback panel bounds (B14)", () => {
             fallbackPanel,
             focusTarget,
           );
+
+          if (panelInquiryCta && hasLanguageSwitch) {
+            await menuSummary.focus();
+            await page.keyboard.press("Enter");
+            await expect(fallbackPanel).toBeVisible();
+            await pressTabUntilFocused(page, panelInquiryCta);
+            await assertKeyboardActivationAndClose(
+              page,
+              menuSummary,
+              fallbackPanel,
+              panelInquiryCta,
+            );
+          }
 
           expect(pageErrors).toStrictEqual([]);
         } finally {
