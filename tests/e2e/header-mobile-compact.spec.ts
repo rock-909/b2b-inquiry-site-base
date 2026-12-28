@@ -603,24 +603,33 @@ test.describe("Closed mobile header compact scaling (B14)", () => {
           ).toBeHidden();
 
           const desktopLayout = await page.evaluate(() => {
+            const header = document.querySelector<HTMLElement>("header");
             const leftSlot = document.querySelector<HTMLElement>(
               "header .header-nav-left",
             );
             const rightSlot = document.querySelector<HTMLElement>(
               "header .header-nav-right",
             );
-            if (!leftSlot || !rightSlot) {
+            if (!header || !leftSlot || !rightSlot) {
               throw new Error("Missing desktop header slots");
             }
+            const headerRect = header.getBoundingClientRect();
+            const rightRect = rightSlot.getBoundingClientRect();
             return {
+              leftHasChildren: leftSlot.childElementCount > 0,
               leftDisplay: getComputedStyle(leftSlot).display,
-              rightMarginLeft: Number.parseFloat(
-                getComputedStyle(rightSlot).marginLeft,
-              ),
+              rightWithinHeader:
+                rightRect.right <= headerRect.right + 1 &&
+                rightRect.left >= headerRect.left - 1,
+              rootOverflowPx:
+                document.documentElement.scrollWidth - window.innerWidth,
             };
           });
-          expect(desktopLayout.leftDisplay).toBe("flex");
-          expect(desktopLayout.rightMarginLeft).toBe(0);
+          expect(desktopLayout.leftDisplay).toBe(
+            desktopLayout.leftHasChildren ? "flex" : "none",
+          );
+          expect(desktopLayout.rightWithinHeader).toBe(true);
+          expect(desktopLayout.rootOverflowPx).toBeLessThanOrEqual(1);
           expect(pageErrors).toStrictEqual([]);
         } finally {
           await context.close();

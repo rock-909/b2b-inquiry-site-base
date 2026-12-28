@@ -47,9 +47,16 @@ interface OpenState {
 // 与 vercel.com 实测一致：悬停约 100ms 后展开，指针离开约 150ms 后收起。
 const HOVER_OPEN_DELAY_MS = 100;
 const HOVER_CLOSE_DELAY_MS = 150;
+const HEADER_SELECTOR = "body > header";
+const LANGUAGE_SUGGESTION_SELECTOR = '[id^="language-suggestion-"]';
+const HEADER_FLOW_DATASET_KEY = "headerFlow";
+const DEFAULT_ROOT_FONT_SIZE_PX = 16;
+// 桌面二级菜单在粘性页头下至少保留 8rem 可视滚区，避免多行页头叠加语言建议条把面板压成零高度或仅剩细缝。
+const MIN_STICKY_PANEL_HEIGHT_REM = 8;
+const PANEL_BORDER_ALLOWANCE_PX = 2;
 
 const TOP_ITEM_CLASS =
-  "relative inline-flex h-8 items-center rounded-[var(--control-radius)] px-3 text-sm font-medium text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground";
+  "relative inline-flex min-h-8 max-w-full items-center rounded-[var(--control-radius)] px-3 py-1 text-left text-sm font-medium text-muted-foreground [overflow-wrap:anywhere] transition-colors duration-150 ease-out hover:text-foreground";
 
 const SUB_LINK_CLASS =
   "group inline-flex items-center gap-1 rounded-sm text-xl leading-8 font-normal text-foreground";
@@ -63,6 +70,84 @@ const panelId = (key: string) => `header-nav-panel-${key}`;
 // 面板内有键盘焦点时，指针移动不收起或切换面板。
 const isFocusInPanel = () =>
   Boolean(document.activeElement?.closest("[data-nav-panel]"));
+
+// 依据实际视口高度、页头高度与可见语言建议条高度，动态决定是否将页头回落到文档流，
+// 避免多行页头叠加语言建议条在 >480px 视口把二级菜单面板压成不可见。
+function syncHeaderFlowLayout(): void {
+  const root = document.documentElement;
+  const header = document.querySelector<HTMLElement>(HEADER_SELECTOR);
+  if (!header) {
+    delete root.dataset[HEADER_FLOW_DATASET_KEY];
+    return;
+  }
+
+  const headerHeight = header.getBoundingClientRect().height;
+  const visibleSuggestion = document.querySelector<HTMLElement>(
+    `${LANGUAGE_SUGGESTION_SELECTOR}:not([hidden])`,
+  );
+  const suggestionHeight = visibleSuggestion
+    ? visibleSuggestion.getBoundingClientRect().height
+    : 0;
+  const rootFontSize =
+    Number.parseFloat(getComputedStyle(root).fontSize) ||
+    DEFAULT_ROOT_FONT_SIZE_PX;
+  const remainingPanelHeight =
+    window.innerHeight -
+    headerHeight -
+    suggestionHeight -
+    PANEL_BORDER_ALLOWANCE_PX;
+  const needsFlowLayout =
+    headerHeight > 0 &&
+    remainingPanelHeight < rootFontSize * MIN_STICKY_PANEL_HEIGHT_REM;
+
+  if (needsFlowLayout) {
+    root.dataset[HEADER_FLOW_DATASET_KEY] = "";
+  } else {
+    delete root.dataset[HEADER_FLOW_DATASET_KEY];
+  }
+}
+
+function useHeaderFlowLayout(pathname: string): void {
+  useEffect(() => {
+    syncHeaderFlowLayout();
+
+    const observer =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver(syncHeaderFlowLayout)
+        : null;
+    const header = document.querySelector<HTMLElement>(HEADER_SELECTOR);
+    if (header) {
+      observer?.observe(header);
+    }
+    for (const suggestion of document.querySelectorAll<HTMLElement>(
+      LANGUAGE_SUGGESTION_SELECTOR,
+    )) {
+      observer?.observe(suggestion);
+    }
+    window.addEventListener("resize", syncHeaderFlowLayout);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncHeaderFlowLayout);
+      delete document.documentElement.dataset[HEADER_FLOW_DATASET_KEY];
+    };
+  }, [pathname]);
+}
+
+function useOutsidePointerDismiss(
+  isOpen: boolean,
+  listRef: { current: HTMLUListElement | null },
+  onDismiss: () => void,
+): void {
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handlePointerDown = (event: globalThis.PointerEvent) => {
+      if (listRef.current?.contains(event.target as Node)) return;
+      onDismiss();
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [isOpen, listRef, onDismiss]);
+}
 
 // 方向键的移动范围：面板内上下键、Home/End 走全部链接（左右键不处理）；顶层左右键走各顶层项。
 function getArrowTargets(
@@ -200,14 +285,15 @@ function MenuPanel({
 }) {
   return (
     // 相对 sticky 页头定位，整宽贴在页头下方；before 桥接按钮与面板间的空隙，after 是页面遮罩。
-    // 外层保持 overflow: visible 以免裁切 before/after，滚动与高度约束只加在内层面板容器上。
+    // 外层保持 overflow: visible 以免裁切 before/after，并用 100% 扣减页头实际渲染高度（含多行换行与 safe-area）
+    // 约束内层可滚容器，确保长分组在多行桌面页头下仍不超出视口底部。
     <div
       id={id}
       data-nav-panel=""
       hidden={!isOpen}
-      className="absolute inset-x-0 top-full border-b border-border bg-background before:absolute before:inset-x-0 before:bottom-full before:h-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-dvh after:bg-background/50"
+      className="absolute inset-x-0 top-full max-h-[calc(100dvh-100%-var(--header-panel-top-offset,0px)-2px)] flex-col border-b border-border bg-background before:absolute before:inset-x-0 before:bottom-full before:h-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-dvh after:bg-background/50 [&:not([hidden])]:flex"
     >
-      <div className="max-h-[calc(100dvh-var(--header-height)-var(--header-panel-top-offset,0px)-env(safe-area-inset-top,0px)-2px)] scroll-py-3 overflow-y-auto overscroll-contain">
+      <div className="min-h-0 scroll-py-3 overflow-y-auto overscroll-contain">
         <div className="mx-auto flex max-w-site flex-wrap gap-x-4 gap-y-6 px-6 pt-1 pb-6">
           {groups.map((group) => (
             <div key={group.key} className="min-w-[250px]">
@@ -295,24 +381,18 @@ function HeaderNavMenuBarContent({ items }: { items: HeaderNavItem[] }) {
   const openKey =
     openState && openState.pathname === pathname ? openState.key : null;
 
+  useHeaderFlowLayout(pathname);
   const clearTimer = () => clearTimeout(timerRef.current);
-  const open = (key: string, via: OpenVia) =>
+  const open = (key: string, via: OpenVia) => {
+    syncHeaderFlowLayout();
     setOpenState({ key, via, pathname });
+  };
   const close = () => {
     clearTimer();
     setOpenState(null);
   };
 
-  useEffect(() => {
-    if (openKey === null) return undefined;
-    const handlePointerDown = (event: globalThis.PointerEvent) => {
-      if (listRef.current?.contains(event.target as Node)) return;
-      clearTimeout(timerRef.current);
-      setOpenState(null);
-    };
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => document.removeEventListener("pointerdown", handlePointerDown);
-  }, [openKey]);
+  useOutsidePointerDismiss(openKey !== null, listRef, close);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
 

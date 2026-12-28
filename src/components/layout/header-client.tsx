@@ -124,7 +124,7 @@ function LanguageToggleTrigger({
       aria-expanded="false"
       aria-haspopup="menu"
       className={cn(
-        "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 text-sm font-medium text-muted-foreground",
+        "inline-flex min-h-8 max-w-full items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 py-1 text-sm font-medium [overflow-wrap:anywhere] text-muted-foreground",
         "transition-colors duration-150 ease-out hover:text-foreground data-[popup-open]:text-foreground",
       )}
       onBlur={onBlur}
@@ -155,7 +155,7 @@ function LanguageToggleStaticFallback({
       <summary
         data-testid="language-toggle-button"
         aria-label={ariaLabel}
-        className="inline-flex h-8 cursor-pointer list-none items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 text-sm font-medium text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground [&::-webkit-details-marker]:hidden"
+        className="inline-flex min-h-8 max-w-full cursor-pointer list-none items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 py-1 text-sm font-medium [overflow-wrap:anywhere] text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground [&::-webkit-details-marker]:hidden"
       >
         <Globe aria-hidden="true" className="size-4" />
         <span>{LOCALES_CONFIG.displayNames[locale]}</span>
@@ -317,7 +317,7 @@ export function LanguageToggleIsland({
 
   return (
     <div
-      className="inline-flex min-w-[6.25rem] shrink-0 justify-end"
+      className="inline-flex max-w-full min-w-[6.25rem] justify-end"
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") {
           activate();

@@ -310,4 +310,111 @@ describe("HeaderNavMenuBar", () => {
 
     expect(container.firstChild).toBeNull();
   });
+
+  it("toggles data-header-flow dynamically based on remaining space below header and visible language suggestion", () => {
+    const originalInnerHeight = window.innerHeight;
+    const originalFontSize = document.documentElement.style.fontSize;
+    const header = document.createElement("header");
+    const suggestion = document.createElement("div");
+    suggestion.id = "language-suggestion-en";
+    document.body.append(suggestion, header);
+
+    let headerHeight = 393;
+    let suggestionHeight = 89;
+    vi.spyOn(header, "getBoundingClientRect").mockImplementation(
+      () =>
+        ({
+          height: headerHeight,
+          width: 1024,
+          top: suggestion.hidden ? 0 : suggestionHeight,
+          left: 0,
+          right: 1024,
+          bottom: (suggestion.hidden ? 0 : suggestionHeight) + headerHeight,
+          x: 0,
+          y: suggestion.hidden ? 0 : suggestionHeight,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    );
+    vi.spyOn(suggestion, "getBoundingClientRect").mockImplementation(
+      () =>
+        ({
+          height: suggestion.hidden ? 0 : suggestionHeight,
+          width: 1024,
+          top: 0,
+          left: 0,
+          right: 1024,
+          bottom: suggestion.hidden ? 0 : suggestionHeight,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect,
+    );
+
+    try {
+      document.documentElement.style.fontSize = "32px";
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: 481,
+      });
+
+      const { unmount } = render(
+        <HeaderNavMenuBar
+          items={[{ key: "home", label: "Home", href: "/" }]}
+        />,
+      );
+
+      // 481 - 393 - 89 - 2 = -3 < 32 * 8 (256) -> 启用文档流回退。
+      expect(document.documentElement.hasAttribute("data-header-flow")).toBe(
+        true,
+      );
+
+      // 切回 800px 高度（800 - 393 - 89 - 2 = 316 >= 256）-> 恢复 sticky。
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: 800,
+      });
+      window.dispatchEvent(new Event("resize"));
+      expect(document.documentElement.hasAttribute("data-header-flow")).toBe(
+        false,
+      );
+
+      // 视口 680px + 建议条（680 - 393 - 89 - 2 = 196 < 256）-> 启用回退；关闭建议条后（680 - 393 - 2 = 285 >= 256）-> 恢复 sticky。
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: 680,
+      });
+      window.dispatchEvent(new Event("resize"));
+      expect(document.documentElement.hasAttribute("data-header-flow")).toBe(
+        true,
+      );
+
+      suggestion.hidden = true;
+      window.dispatchEvent(new Event("resize"));
+      expect(document.documentElement.hasAttribute("data-header-flow")).toBe(
+        false,
+      );
+
+      // 重新进入不足空间态后卸载组件，确认清理 data-header-flow。
+      headerHeight = 450;
+      suggestionHeight = 0;
+      window.dispatchEvent(new Event("resize"));
+      expect(document.documentElement.hasAttribute("data-header-flow")).toBe(
+        true,
+      );
+
+      unmount();
+      expect(document.documentElement.hasAttribute("data-header-flow")).toBe(
+        false,
+      );
+    } finally {
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        value: originalInnerHeight,
+      });
+      document.documentElement.style.fontSize = originalFontSize;
+      delete document.documentElement.dataset.headerFlow;
+      header.remove();
+      suggestion.remove();
+    }
+  });
 });

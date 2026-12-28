@@ -73,7 +73,7 @@ export function HeaderLanguageMenu({
           language: currentLanguageLabel,
         })}
         className={cn(
-          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 text-sm font-medium text-muted-foreground",
+          "inline-flex min-h-8 max-w-full items-center justify-center gap-1.5 rounded-[var(--control-radius)] px-3 py-1 text-sm font-medium [overflow-wrap:anywhere] text-muted-foreground",
           "transition-colors duration-150 ease-out hover:text-foreground data-[popup-open]:text-foreground",
         )}
       >

@@ -1,16 +1,27 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- 仅从受控仓库根目录只读复制白名单构建输入到 OS 临时隔离构建目录 */
 import {
-  cpSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, parse, resolve, sep } from "node:path";
+import {
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 export const SHARED_LIVE_DIST_DIR = ".next-e2e-turnstile";
 
@@ -132,6 +143,24 @@ export default typeof baseConfig === "function"
   writeFileSync(join(buildRoot, NEXT_CONFIG_FILE), wrapperSource, "utf8");
 }
 
+function copyPrivateDirectoryTree(sourceDir: string, targetDir: string): void {
+  const sourceStat = statSync(sourceDir);
+  if (!sourceStat.isDirectory()) {
+    throw new Error(`Expected directory in isolated build root: ${sourceDir}`);
+  }
+  mkdirSync(targetDir, { recursive: true });
+  for (const entryName of readdirSync(sourceDir)) {
+    const entrySource = join(sourceDir, entryName);
+    const entryTarget = join(targetDir, entryName);
+    const entryStat = statSync(entrySource);
+    if (entryStat.isDirectory()) {
+      copyPrivateDirectoryTree(entrySource, entryTarget);
+    } else if (entryStat.isFile()) {
+      copyPrivateFileBytes(entrySource, entryTarget);
+    }
+  }
+}
+
 function populateIsolatedBuildRoot(repoRoot: string, buildRoot: string): void {
   for (const fileName of ISOLATED_BUILD_FILES) {
     const sourcePath = join(repoRoot, fileName);
@@ -141,8 +170,9 @@ function populateIsolatedBuildRoot(repoRoot: string, buildRoot: string): void {
   }
   for (const dirName of ISOLATED_BUILD_DIRS) {
     const sourceDir = join(repoRoot, dirName);
-    if (existsSync(sourceDir)) {
-      cpSync(sourceDir, join(buildRoot, dirName), { recursive: true });
+    if (hasPathEntry(sourceDir)) {
+      // 始终逐项读取真实字节并物化为隔离根内的私有常规目录/文件，避免后续测试夹具写入通过共享软链写回原件。
+      copyPrivateDirectoryTree(sourceDir, join(buildRoot, dirName));
     }
   }
   writeIsolatedNextConfigWrapper(repoRoot, buildRoot);
@@ -151,6 +181,86 @@ function populateIsolatedBuildRoot(repoRoot: string, buildRoot: string): void {
   if (existsSync(sourceNodeModules)) {
     symlinkSync(sourceNodeModules, join(buildRoot, NODE_MODULES_DIR), "dir");
   }
+}
+
+// 仅允许向私有隔离构建根内写入常规文件：逐级校验父目录与目标均不为软链且规范路径严格位于 buildRoot 内。
+export function writeIsolatedBuildFile(
+  buildRoot: string,
+  relativePath: string,
+  content: string | Uint8Array,
+): string {
+  if (isAbsolute(relativePath)) {
+    throw new Error(
+      `Isolated build write must use a relative path inside buildRoot: ${relativePath}`,
+    );
+  }
+  const canonicalBuildRoot = realpathSync(buildRoot);
+  const targetPath = resolve(canonicalBuildRoot, relativePath);
+  const relFromRoot = relative(canonicalBuildRoot, targetPath);
+  if (
+    relFromRoot === "" ||
+    relFromRoot === ".." ||
+    relFromRoot.startsWith(`..${sep}`) ||
+    isAbsolute(relFromRoot)
+  ) {
+    throw new Error(
+      `Refusing isolated build write outside buildRoot: ${relativePath}`,
+    );
+  }
+
+  const segments = relFromRoot.split(sep).filter(Boolean);
+  let currentDir = canonicalBuildRoot;
+  for (const dirSegment of segments.slice(0, -1)) {
+    currentDir = join(currentDir, dirSegment);
+    if (hasPathEntry(currentDir)) {
+      const stat = lstatSync(currentDir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error(
+          `Refusing isolated build write through non-private parent directory: ${currentDir}`,
+        );
+      }
+    } else {
+      mkdirSync(currentDir);
+    }
+  }
+
+  const canonicalParent = realpathSync(dirname(targetPath));
+  if (
+    canonicalParent !== canonicalBuildRoot &&
+    !canonicalParent.startsWith(`${canonicalBuildRoot}${sep}`)
+  ) {
+    throw new Error(
+      `Refusing isolated build write whose parent resolves outside buildRoot: ${canonicalParent}`,
+    );
+  }
+
+  if (hasPathEntry(targetPath)) {
+    const existingStat = lstatSync(targetPath);
+    if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+      throw new Error(
+        `Refusing isolated build write to symlink or non-regular target: ${targetPath}`,
+      );
+    }
+  }
+
+  if (typeof content === "string") {
+    writeFileSync(targetPath, content, "utf8");
+  } else {
+    writeFileSync(targetPath, content);
+  }
+
+  const writtenStat = lstatSync(targetPath);
+  const canonicalTarget = realpathSync(targetPath);
+  if (
+    writtenStat.isSymbolicLink() ||
+    !writtenStat.isFile() ||
+    !canonicalTarget.startsWith(`${canonicalBuildRoot}${sep}`)
+  ) {
+    throw new Error(
+      `Isolated build write did not produce a private regular file inside buildRoot: ${targetPath}`,
+    );
+  }
+  return targetPath;
 }
 
 // 解析隔离构建根内已安装的 Next CLI 入口，直接由当前 Node 运行，不触发 pnpm 重新配置或网络访问。

@@ -45,15 +45,15 @@ export function MobileNavigationLinks({
   return (
     <nav
       aria-label={tAccessibility("mobileNavigation")}
-      className={cn("flex flex-col space-y-1", className)}
+      className={cn("flex max-w-full min-w-0 flex-col space-y-1", className)}
       {...props}
     >
       {visibleNavigationItems.length > 0 ? (
-        <ul className="space-y-1">
+        <ul className="min-w-0 space-y-1">
           {visibleNavigationItems.map((item) => {
             if (item.groups) {
               return (
-                <li key={item.key}>
+                <li key={item.key} className="min-w-0">
                   <MobileNavigationGroups
                     item={item}
                     currentPathname={currentPathname}
@@ -67,12 +67,12 @@ export function MobileNavigationLinks({
               isActivePath(currentPathname, item.href);
 
             return (
-              <li key={item.key}>
+              <li key={item.key} className="min-w-0">
                 <Link
                   href={item.href as "/"}
                   prefetch={false}
                   className={cn(
-                    "flex min-h-11 items-center rounded-[var(--control-radius)] px-3 text-base font-medium transition-colors duration-150 ease-out",
+                    "flex min-h-11 max-w-full min-w-0 items-center rounded-[var(--control-radius)] px-3 py-2 text-base font-medium [overflow-wrap:anywhere] transition-colors duration-150 ease-out",
                     isActive
                       ? "text-foreground"
                       : "text-muted-foreground hover:text-foreground",
@@ -102,7 +102,7 @@ export function MobileNavigationLinks({
         </Link>
       </div>
       {languageSwitcher ? (
-        <div className="mt-4 border-t border-border pt-4">
+        <div className="mt-4 min-w-0 border-t border-border pt-4">
           {languageSwitcher}
         </div>
       ) : null}
@@ -111,7 +111,7 @@ export function MobileNavigationLinks({
 }
 
 const SUB_LINK_CLASS =
-  "flex min-h-11 items-center gap-1 rounded-[var(--control-radius)] px-3 text-base text-foreground";
+  "flex min-h-11 max-w-full min-w-0 items-center gap-1 rounded-[var(--control-radius)] px-3 py-2 text-base [overflow-wrap:anywhere] text-foreground";
 
 // 带 groups 的项在抽屉里用原生 details 折叠展开（同 Vercel），无 JS 也能用。
 // 仅由已完成过滤的 MobileNavigationLinks 调用，此处直接渲染非空分组。
@@ -127,30 +127,33 @@ function MobileNavigationGroups({
   const t = useTranslations("navigation");
 
   return (
-    <details name="mobile-navigation-groups" className="group">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-[var(--control-radius)] px-3 text-base font-medium text-muted-foreground transition-colors duration-150 ease-out group-open:text-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+    <details
+      name="mobile-navigation-groups"
+      className="group max-w-full min-w-0"
+    >
+      <summary className="flex min-h-11 max-w-full min-w-0 cursor-pointer list-none items-center justify-between gap-2 rounded-[var(--control-radius)] px-3 py-2 text-base font-medium [overflow-wrap:anywhere] text-muted-foreground transition-colors duration-150 ease-out group-open:text-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
         {t(item.messageKey)}
         <ChevronDown
           aria-hidden="true"
           className="size-4 shrink-0 text-current transition-transform duration-150 ease-out group-open:rotate-180 motion-reduce:transition-none"
         />
       </summary>
-      <div className="flex flex-col gap-6 px-3 pt-2 pb-4">
+      <div className="flex min-w-0 flex-col gap-6 px-3 pt-2 pb-4">
         {item.groups.map((group) => (
-          <div key={group.key}>
-            <div className="mb-2 text-sm font-medium text-muted-foreground">
+          <div key={group.key} className="min-w-0">
+            <div className="mb-2 max-w-full min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-muted-foreground">
               {t(group.messageKey)}
             </div>
             <ul
               aria-label={t(group.messageKey)}
-              className="-mx-3 flex flex-col"
+              className="-mx-3 flex min-w-0 flex-col"
             >
               {group.links.map((link) => {
                 const staticAssetHref = link.external
                   ? null
                   : resolvePublicStaticAssetHref(link.href);
                 return (
-                  <li key={link.key}>
+                  <li key={link.key} className="min-w-0">
                     {link.external ? (
                       <a
                         href={link.href}
@@ -160,7 +163,9 @@ function MobileNavigationGroups({
                         onClick={onNavigate}
                       >
                         {t(link.messageKey)}
-                        <span aria-hidden="true">↗</span>
+                        <span aria-hidden="true" className="shrink-0">
+                          ↗
+                        </span>
                       </a>
                     ) : staticAssetHref !== null ? (
                       // public/ 下的静态资源不带语言前缀，绕过 next-intl Link 并使用规范化 manifest 路径避免 404。

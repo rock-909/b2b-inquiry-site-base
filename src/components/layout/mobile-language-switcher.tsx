@@ -34,28 +34,35 @@ export function MobileLanguageSwitcher({
 
   return (
     <details
-      className="group"
+      className="group max-w-full min-w-0"
       data-testid="mobile-language-switcher"
       onToggle={(event) => setOpen(event.currentTarget.open)}
       translate="no"
     >
       <summary
-        className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-[var(--control-radius)] px-3 text-base font-medium text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground [&::-webkit-details-marker]:hidden"
+        className="flex min-h-11 max-w-full min-w-0 cursor-pointer list-none flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-[var(--control-radius)] px-1.5 py-2 text-base font-medium [overflow-wrap:anywhere] text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground [&::-webkit-details-marker]:hidden"
         aria-label={tAccessibility("language", {
           language: currentLanguageLabel,
         })}
         data-testid="mobile-language-trigger"
       >
-        <span className="flex items-center gap-2">
-          <Globe aria-hidden="true" className="size-4" />
-          <span>{tNavigation("language")}</span>
+        <span className="flex max-w-full min-w-0 items-center gap-1.5">
+          <Globe aria-hidden="true" className="size-4 shrink-0" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {tNavigation("language")}
+          </span>
         </span>
-        <span className="flex items-center gap-2">
-          <span lang={currentLocale}>{currentLanguageLabel}</span>
+        <span className="flex max-w-full min-w-0 items-center gap-1.5">
+          <span
+            className="min-w-0 [overflow-wrap:anywhere]"
+            lang={currentLocale}
+          >
+            {currentLanguageLabel}
+          </span>
           <ChevronDown
             aria-hidden="true"
             className={cn(
-              "size-4 transition-transform duration-150 ease-out motion-reduce:transition-none",
+              "size-4 shrink-0 transition-transform duration-150 ease-out motion-reduce:transition-none",
               open && "rotate-180",
             )}
           />
@@ -69,10 +76,12 @@ export function MobileLanguageSwitcher({
               key={option.locale}
               aria-current="true"
               lang={option.locale}
-              className="flex min-h-11 items-center justify-between rounded-[var(--control-radius)] px-3 pl-9 text-base font-medium text-foreground"
+              className="flex min-h-11 max-w-full min-w-0 items-center justify-between gap-1.5 rounded-[var(--control-radius)] py-2 pr-1.5 pl-3 text-base font-medium [overflow-wrap:anywhere] text-foreground"
             >
-              {option.label}
-              <Check aria-hidden="true" className="size-4" />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {option.label}
+              </span>
+              <Check aria-hidden="true" className="size-4 shrink-0" />
             </span>
           ) : (
             <FinalUrlLink
@@ -82,14 +91,16 @@ export function MobileLanguageSwitcher({
               prefetch={false}
               onClick={() => rememberPreferredLocale(option.locale)}
               className={cn(
-                "flex min-h-11 items-center justify-between rounded-[var(--control-radius)] px-3 pl-9 text-base font-medium text-muted-foreground",
+                "flex min-h-11 max-w-full min-w-0 items-center justify-between gap-1.5 rounded-[var(--control-radius)] py-2 pr-1.5 pl-3 text-base font-medium [overflow-wrap:anywhere] text-muted-foreground",
                 "transition-colors duration-150 ease-out hover:text-foreground focus-visible:text-foreground",
               )}
               data-locale={option.locale}
               data-testid={`mobile-language-option-${option.locale}`}
               lang={option.locale}
             >
-              {option.label}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {option.label}
+              </span>
             </FinalUrlLink>
           ),
         )}
