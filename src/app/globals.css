@@ -280,14 +280,14 @@
   }
 
   .header-nav-layout {
-    @apply flex min-h-[var(--header-height)] items-center justify-between gap-2 py-2;
+    @apply flex min-h-[min(var(--header-height),64px)] flex-wrap items-center justify-between gap-[min(0.5rem,8px)] py-[min(0.5rem,8px)];
     @media (min-width: 1024px) {
-      @apply flex-wrap gap-x-4 gap-y-2;
+      @apply min-h-[var(--header-height)] flex-wrap gap-x-4 gap-y-2 py-2;
     }
   }
 
   .header-nav-left {
-    @apply -ml-1 flex min-w-0 items-center gap-4 pl-1;
+    @apply -ml-1 flex max-w-full min-w-0 items-center gap-4 pl-1 empty:hidden;
     @media (min-width: 1024px) {
       @apply max-w-full shrink-0 pr-3 empty:hidden;
     }
@@ -311,9 +311,9 @@
   }
 
   .header-nav-right {
-    @apply flex min-w-0 items-center justify-end gap-2;
+    @apply ml-auto flex max-w-full min-w-0 items-center justify-end gap-[min(0.5rem,8px)];
     @media (min-width: 1024px) {
-      @apply ml-auto max-w-full flex-wrap;
+      @apply ml-auto max-w-full flex-wrap gap-2;
     }
   }
 }
@@ -321,6 +321,42 @@
 /* 语言建议条在页头上方可见时，页头下拉面板的可用视口高度同步扣减建议条实际高度（水合前以 2.75rem 兜底），避免长文案换行或放大字号时首屏展开底部溢出。 */
 [id^="language-suggestion-"]:not([hidden]) ~ header {
   --header-panel-top-offset: var(--language-suggestion-height, 2.75rem);
+}
+
+/* 无 JS 移动导航回退面板展开时，取消页头 backdrop-filter 以免其成为 fixed 定位包含块，
+   并将触发按钮与可滚动面板统一固定在视口内，避免无 Anchor Positioning 或低高度/折行页头下裁切。 */
+body > header:has(.header-mobile-nav-fallback[open]) {
+  background-color: var(--background);
+  backdrop-filter: none;
+}
+
+.header-mobile-nav-fallback[open] > .header-mobile-nav-fallback-trigger {
+  position: fixed;
+  top: calc(
+    env(safe-area-inset-top, 0px) + var(--header-panel-top-offset, 0px) +
+      min(0.5rem, 8px)
+  );
+  right: min(1rem, 16px);
+  z-index: 60;
+  border: 1px solid var(--border);
+  background-color: var(--popover);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+
+.header-mobile-nav-fallback-panel {
+  position: fixed;
+  top: calc(
+    env(safe-area-inset-top, 0px) + var(--header-panel-top-offset, 0px) +
+      min(2.5rem, 44px) + min(1rem, 16px)
+  );
+  right: min(1rem, 16px);
+  z-index: 50;
+  max-height: calc(
+    100dvh - env(safe-area-inset-top, 0px) -
+      var(--header-panel-top-offset, 0px) - min(2.5rem, 44px) -
+      min(1.5rem, 24px)
+  );
+  width: min(20rem, calc(100vw - min(2rem, 32px)));
 }
 
 /* 低高度视口（横屏手机、200%/400% 缩放等），或页头与同意卡片占用后剩余可用正文高度不足时：
