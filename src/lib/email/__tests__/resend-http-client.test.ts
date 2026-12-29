@@ -89,6 +89,8 @@ describe("ResendHttpEmailClient", () => {
         data: null,
         error: {
           message: "Resend success response is missing a message id",
+          kind: "invalid_response",
+          statusCode: 200,
         },
       });
     },
@@ -117,7 +119,11 @@ describe("ResendHttpEmailClient", () => {
 
     expect(result).toEqual({
       data: null,
-      error: { message: "Resend API request failed with status 422" },
+      error: {
+        message: "Resend API request failed with status 422",
+        kind: "http_4xx",
+        statusCode: 422,
+      },
     });
   });
 
@@ -130,7 +136,11 @@ describe("ResendHttpEmailClient", () => {
 
     expect(result).toEqual({
       data: null,
-      error: { message: "Resend API request failed with status 503" },
+      error: {
+        message: "Resend API request failed with status 503",
+        kind: "provider_5xx",
+        statusCode: 503,
+      },
     });
   });
 
@@ -161,7 +171,7 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(resultPromise).resolves.toEqual({
       data: null,
-      error: { message: "Resend API request timed out" },
+      error: { message: "Resend API request timed out", kind: "timeout" },
     });
   });
 
@@ -207,7 +217,7 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(resultOrPending).resolves.toEqual({
       data: null,
-      error: { message: "Resend API request timed out" },
+      error: { message: "Resend API request timed out", kind: "timeout" },
     });
   });
 
@@ -240,7 +250,122 @@ describe("ResendHttpEmailClient", () => {
 
     await expect(resultPromise).resolves.toEqual({
       data: null,
-      error: { message: "Resend API request timed out" },
+      error: { message: "Resend API request timed out", kind: "timeout" },
     });
+  });
+
+  it("classifies TimeoutError rejections as timeout", async () => {
+    const fetchFn: typeof fetch = async () => {
+      throw new DOMException("Timed out", "TimeoutError");
+    };
+    const client = new ResendHttpEmailClient("test-api-key", fetchFn);
+
+    await expect(client.send(SAMPLE_PAYLOAD)).resolves.toEqual({
+      data: null,
+      error: { message: "Resend API request timed out", kind: "timeout" },
+    });
+  });
+
+  it("classifies 422 headers as http_4xx even when the error body stream errors", async () => {
+    const fetchFn: typeof fetch = async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new TypeError("terminated"));
+        },
+      });
+      return new Response(body, {
+        status: 422,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const client = new ResendHttpEmailClient("test-api-key", fetchFn);
+
+    await expect(client.send(SAMPLE_PAYLOAD)).resolves.toEqual({
+      data: null,
+      error: {
+        message: "Resend API request failed with status 422",
+        kind: "http_4xx",
+        statusCode: 422,
+      },
+    });
+  });
+
+  it("classifies 422 headers as http_4xx without waiting on a stalled error body", async () => {
+    vi.useFakeTimers();
+
+    const fetchFn: typeof fetch = async (_input, init) => {
+      const signal = init?.signal;
+      if (!(signal instanceof AbortSignal)) {
+        throw new Error("Expected Resend request to include an abort signal");
+      }
+
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal.addEventListener("abort", () => {
+            controller.error(
+              new DOMException("The operation was aborted", "AbortError"),
+            );
+          });
+        },
+      });
+
+      return new Response(body, {
+        status: 422,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const client = new ResendHttpEmailClient("test-api-key", fetchFn, {
+      timeoutMs: 10,
+    });
+
+    await expect(client.send(SAMPLE_PAYLOAD)).resolves.toEqual({
+      data: null,
+      error: {
+        message: "Resend API request failed with status 422",
+        kind: "http_4xx",
+        statusCode: 422,
+      },
+    });
+  });
+
+  it("classifies 503 headers as provider_5xx even when the error body stream errors", async () => {
+    const fetchFn: typeof fetch = async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new TypeError("terminated"));
+        },
+      });
+      return new Response(body, {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const client = new ResendHttpEmailClient("test-api-key", fetchFn);
+
+    await expect(client.send(SAMPLE_PAYLOAD)).resolves.toEqual({
+      data: null,
+      error: {
+        message: "Resend API request failed with status 503",
+        kind: "provider_5xx",
+        statusCode: 503,
+      },
+    });
+  });
+
+  it("propagates body stream interruption on 200 responses so callers treat delivery as uncertain", async () => {
+    const fetchFn: typeof fetch = async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(new TypeError("terminated"));
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const client = new ResendHttpEmailClient("test-api-key", fetchFn);
+
+    await expect(client.send(SAMPLE_PAYLOAD)).rejects.toThrow("terminated");
   });
 });

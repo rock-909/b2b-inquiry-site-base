@@ -2,6 +2,12 @@ import { splitName } from "@/lib/lead-pipeline/utils";
 import "server-only";
 
 import type { CreatedAirtableRecord } from "@/lib/airtable/types";
+import {
+  ChannelDeliveryError,
+  classifyHttpFailureKind,
+  isAbortOrTimeoutError,
+  type DeliveryFailureKind,
+} from "@/lib/lead-pipeline/delivery-error";
 import type { ValidatedInquiry } from "@/lib/lead-pipeline/lead-schema";
 import { sanitizeAirtableTextField } from "@/lib/airtable/service-internal/field-sanitization";
 import { logger, sanitizeEmail } from "@/lib/logger";
@@ -134,6 +140,80 @@ function buildCreateLeadRecordLogContext(
   return { error: "Unknown error" };
 }
 
+interface AirtableFailureContext {
+  readonly signal: AbortSignal;
+  readonly requestDispatched: boolean;
+  readonly responseStatus: number | undefined;
+}
+
+function classifyAirtableError(
+  error: unknown,
+  context: AirtableFailureContext,
+): {
+  readonly failureKind: DeliveryFailureKind;
+  readonly statusCode?: number | undefined;
+} {
+  if (!context.requestDispatched) {
+    return { failureKind: "local_error" };
+  }
+
+  if (isAirtableLikeError(error)) {
+    return {
+      failureKind: classifyHttpFailureKind(error.statusCode),
+      statusCode: error.statusCode,
+    };
+  }
+
+  if (isAbortOrTimeoutError(error, context.signal)) {
+    return { failureKind: "timeout" };
+  }
+
+  if (context.responseStatus !== undefined) {
+    // 2xx 响应体解析失败（JSON 语法错误）或缺少记录 ID：上游已返回成功状态，但无法核验回执。
+    if (error instanceof SyntaxError || error instanceof ChannelDeliveryError) {
+      return {
+        failureKind: "invalid_response",
+        statusCode: context.responseStatus,
+      };
+    }
+
+    return {
+      failureKind: "network_error",
+      statusCode: context.responseStatus,
+    };
+  }
+
+  return { failureKind: "network_error" };
+}
+
+async function parseAirtableRecordId(response: Response): Promise<string> {
+  if (!response.ok) {
+    throw Object.assign(new Error("Airtable request failed"), {
+      errorType: "AIRTABLE_HTTP_ERROR",
+      statusCode: response.status,
+      airtableErrorType: await readAirtableErrorType(response),
+    });
+  }
+
+  const body = (await response.json()) as {
+    records?: Array<{ id?: unknown }>;
+  };
+  const createdRecord = body.records?.[0];
+  const recordId =
+    typeof createdRecord?.id === "string" ? createdRecord.id.trim() : "";
+
+  if (recordId.length === 0) {
+    throw new ChannelDeliveryError({
+      channel: "airtable",
+      failureKind: "invalid_response",
+      message: "Airtable success response is missing a record id",
+      statusCode: response.status,
+    });
+  }
+
+  return recordId;
+}
+
 export async function createLeadRecord(params: {
   apiKey: string;
   baseId: string;
@@ -142,41 +222,27 @@ export async function createLeadRecord(params: {
   signal: AbortSignal;
 }): Promise<CreatedAirtableRecord> {
   const { apiKey, baseId, tableName, data, signal } = params;
+  let requestDispatched = false;
+  let responseStatus: number | undefined;
 
   try {
-    const now = new Date().toISOString();
-    const fields = buildLeadFields(data, now);
-    const response = await fetch(
-      `https://api.airtable.com/v0/${encodeURIComponent(baseId)}/${encodeURIComponent(tableName)}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ records: [{ fields }] }),
-        signal,
+    const fields = buildLeadFields(data, new Date().toISOString());
+    const url = `https://api.airtable.com/v0/${encodeURIComponent(baseId)}/${encodeURIComponent(tableName)}`;
+    const serializedBody = JSON.stringify({ records: [{ fields }] });
+
+    requestDispatched = true;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
       },
-    );
+      body: serializedBody,
+      signal,
+    });
+    responseStatus = response.status;
 
-    if (!response.ok) {
-      throw Object.assign(new Error("Airtable request failed"), {
-        errorType: "AIRTABLE_HTTP_ERROR",
-        statusCode: response.status,
-        airtableErrorType: await readAirtableErrorType(response),
-      });
-    }
-
-    const body = (await response.json()) as {
-      records?: Array<{ id?: unknown }>;
-    };
-    const createdRecord = body.records?.[0];
-    const recordId =
-      typeof createdRecord?.id === "string" ? createdRecord.id.trim() : "";
-
-    if (recordId.length === 0) {
-      throw new Error("Airtable success response is missing a record id");
-    }
+    const recordId = await parseAirtableRecordId(response);
 
     logger.info("Lead record created successfully", {
       recordId,
@@ -185,14 +251,23 @@ export async function createLeadRecord(params: {
       referenceId: data.referenceId,
     });
 
-    return {
-      id: recordId,
-    };
+    return { id: recordId };
   } catch (error) {
+    const classified = classifyAirtableError(error, {
+      signal,
+      requestDispatched,
+      responseStatus,
+    });
     logger.error(
       "Failed to create lead record",
       buildCreateLeadRecordLogContext(error),
     );
-    throw new Error("Failed to create lead record", { cause: error });
+    throw new ChannelDeliveryError({
+      channel: "airtable",
+      failureKind: classified.failureKind,
+      message: "Failed to create lead record",
+      statusCode: classified.statusCode,
+      cause: error,
+    });
   }
 }

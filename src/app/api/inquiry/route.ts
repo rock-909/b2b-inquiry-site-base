@@ -153,6 +153,20 @@ function createInquiryFailureResponse(
   clientIP: string,
   startTime: number,
 ) {
+  if (result.error === "DELIVERY_UNCERTAIN") {
+    logger.warn("Inquiry submission outcome uncertain", {
+      error: result.error,
+      ip: sanitizeIP(clientIP),
+      processingTime: Date.now() - startTime,
+      referenceId: result.referenceId,
+    });
+
+    return createApiErrorResponse(
+      API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+      HTTP_SERVICE_UNAVAILABLE,
+    );
+  }
+
   logger.warn("Inquiry submission failed", {
     error: result.error,
     ip: sanitizeIP(clientIP),
