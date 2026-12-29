@@ -276,41 +276,165 @@ describe("createLeadRecord", () => {
     });
   });
 
-  it("logs Error message for standard Error instances", async () => {
+  it("logs safe structured failure metadata without leaking raw Error messages", async () => {
+    const syntheticMarker = [
+      "SYNTHETIC",
+      "AIRTABLE",
+      "TRANSPORT",
+      "GUARD",
+    ].join("_");
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockRejectedValue(new Error("Network timeout")),
+      vi
+        .fn()
+        .mockRejectedValue(
+          new Error(`Network timeout with ${syntheticMarker}`),
+        ),
     );
 
-    await expect(createLeadRecord(createParams())).rejects.toThrow(
-      "Failed to create lead record",
-    );
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "network_error",
+    });
 
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(logger.error).toHaveBeenCalledWith(
       "Failed to create lead record",
       expect.objectContaining({
-        error: "Network timeout",
+        failureKind: "network_error",
       }),
     );
+    const serialized = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(serialized.includes(syntheticMarker)).toBe(false);
+    expect(serialized.includes(validInquiryLeadData.email)).toBe(false);
   });
 
-  it("logs Unknown error for unrecognized thrown values", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockRejectedValue("unexpected string failure"),
-    );
+  it("logs safe structured failure metadata for unrecognized thrown values", async () => {
+    const syntheticMarker = ["SYNTHETIC", "AIRTABLE", "RAW", "VALUE"].join("_");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(syntheticMarker));
 
-    await expect(createLeadRecord(createParams())).rejects.toThrow(
-      "Failed to create lead record",
-    );
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "network_error",
+    });
 
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(logger.error).toHaveBeenCalledWith(
       "Failed to create lead record",
       expect.objectContaining({
-        error: "Unknown error",
+        failureKind: "network_error",
       }),
     );
+    const serialized = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(serialized.includes(syntheticMarker)).toBe(false);
+  });
+
+  it.each([
+    ["CRLF injection", "\r\nX-Injected: 1"],
+    ["ASCII control char", "\u0001ctrl"],
+    ["non-ByteString char", "\u2028unicode"],
+  ])(
+    "classifies invalid Airtable Authorization header (%s) as local_error with 0 fetch calls and zero log leakage",
+    async (_label, badSuffix) => {
+      const syntheticMarker = ["SYNTHETIC", "AIRTABLE", "HEADER", "GUARD"].join(
+        "_",
+      );
+      const fetchMock = vi.fn<typeof fetch>();
+      vi.stubGlobal("fetch", fetchMock);
+
+      await expect(
+        createLeadRecord({
+          ...createParams(),
+          apiKey: `${syntheticMarker}${badSuffix}`,
+        }),
+      ).rejects.toMatchObject({
+        name: "ChannelDeliveryError",
+        channel: "airtable",
+        failureKind: "local_error",
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      const serialized = JSON.stringify([
+        ...vi.mocked(logger.error).mock.calls,
+        ...vi.mocked(logger.warn).mock.calls,
+        ...vi.mocked(logger.info).mock.calls,
+      ]);
+      expect(serialized.includes(syntheticMarker)).toBe(false);
+    },
+  );
+
+  it.each([
+    ["numeric-key records object", { records: { "0": { id: "rec-fake-0" } } }],
+    ["null body", null],
+    ["top-level array body", [{ id: "rec-top-array" }]],
+    ["null record element", { records: [null] }],
+    ["blank record id", { records: [{ id: "   " }] }],
+  ])(
+    "rejects malformed 2xx Airtable shape (%s) as invalid_response",
+    async (_label, malformedBody) => {
+      mockAirtableResponse(malformedBody, 200);
+
+      await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+        name: "ChannelDeliveryError",
+        channel: "airtable",
+        failureKind: "invalid_response",
+        statusCode: 200,
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("classifies 4xx, 5xx, timeout, network, and invalid 2xx responses structurally", async () => {
+    mockAirtableResponse({ error: { type: "INVALID_REQUEST" } }, 422);
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      name: "ChannelDeliveryError",
+      channel: "airtable",
+      failureKind: "http_4xx",
+      statusCode: 422,
+    });
+
+    mockAirtableResponse({}, 503);
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "provider_5xx",
+      statusCode: 503,
+    });
+
+    mockAirtableResponse({ records: [{}] }, 200);
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "invalid_response",
+      statusCode: 200,
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new TypeError("fetch failed")),
+    );
+    await expect(createLeadRecord(createParams())).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "network_error",
+    });
+
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((_input, init?: RequestInit) => {
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason);
+          });
+        });
+      }),
+    );
+    const pending = createLeadRecord({
+      ...createParams(),
+      signal: controller.signal,
+    });
+    controller.abort(new DOMException("Timed out", "TimeoutError"));
+    await expect(pending).rejects.toMatchObject({
+      channel: "airtable",
+      failureKind: "timeout",
+    });
   });
 });

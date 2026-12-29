@@ -494,7 +494,7 @@ describe("lead pipeline (in-process integration)", () => {
     expect(consoleError).toHaveBeenCalled();
   });
 
-  it("both channels fail: rejects with an inquiry processing error", async () => {
+  it("both channels provably rejected (4xx): returns 500 INQUIRY_PROCESSING_ERROR", async () => {
     const consoleError = captureExpectedConsoleErrors(
       "Failed to create lead record",
       "Failed to send inquiry email",
@@ -507,10 +507,10 @@ describe("lead pipeline (in-process integration)", () => {
         return jsonResponse(turnstileResponse);
       }
       if (url === RESEND_EMAILS_URL) {
-        return jsonResponse({ error: "resend down" }, 500);
+        return jsonResponse({ error: "validation error" }, 422);
       }
       if (url === AIRTABLE_RECORDS_URL) {
-        throw new Error("airtable down");
+        return jsonResponse({ error: { type: "INVALID_REQUEST" } }, 422);
       }
       throw new Error(`Unexpected fetch to ${url}`);
     });
@@ -529,7 +529,7 @@ describe("lead pipeline (in-process integration)", () => {
     expect(consoleError).toHaveBeenCalled();
   });
 
-  it("rejects when email fails and Airtable returns an invalid receipt", async () => {
+  it("returns 503 INQUIRY_DELIVERY_UNCERTAIN when email fails and Airtable returns an invalid 2xx receipt", async () => {
     const consoleError = captureExpectedConsoleErrors(
       "Failed to create lead record",
       "Failed to send inquiry email",
@@ -555,9 +555,11 @@ describe("lead pipeline (in-process integration)", () => {
     );
     const body = await response.json();
 
-    expect(response.status).toBe(500);
-    expect(body.success).toBe(false);
-    expect(body.errorCode).toBe(API_ERROR_CODES.INQUIRY_PROCESSING_ERROR);
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      success: false,
+      errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+    });
     expect(getResendCalls()).toHaveLength(1);
     expect(consoleError).toHaveBeenCalled();
   });
@@ -717,7 +719,14 @@ describe("lead pipeline (in-process integration)", () => {
       expect(signal?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(signal?.aborted).toBe(true);
-      expect((await pending).status).toBe(recordOk ? 200 : 500);
+      const response = await pending;
+      expect(response.status).toBe(recordOk ? 200 : 503);
+      if (!recordOk) {
+        expect(await response.json()).toEqual({
+          success: false,
+          errorCode: API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+        });
+      }
       expect(errors).toHaveBeenCalled();
     },
   );

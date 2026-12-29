@@ -51,7 +51,10 @@ export const inquiryResponseSchema = z.discriminatedUnion("status", [
   }),
   z.strictObject({
     status: z.literal(503),
-    body: errorBody("TURNSTILE_UNAVAILABLE"),
+    body: z.union([
+      errorBody("TURNSTILE_UNAVAILABLE"),
+      errorBody("INQUIRY_DELIVERY_UNCERTAIN"),
+    ]),
   }),
 ]);
 

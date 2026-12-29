@@ -153,6 +153,20 @@ function createInquiryFailureResponse(
   clientIP: string,
   startTime: number,
 ) {
+  if (result.error === "DELIVERY_UNCERTAIN") {
+    logger.warn("Inquiry submission outcome uncertain", {
+      error: result.error,
+      ip: sanitizeIP(clientIP),
+      processingTime: Date.now() - startTime,
+      referenceId: result.referenceId,
+    });
+
+    return createApiErrorResponse(
+      API_ERROR_CODES.INQUIRY_DELIVERY_UNCERTAIN,
+      HTTP_SERVICE_UNAVAILABLE,
+    );
+  }
+
   logger.warn("Inquiry submission failed", {
     error: result.error,
     ip: sanitizeIP(clientIP),
@@ -227,8 +241,7 @@ async function handleInquiryPost(request: NextRequest, clientIP: string) {
       : createInquiryFailureResponse(result, clientIP, startTime);
   } catch (error) {
     logger.error("Inquiry submission failed unexpectedly", {
-      error: error instanceof Error ? error.message : "Unknown error",
-      stack: error instanceof Error ? error.stack : undefined,
+      errorType: error instanceof Error ? error.name : "UnknownError",
       ip: sanitizeIP(clientIP),
       processingTime: Date.now() - startTime,
     });
@@ -299,7 +312,7 @@ async function rejectIfRateLimited(
   } catch (error) {
     logger.error("Rate limit unavailable; allowing inquiry to proceed", {
       reason: "key_failure",
-      error: error instanceof Error ? error.message : "Unknown error",
+      errorType: error instanceof Error ? error.name : "UnknownError",
     });
     return null;
   }
